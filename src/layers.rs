@@ -74,11 +74,14 @@ pub struct LayerChange {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Status<'a> {
     version: &'static str,
     paused: bool,
     foreground: Option<&'a App>,
     keyboards: Vec<&'a Keyboard>,
+    #[serde(with = "time::serde::rfc3339")]
+    apps_refreshed_at: OffsetDateTime,
 }
 
 #[derive(Serialize)]
@@ -214,10 +217,12 @@ impl Layers {
     }
 
     pub fn status_json(&self) -> serde_json::Result<Vec<u8>> {
+        let apps_refreshed_at = self.apps.lock().unwrap_or_else(|err| err.into_inner()).refreshed_at;
         let state = self.state.lock().unwrap_or_else(|err| err.into_inner());
         serde_json::to_vec(&Status {
             version: env!("CARGO_PKG_VERSION"), paused: state.paused, foreground: state.foreground.as_ref(),
             keyboards: state.keyboards.values().map(|entry| &entry.keyboard).collect(),
+            apps_refreshed_at,
         })
     }
 
@@ -291,10 +296,14 @@ mod tests {
         assert_eq!(layers.apps_json().unwrap(), snapshot);
         let snapshot: serde_json::Value = serde_json::from_slice(&snapshot).unwrap();
         assert_eq!(snapshot["apps"][0]["id"], "first");
+        let status: serde_json::Value = serde_json::from_slice(&layers.status_json().unwrap()).unwrap();
+        assert_eq!(status["appsRefreshedAt"], snapshot["refreshedAt"]);
         assert!(OffsetDateTime::parse(snapshot["refreshedAt"].as_str().unwrap(), &time::format_description::well_known::Rfc3339).is_ok());
         layers.set_apps(vec![app("second").unwrap()]);
         let updated: serde_json::Value = serde_json::from_slice(&layers.apps_json().unwrap()).unwrap();
         assert_eq!(updated["apps"][0]["id"], "second");
+        let status: serde_json::Value = serde_json::from_slice(&layers.status_json().unwrap()).unwrap();
+        assert_eq!(status["appsRefreshedAt"], updated["refreshedAt"]);
     }
 
     #[test]

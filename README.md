@@ -94,7 +94,7 @@ To measure the host-side dispatch path without a v2 keyboard, launch with `TEXT_
 
 ### Local API
 
-The helper listens on `127.0.0.1:47613` by default. Keep the default port when using the configurator. `GET /v1/status` returns the foreground app, pause state, and connected keyboards with their `hostLayers` support flag. `GET /v1/apps` returns the cached `{ "apps": [...], "refreshedAt": "UTC RFC 3339 timestamp" }` snapshot. Send `POST /v1/apps/refresh` with no body to update it and get the new snapshot.
+The helper listens on `127.0.0.1:47613` by default. Keep the default port when using the configurator. `GET /v1/status` returns the foreground app, pause state, connected keyboards with their `hostLayers` support flag, and `appsRefreshedAt`. `GET /v1/apps` returns the cached `{ "apps": [...], "refreshedAt": "UTC RFC 3339 timestamp" }` snapshot. `appsRefreshedAt` is the snapshot's `refreshedAt`; clients can check it to know when to reload the cached list. Send `POST /v1/apps/refresh` with no body to update it and get the new snapshot.
 
 `GET /v1/rules` returns an array. `PUT /v1/rules` accepts a JSON array of `{ "app": "id", "name": "Label", "layer": 3 }` entries and replaces the full list in `config.toml`; use `[]` to clear it. The limit is 256 rules and 64 KiB per request. A keyboard only applies valid visible layers; a rule outside its layer range leaves no overlay.
 
