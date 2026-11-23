@@ -42,6 +42,15 @@ export class ArgosClient {
     private readonly matrix?: { layers: number; rows: number; cols: number },
   ) {}
 
+  /** Return a new client with the same detected capacities and a fixed LED stride. */
+  withLedCount(ledCount: number): ArgosClient {
+    const client = new ArgosClient(this.transport, ledCount, this.matrix)
+    client.comboCount = this.comboCount
+    client.comboKeyCount = this.comboKeyCount
+    client.tapDanceCount = this.tapDanceCount
+    return client
+  }
+
   async getKbInfo(): Promise<ArgosKbInfo> {
     const data = await this.call(2, 0x01)
     const info: ArgosKbInfo = {
@@ -134,11 +143,16 @@ export class ArgosClient {
   }
 
   private checkLedAddress(layer: number, index: number, offset: number) {
-    if (this.ledCount === undefined) throw new Error('LED addressing requires a known Argos LED stride')
-    if (!this.ledCount) throw new Error('Keyboard has no Argos LED matrix')
+    const ledCount = this.ledCount
+    if (ledCount === undefined) {
+      throw new Error(this.matrix
+        ? 'Select the keyboard variant to resolve the Argos LED stride'
+        : 'LED addressing requires a known Argos LED stride')
+    }
+    if (!ledCount) throw new Error('Keyboard has no Argos LED matrix')
     uint(layer, 9, 'RGB layer')
-    uint(offset, this.ledCount - 1, 'LED offset')
-    uint(index, this.ledCount - 1 - offset, 'LED index')
+    uint(offset, ledCount - 1, 'LED offset')
+    uint(index, ledCount - 1 - offset, 'LED index')
   }
 
   private call(headerLength: number, ...bytes: number[]): Promise<DataView> {

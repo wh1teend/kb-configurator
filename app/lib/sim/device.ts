@@ -66,7 +66,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const pointingType = pointingTypes[variant.pointing]
   const profile = charybdisProfile(productId, pointingType)
   const compiled = defaults[id]
-  if (!profile || !compiled) throw new Error(`Missing demo firmware data for ${id}`)
+  if (!profile || profile.ledCount === undefined || !compiled) throw new Error(`Missing demo firmware data for ${id}`)
   const { rows, cols, ledCount } = profile
   const encoderCount = (options.encoders ?? (variant.family === 'Dilemma' || argos))
     ? (compiled.encoders[0]?.length ?? 0) / 2

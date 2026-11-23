@@ -47,8 +47,8 @@ export interface KeyboardDefinition {
   productId: string
   matrix: { rows: number; cols: number }
   pointing?: PointingDevice
-  /** The EC11 replaces the center thumb switch but mounts opposite the trackball. */
-  mirrorEncoder?: boolean
+  /** With EC11 installed, these left thumb keys mirror their right-side counterparts. */
+  ec11Thumbs?: Readonly<Record<string, string>>
   customKeycodes?: CustomKeycode[]
   layouts: { keymap: unknown[][] }
 }
@@ -71,7 +71,7 @@ export interface LayoutKey {
 export interface Layout {
   keys: LayoutKey[]
   pointing?: PointingDevice
-  mirrorEncoder?: boolean
+  ec11Thumbs?: KeyboardDefinition['ec11Thumbs']
   width: number
   height: number
 }
@@ -210,5 +210,5 @@ export function parseLayout(def: KeyboardDefinition): Layout {
   }
   const p = def.pointing
   const pointing = p && { ...p, x: p.x - left, y: p.y - top }
-  return { keys, pointing, mirrorEncoder: def.mirrorEncoder, width: right - left, height: bottom - top }
+  return { keys, pointing, ec11Thumbs: def.ec11Thumbs, width: right - left, height: bottom - top }
 }

@@ -34,6 +34,8 @@ export interface KeyboardSession {
   textSlots: TextSlotsClient | null
   layerMeta: LayerMetaClient | null
   info: KeyboardSessionInfo
+  /** Resolve a Dilemma Max stride when the driver is unknown; replaces the Argos client so identity-based guards can stop stale batches. */
+  applyVariantProfile(this: KeyboardSession, pointerType: 1 | 3): void
   close(): Promise<void>
 }
 
@@ -48,39 +50,53 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
     const encoder = await probe(() => via.getEncoder(0, 0, false))
     const knownVendor = device.vendorId === BASTARDKB_VENDOR_ID
     const pointer = new PointerClient(transport)
-    // The two Dilemma Max builds share a PID but use different Argos LED strides.
-    const needsPointerForProfile = knownVendor && device.productId === 0x1837
-    const probePointer = () => probe(() => pointer.getDeviceInfo())
-    const earlyPointerInfo = needsPointerForProfile ? await probePointer() : null
-    const profile = knownVendor ? charybdisProfile(device.productId, earlyPointerInfo?.type) : undefined
-    const argos = new ArgosClient(transport, profile?.ledCount, profile && { layers: layerCount, rows: profile.rows, cols: profile.cols })
-    const argosInfo = await probe(() => argos.getKbInfo())
-    const pointerInfo = needsPointerForProfile ? earlyPointerInfo : argosInfo ? await probePointer() : null
-    const textSlots = new TextSlotsClient(transport)
-    const textSlotsInfo = await probe(() => textSlots.info())
-    const layerMeta = new LayerMetaClient(transport)
-    const layerMetaInfo = await probe(() => layerMeta.info())
+    const usesVariantStride = knownVendor && device.productId === 0x1837
+    function deviceProfile(pointerType?: number) {
+      const profile = knownVendor ? charybdisProfile(device.productId, pointerType) : undefined
+      return profile && encoder === null && profile.encoderCount ? { ...profile, encoderCount: 0 } : profile
+    }
+    const initialProfile = deviceProfile()
+    const matrix = initialProfile && { rows: initialProfile.rows, cols: initialProfile.cols }
+    const argosProbe = new ArgosClient(transport, initialProfile?.ledCount, matrix && { layers: layerCount, ...matrix })
+    const argosInfo = await probe(() => argosProbe.getKbInfo())
+    const pointerInfo = argosInfo ? await probe(() => pointer.getDeviceInfo()) : null
+    const pointerType = pointerInfo?.type
+    const resolvedPointerType = usesVariantStride && (pointerType === 1 || pointerType === 3) ? pointerType : undefined
+    const profile = resolvedPointerType === undefined ? initialProfile : deviceProfile(resolvedPointerType)
+    const ledCount = profile?.ledCount
+    const argos = argosInfo && (resolvedPointerType !== undefined && ledCount !== undefined
+      ? argosProbe.withLedCount(ledCount) : argosProbe)
     const info: KeyboardSessionInfo = {
       vendorId: device.vendorId,
       productId: device.productId,
       viaProtocolVersion,
       layerCount,
       encoders: encoder !== null,
+      profile,
+      matrix,
+      pointerType,
+      argos: argosInfo ?? undefined,
     }
-    if (profile) {
-      info.profile = info.encoders || !profile.encoderCount ? profile : { ...profile, encoderCount: 0 }
-      info.matrix = { rows: profile.rows, cols: profile.cols }
-    }
-    if (argosInfo) info.argos = argosInfo
-    if (pointerInfo) info.pointerType = pointerInfo.type
+    const textSlots = new TextSlotsClient(transport)
+    const textSlotsInfo = await probe(() => textSlots.info())
+    const layerMeta = new LayerMetaClient(transport)
+    const layerMetaInfo = await probe(() => layerMeta.info())
     return {
       transport,
       via,
-      argos: argosInfo ? argos : null,
+      argos,
       pointer: pointerInfo ? pointer : null,
       textSlots: textSlotsInfo ? textSlots : null,
       layerMeta: layerMetaInfo ? layerMeta : null,
       info,
+      applyVariantProfile(pointerType) {
+        if (!usesVariantStride || resolvedPointerType !== undefined) return
+        const profile = deviceProfile(pointerType)
+        const ledCount = profile?.ledCount
+        if (ledCount === undefined || ledCount === this.info.profile?.ledCount) return
+        this.info = { ...this.info, profile }
+        this.argos = this.argos?.withLedCount(ledCount) ?? null
+      },
       close: () => transport.close(),
     }
   } catch (error) {

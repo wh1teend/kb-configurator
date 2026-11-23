@@ -1,7 +1,8 @@
 <script setup lang="ts">
 defineProps<{ collapsed: boolean }>()
 const {
-  session, modelName, demo, status, handedness, handednessKnown, definitionSource, variantId, variantOptions, setVariant,
+  session, modelName, demo, status, handedness, handednessKnown, definitionSource,
+  variantId, variantOptions, variantNeedsConfirmation, setVariant,
 } = useKeyboard()
 const firmware = computed(() => session.value && `VIA ${session.value.info.viaProtocolVersion} · ${session.value.info.argos ? 'Argos detected' : 'Argos not detected'}`)
 const handednessName = computed(() => handedness.value === 'left' ? 'Left-handed' : 'Right-handed')
@@ -68,14 +69,17 @@ const handednessName = computed(() => handedness.value === 'left' ? 'Left-handed
       <label v-if="variantOptions.length" class="mt-4 grid gap-1 border-t border-base-content/10 pt-3 text-sm font-semibold">
         Variant
         <select
-          :value="variantId"
+          :value="variantNeedsConfirmation ? '' : variantId"
           :disabled="status !== 'connected'"
           class="select select-sm w-full min-w-0"
           @change="setVariant(($event.target as HTMLSelectElement).value)"
         >
+          <option v-if="variantNeedsConfirmation" value="" disabled>Select the keyboard’s variant</option>
           <option v-for="item in variantOptions" :key="item.id" :value="item.id">{{ item.label }}</option>
         </select>
-        <span class="text-xs font-normal text-base-content/75">Saved for this USB model.</span>
+        <span class="text-xs font-normal text-base-content/75">
+          {{ variantNeedsConfirmation ? 'Confirm the physical variant to enable per-key RGB.' : 'Saved for this USB model.' }}
+        </span>
       </label>
     </section>
   </div>

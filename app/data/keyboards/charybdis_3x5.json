@@ -3,7 +3,7 @@
   "vendorId": "0xA8F8",
   "productId": "0x1832",
   "pointing": {"kind": "trackball", "x": 11.18, "y": 4.64, "w": 1.15, "h": 1.15},
-  "mirrorEncoder": true,
+  "ec11Thumbs": {"3,2": "7,2", "3,0": "7,0"},
   "matrix": {
     "rows": 8,
     "cols": 5

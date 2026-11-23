@@ -30,8 +30,8 @@ describe('keyboard lighting profiles', () => {
   it.each(KEYBOARD_VARIANTS)('maps $id keys to unique addresses within the connected stride', async (variant) => {
     const session = await openSession(createSimulatedDevice({ variant: variant.id }))
     try {
-      expect(session.info.profile).toBeDefined()
-      const stride = session.info.profile!.ledCount
+      const stride = session.info.profile?.ledCount
+      if (stride === undefined) throw new Error(`No simulated LED stride for ${variant.id}`)
       const indexes = parseLayout(definitionForVariant(variant.id)).keys
         .map(key => ledIndexAt(session.info.productId, stride, key.row, key.col))
         .filter(index => index !== undefined)

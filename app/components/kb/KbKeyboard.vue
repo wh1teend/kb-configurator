@@ -44,21 +44,31 @@ function legend(code?: number) {
 }
 
 const deviceDiameter = 1.15
+const capInset = .097
 const geometry = computed(() => {
-  const { pointing, mirrorEncoder, width, keys } = props.layout
+  const { pointing, ec11Thumbs, width, keys } = props.layout
+  const encoderEnabled = hasEncoders.value
   return keys.map(key => {
-    const encoder = hasEncoders.value ? key.encoder : undefined
-    const mirrored = encoder !== undefined && mirrorEncoder && pointing
-    const center = mirrored ? { x: width - mirrored.x, y: mirrored.y } : layoutKeyCenter(key)
-    const builtInKnob = encoder !== undefined && !!pointing
-    return { ...key, ...center, r: builtInKnob ? 0 : key.r, encoder, mirrored: !!mirrored, id: `${key.row},${key.col}` }
+    const id = `${key.row},${key.col}`
+    const encoder = encoderEnabled ? key.encoder : undefined
+    const counterpart = encoderEnabled && ec11Thumbs?.[id]
+    const mirror = counterpart ? keys.find(k => `${k.row},${k.col}` === counterpart) : undefined
+    const knobPosition = encoder !== undefined && ec11Thumbs ? pointing : undefined
+    const center = knobPosition ?? layoutKeyCenter(mirror ?? key)
+    return {
+      ...key,
+      x: knobPosition || mirror ? width - center.x : center.x,
+      y: center.y,
+      r: encoder !== undefined && pointing ? 0 : mirror ? -mirror.r : key.r,
+      encoder, mirrored: !!knobPosition, id,
+    }
   })
 })
 const keys = computed(() => geometry.value.map(key => {
   const color = props.keyColors?.get(key.id)
   return { ...key, color, ledOff: color === '#000000', face: legend(props.keycodes.get(key.id)) }
 }))
-const encoderOffset = 0.1
+const slotGap = 0.1
 const slotHeight = 0.53
 const encoders = computed(() => geometry.value.flatMap(key => {
   const index = key.encoder
@@ -66,10 +76,8 @@ const encoders = computed(() => geometry.value.flatMap(key => {
   const codes = props.encoderCodes?.get(index)
   return [{
     id: key.id, index,
-    x: key.x - Math.sin(key.r * Math.PI / 180) * (key.h / 2 + encoderOffset + slotHeight / 2),
-    y: props.layout.pointing
-      ? Math.max(props.layout.height, key.y + (key.mirrored ? deviceDiameter : key.h) / 2) + encoderOffset
-      : key.y + key.h / 2 + encoderOffset,
+    x: key.x,
+    y: key.y + (key.mirrored ? deviceDiameter : key.h - capInset) / 2 + slotGap,
     slots: directions.map(direction => {
       const code = codes?.[direction.id]
       const face = legend(code)
@@ -91,12 +99,7 @@ const pointer = computed(() => {
 })
 const pointerName = computed(() => pointer.value?.kind === 'trackball' ? 'Trackball' : 'Trackpad')
 const pointerTitle = computed(() => `${pointerName.value} settings`)
-const pointerSlotY = computed(() => {
-  const device = pointer.value
-  if (!device) return 0
-  const keyBottom = props.layout.mirrorEncoder ? props.layout.height : contentHeight.value
-  return Math.max(keyBottom, device.y + device.h / 2) + encoderOffset
-})
+const pointerSlotY = computed(() => pointer.value ? pointer.value.y + pointer.value.h / 2 + slotGap : 0)
 const height = computed(() => Math.max(
   contentHeight.value,
   (pointer.value?.y ?? 0) + (pointer.value?.h ?? 0) / 2,
@@ -108,7 +111,7 @@ const height = computed(() => Math.max(
   <div class="kb-frame" :style="{ maxWidth: `${layout.width * 62}px` }">
     <div
       class="kb-board"
-      :style="{ '--layout-width': layout.width, '--layout-height': height, '--slot-height': slotHeight }"
+      :style="{ '--layout-width': layout.width, '--layout-height': height, '--cap-inset': capInset, '--slot-height': slotHeight }"
       role="group"
       aria-label="Physical keyboard"
     >
@@ -165,7 +168,7 @@ const height = computed(() => Math.max(
         :aria-pressed="pointerEditable ? selected === 'pointer:general' : undefined"
         :aria-label="pointerEditable ? pointerTitle : pointerName"
         :title="pointerEditable ? pointerTitle : pointerName"
-        :style="{ '--x': pointer.x, '--y': pointer.y, '--size': pointer.w, '--device-w': pointer.w, '--device-h': pointer.h }"
+        :style="{ '--x': pointer.x, '--y': pointer.y, '--device-w': pointer.w, '--device-h': pointer.h }"
         @click="pointerEditable && emit('select', 'pointer:general')"
       />
       <div v-if="pointer && pointerEditable" class="kb-encoder" :style="{ '--x': pointer.x, '--y': pointerSlotY }">
@@ -211,8 +214,8 @@ const height = computed(() => Math.max(
   translate: -50% -50%;
 }
 .kb-cap {
-  width: calc((var(--w) - .097) * var(--unit));
-  height: calc((var(--h) - .097) * var(--unit));
+  width: calc((var(--w) - var(--cap-inset)) * var(--unit));
+  height: calc((var(--h) - var(--cap-inset)) * var(--unit));
   display: flex;
   flex-direction: column;
   align-items: stretch;

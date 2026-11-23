@@ -84,14 +84,15 @@ export async function exportConfig(
   definitionSource: Backup['definitionSource'],
   variantId?: string,
 ): Promise<string> {
-  const { vendorId, productId, layerCount, matrix, profile } = info
+  const { vendorId, productId, layerCount, matrix } = info
+  const ledCount = info.profile?.ledCount
   if (!matrix) throw new Error('The keyboard matrix size is unknown.')
   const { rows, cols } = matrix
   const data: Backup = {
     version: VERSION, vendorId, productId, layerCount, matrix,
     variantId: variantId ?? null,
     pointerType: info.pointerType ?? null,
-    ledCount: profile?.ledCount ?? null,
+    ledCount: ledCount ?? null,
     handedness: info.argos?.pointingSide ?? 'unknown',
     definitionSource,
     layoutFingerprint: layoutFingerprint(layout),
@@ -131,7 +132,7 @@ export async function exportConfig(
       }),
       tapDances: await readEach(tapDanceCount, index => argos.getTapDance(index)),
     }
-    if (profile?.ledCount) data.leds = await readEach(LED_LAYERS, layer => readEach(profile.ledCount, index => argos.getLed(layer, index)))
+    if (ledCount) data.leds = await readEach(LED_LAYERS, layer => readEach(ledCount, index => argos.getLed(layer, index)))
   }
   if (pointer) {
     data.pointer = {
@@ -413,6 +414,7 @@ export async function importConfig(
   } else summary.skipped.push('Global RGB')
 
   const { profile } = info
+  const ledCount = profile?.ledCount
   const savedLeds = data.leds
   const firstLedLayer = Array.isArray(savedLeds) && savedLeds[0]
   const savedLedCount = version === VERSION
@@ -421,12 +423,14 @@ export async function importConfig(
       && savedLeds.every(layer => Array.isArray(layer) && layer.length === firstLedLayer.length)
       ? firstLedLayer.length
       : null
-  if (savedLeds !== undefined && profile && savedLedCount !== null && savedLedCount !== profile.ledCount) {
-    summary.skipped.push(`Per-LED RGB (LED count differs: backup ${savedLedCount}, keyboard ${profile.ledCount})`)
-  } else if (savedLeds !== undefined && argos && profile?.ledCount) {
+  if (savedLeds !== undefined && profile && ledCount === undefined) {
+    summary.skipped.push('Per-LED RGB (select the keyboard variant)')
+  } else if (savedLeds !== undefined && ledCount !== undefined && savedLedCount !== null && savedLedCount !== ledCount) {
+    summary.skipped.push(`Per-LED RGB (LED count differs: backup ${savedLedCount}, keyboard ${ledCount})`)
+  } else if (savedLeds !== undefined && argos && ledCount) {
     if (version === VERSION && savedLedCount === null) invalid('per-LED RGB requires a backup LED count')
     const leds = size(savedLeds, LED_LAYERS, 'RGB layers').map(layer =>
-      size(layer, profile.ledCount, 'layer LED colors').map((value): ArgosLed => {
+      size(layer, ledCount, 'layer LED colors').map((value): ArgosLed => {
         const led = record(value, 'LED color')
         return {
           ...numbers(led, ['r', 'g', 'b'], BYTE, 'LED color'),

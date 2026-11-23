@@ -31,6 +31,16 @@ const simulator = shallowRef<SimulatedDevice | null>(null)
 let device: HidDeviceLike | null = null
 
 const pointingTypes: Partial<Record<number, KeyboardVariant['pointing']>> = { 1: 'procyon', 2: 'trackball', 3: 'cirque' }
+const variantNeedsConfirmation = computed(() => {
+  const info = session.value?.info
+  return info?.vendorId === BASTARDKB_VENDOR_ID && info.productId === 0x1837 && info.profile?.ledCount === undefined
+})
+
+function applySelectedProfile(s: KeyboardSession, selected: KeyboardVariant) {
+  if (selected.productId !== 0x1837) return
+  if (selected.pointing === 'procyon') s.applyVariantProfile(1)
+  if (selected.pointing === 'cirque') s.applyVariantProfile(3)
+}
 
 function variantStorageKey(dev: HidDeviceLike) {
   return `charybdis.variant:${definitionKey(dev.vendorId, dev.productId)}`
@@ -44,13 +54,18 @@ function setVariant(id: string) {
   const s = session.value
   const dev = device
   const selected = variantOptions.value.find(item => item.id === id)
-  if (!s || !dev || !selected || selected === variant.value || status.value !== 'connected') return
-  const def = definitionForVariant(id)
-  definition.value = def
-  layout.value = parseLayout(def)
+  if (!s || !dev || !selected || status.value !== 'connected') return
+  if (selected === variant.value && !variantNeedsConfirmation.value) return
+  const next = { ...s, info: { ...s.info } }
+  applySelectedProfile(next, selected)
+  if (definitionSource.value === 'builtin') {
+    const def = definitionForVariant(id)
+    definition.value = def
+    layout.value = parseLayout(def)
+  }
   variant.value = selected
   // Session-keyed consumers must discard selections and keymaps projected through the old layout.
-  session.value = { ...s }
+  session.value = next
   try { localStorage.setItem(variantStorageKey(dev), id) } catch { /* Keep the in-memory choice. */ }
 }
 
@@ -67,14 +82,16 @@ async function attach(dev: HidDeviceLike, custom?: KeyboardDefinition, demoVaria
     }
     const s = opened = await openSession(dev)
     const detectedSide = s.info.argos?.pointingSide
-    const pointer = pointingTypes[s.info.pointerType ?? 0]
+    const unresolvedMax = dev.productId === 0x1837 && s.info.profile?.ledCount === undefined
+    const pointer = unresolvedMax ? undefined : pointingTypes[s.info.pointerType ?? 0]
     const candidates = supported.filter(item =>
       (!detectedSide || item.handedness === detectedSide) && (!pointer || item.pointing === pointer),
     )
-    const preferredId = !demoVariantId && !custom && candidates.length > 1 ? preferredVariant(dev) : null
-    const selected = demoVariantId
+    const preferredId = !demoVariantId && candidates.length > 1 ? preferredVariant(dev) : null
+    const explicit = demoVariantId
       ? supported.find(item => item.id === demoVariantId)
-      : candidates.find(item => item.id === preferredId) ?? candidates[0]
+      : candidates.find(item => item.id === preferredId)
+    const selected = explicit ?? candidates[0]
     const def = custom ?? (selected && definitionForVariant(selected.id))
     if (!def) {
       needsCustomDefinition.value = true
@@ -88,6 +105,7 @@ async function attach(dev: HidDeviceLike, custom?: KeyboardDefinition, demoVaria
       throw new Error('The definition’s matrix and firmware layer count exceed the VIA keymap buffer limit.')
     }
     s.info.matrix ??= def.matrix
+    if (explicit) applySelectedProfile(s, explicit)
     const parsedLayout = parseLayout(def)
     s.transport.onStateChange((state) => {
       if (session.value?.transport !== s.transport) return
@@ -98,7 +116,7 @@ async function attach(dev: HidDeviceLike, custom?: KeyboardDefinition, demoVaria
     demo.value = demoVariantId !== undefined
     simulator.value = demoVariantId ? (dev as SimulatedDevice) : null
     variant.value = selected
-    variantOptions.value = demoVariantId || custom || candidates.length < 2 ? [] : candidates
+    variantOptions.value = demoVariantId || (custom && dev.productId !== 0x1837) || candidates.length < 2 ? [] : candidates
     definition.value = def
     layout.value = parsedLayout
     definitionSource.value = custom ? 'custom' : 'builtin'
@@ -145,6 +163,7 @@ export function useKeyboard() {
     modelName,
     variantId: computed(() => variant.value?.id),
     variantOptions: shallowReadonly(variantOptions),
+    variantNeedsConfirmation,
     setVariant,
     layout: shallowReadonly(layout),
     handedness,

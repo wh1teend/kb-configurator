@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { definitionForVariant, KEYBOARD_VARIANTS } from '../keyboards'
 import { HidUnsupportedError } from '../protocol/bytes'
 import { openSession } from '../protocol/session'
@@ -71,5 +71,53 @@ it('keeps the Dilemma encoder map when simulating VIA without Argos', async () =
     expect(await via.getEncoder(7, 1, true)).toBe(1)
   } finally {
     await close()
+  }
+})
+
+it('requires a Max variant choice when Argos does not identify its pointer driver', async () => {
+  const device = createSimulatedDevice({ variant: 'dilemma-4x6-4-procyon', pointer: false })
+  const send = vi.spyOn(device, 'sendReport')
+  const session = await openSession(device)
+  const argos = session.argos!
+  const led = { r: 12, g: 23, b: 34, passthrough: false, on: true, custom: true }
+  try {
+    expect(session.info.profile?.ledCount).toBeUndefined()
+    send.mockClear()
+    await expect(argos.setLed(1, 0, led)).rejects.toThrow('Select the keyboard variant')
+    await expect(argos.getLed(1, 0)).rejects.toThrow('Select the keyboard variant')
+    expect(send).not.toHaveBeenCalled()
+
+    session.applyVariantProfile(1)
+    const procyon = session.argos!
+    expect(procyon).not.toBe(argos)
+    expect(session.info.profile?.ledCount).toBe(104)
+    expect(session.info.pointerType).toBeUndefined()
+    await procyon.setLed(1, 103, led)
+    expect(await procyon.getLed(1, 103)).toEqual(led)
+    await expect(procyon.setLed(1, 104, led)).rejects.toThrow('LED index')
+    await expect(argos.getLed(1, 0)).rejects.toThrow('Select the keyboard variant')
+
+    // A published session snapshot must be able to switch again.
+    const published = { ...session }
+    published.applyVariantProfile(3)
+    expect(published.argos).not.toBe(procyon)
+    expect(published.info.profile?.ledCount).toBe(102)
+    await expect(published.argos!.getLed(1, 103)).rejects.toThrow('LED index')
+    expect(await procyon.getLed(1, 103)).toEqual(led)
+  } finally {
+    await session.close()
+  }
+})
+
+it('does not overwrite a positively identified Max LED stride', async () => {
+  const session = await openSession(createSimulatedDevice({ variant: 'dilemma-4x6-4' }))
+  const argos = session.argos
+  try {
+    session.applyVariantProfile(1)
+    expect(session.argos).toBe(argos)
+    expect(session.info.pointerType).toBe(3)
+    expect(session.info.profile?.ledCount).toBe(102)
+  } finally {
+    await session.close()
   }
 })
