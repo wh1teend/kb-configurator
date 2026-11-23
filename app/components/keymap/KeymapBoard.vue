@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import KbKeyboard from '~/components/kb/KbKeyboard.vue'
 import KbLayerList from '~/components/kb/KbLayerList.vue'
+import { layoutEncoderIndices } from '~/lib/keyboards'
 
 const props = defineProps<{
   busy?: boolean; matrixOnly?: boolean; selected?: string | null; pointerDpi?: number; manageLayers?: boolean
@@ -20,10 +21,9 @@ const canDelete = computed(() => !localNames.value && layerNames.value.length > 
 const disabledSlots = computed(() => {
   if (!props.matrixOnly && session.value?.info.encoders) return undefined
   const slots = new Set<string>()
-  for (const key of layout.value?.keys ?? []) {
-    if (key.encoder === undefined) continue
-    slots.add(`enc:${key.encoder}:ccw`)
-    slots.add(`enc:${key.encoder}:cw`)
+  for (const index of layoutEncoderIndices(layout.value)) {
+    slots.add(`enc:${index}:ccw`)
+    slots.add(`enc:${index}:cw`)
   }
   return slots
 })

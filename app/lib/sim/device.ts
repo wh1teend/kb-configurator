@@ -1,6 +1,6 @@
 import { REPORT_SIZE, type HidDeviceLike, type HidInputReport } from '../hid/types'
 import { BASTARDKB_VENDOR_ID } from '../hid/webhid'
-import { KEYBOARD_VARIANTS } from '../keyboards'
+import { KEYBOARD_VARIANTS, MODELS, type HardwareConfig, type ModelId } from '../keyboards'
 import { charybdisProfile, type BastardKbProductId } from '../protocol/profiles'
 import { uint } from '../protocol/bytes'
 import { TEXT_SLOT_COUNT, TEXT_SLOT_KEYCODE_BASE } from '../protocol/textSlots'
@@ -10,10 +10,11 @@ import vendorDefaults from './defaults/vendor.json'
 import { simulateLayerMeta } from './layerMeta'
 import { simulateTextSlots } from './textSlots'
 
-/** Choose the demo by variant, or by product ID for the original simulator defaults. */
+/** Configure simulated firmware for a model and its physical hardware, or load a compiled fixture. */
 export type SimulatedDeviceOptions = (
-  | { variant: string; productId?: never }
-  | { productId: BastardKbProductId; variant?: never }
+  | { model: ModelId; hardware: HardwareConfig; variant?: never; productId?: never }
+  | { variant: string; model?: never; hardware?: never; productId?: never }
+  | { productId: BastardKbProductId; model?: never; hardware?: never; variant?: never }
 ) & {
   /** Override the encoder-map handler on variants that have encoder slots. */
   encoders?: boolean
@@ -55,22 +56,45 @@ const ec11Defaults = {
 const defaults: Record<string, { keymap: number[][]; encoders: number[][] }> = { ...ec11Defaults, ...vendorDefaults }
 const pointingTypes = { none: 0, procyon: 1, trackball: 2, cirque: 3 } as const
 
+function compositionDefaults(model: ModelId, { left, right }: HardwareConfig) {
+  if (model.startsWith('charybdis')) {
+    if (left.pointer !== 'none' && right.pointer === 'none') return `${model}-left`
+    if (left.encoder && left.pointer === 'none' && !right.encoder && right.pointer === 'trackball'
+      && (model === 'charybdis-3x5' || model === 'charybdis-3x6')) return `${model}-ec11`
+  }
+  const pointer = left.pointer === 'none' ? right.pointer : left.pointer
+  if (pointer === 'procyon' && (model === 'dilemma-3x5-3' || model === 'dilemma-4x6-4')) return `${model}-procyon`
+  if (pointer === 'trackball' && model === 'dilemma-3x5-3') return `${model}-trackball`
+  return model
+}
+
 /** Simulate an EC11 or vendor firmware's HID handling without a physical keyboard. */
 export function createSimulatedDevice(options: SimulatedDeviceOptions): SimulatedDevice {
   const { pointer = true, argos = true, textSlots: hasTextSlots = argos, layerMeta: hasLayerMeta = argos } = options
+  const model = options.model && MODELS.find(board => board.id === options.model)
   const legacyEc11 = options.productId === 0x1832 || options.productId === 0x1834
-  const variant = options.variant !== undefined
+  const variant = options.model ? undefined : options.variant !== undefined
     ? KEYBOARD_VARIANTS.find(board => board.id === options.variant)
     : KEYBOARD_VARIANTS.find(board => board.productId === options.productId && board.handedness === 'right' && board.ec11 === legacyEc11)
-  if (!variant) throw new Error(`Unknown demo keyboard: ${options.variant ?? options.productId}`)
-  const { id, productId, handedness } = variant
-  const pointingType = pointingTypes[variant.pointing]
-  const profile = charybdisProfile(productId, pointingType)
+  const board = model || variant
+  if (!board) throw new Error(`Unknown demo keyboard: ${options.model ?? options.variant ?? options.productId}`)
+  const { productId } = board
+  const hardware = options.hardware
+  const id = hardware && model ? compositionDefaults(model.id, hardware) : board.id
+  const handedness = hardware ? (hardware.left.pointer !== 'none' ? 'left' : 'right') : variant!.handedness
+  const pointingType = pointingTypes[hardware ? hardware[handedness].pointer : variant!.pointing]
+  const profile = charybdisProfile(productId, productId === 0x1837 && pointingType !== 1 ? 3 : pointingType)
   const compiled = defaults[id]
   if (!profile || profile.ledCount === undefined || !compiled) throw new Error(`Missing demo firmware data for ${id}`)
   const { rows, cols, ledCount } = profile
   const encodersEnabled = options.encoders ?? !(legacyEc11 && !argos)
-  const encoderCount = encodersEnabled ? (compiled.encoders[0]?.length ?? 0) / 2 : 0
+  const encoderCount = !encodersEnabled ? 0 : hardware
+    ? Number(hardware.left.encoder) + Number(hardware.right.encoder)
+    : (compiled.encoders[0]?.length ?? 0) / 2
+  const customRotation = hardware && [
+    ...(hardware.left.encoder ? [0xa9, 0xaa] : []), // volume up/down, left
+    ...(hardware.right.encoder ? [0xda, 0xd9] : []), // wheel up/down, right
+  ]
   const encoderStride = encoderCount * 2
   const layers = argos || productId === 0x1836 || productId === 0x1837 ? 8 : Math.max(4, compiled.keymap.length)
   let secureUnlocked = options.secureUnlocked ?? false
@@ -90,10 +114,9 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
         keys.setUint16(layer * layerBytes + i * 2, keymap?.[i] ?? 1) // KC_TRNS above the compiled layers.
       }
       if (encoderStride) {
-        const encoderMap = compiled.encoders[layer]
+        const encoderMap = !customRotation || id.endsWith('-ec11') ? compiled.encoders[layer] : customRotation
         const start = layer * encoderStride
-        if (encoderMap) encoders.set(encoderMap, start)
-        else encoders.fill(1, start, start + encoderStride)
+        for (let i = 0; i < encoderStride; i++) encoders[start + i] = encoderMap?.[i] ?? 1
       }
     }
   }
@@ -109,8 +132,8 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const textSlots = hasTextSlots ? simulateTextSlots(emit) : null
   const layerMeta = hasLayerMeta ? simulateLayerMeta(layers) : null
 
-  const rgbMax = variant.family === 'Dilemma' ? 176 : 255
-  const rgb = { enabled: true, brightness: variant.family === 'Dilemma' ? 128 : 64, hue: 0, sat: 255, speed: 32, effect: 13 }
+  const rgbMax = board.family === 'Dilemma' ? 176 : 255
+  const rgb = { enabled: true, brightness: board.family === 'Dilemma' ? 128 : 64, hue: 0, sat: 255, speed: 32, effect: 13 }
   const rgbEeprom = { ...rgb }
   const comboCount = 24
   const comboKeys = 4
@@ -209,7 +232,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
       case 0x11: data[1] = layers; break
       case 0x14:
       case 0x15: {
-        if (!encoderCount) return false
+        if (!encoderCount || (hardware && data[2]! >= encoderCount)) return false
         const index = data[1]! < layers && data[2]! < encoderCount
           ? data[1]! * encoderStride + data[2]! * 2 + Number(data[3] === 0)
           : -1
@@ -370,7 +393,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
     get opened() { return opened },
     vendorId: BASTARDKB_VENDOR_ID,
     productId,
-    productName: `${variant.label} · Demo`,
+    productName: `${board.label} · Demo`,
     async open() {
       if (opened) return
       opened = true

@@ -4,7 +4,7 @@
 
 import { definitionKey } from '~/lib/customDefinitions'
 import { EditHistory } from '~/lib/history'
-import type { Layout } from '~/lib/keyboards'
+import { layoutEncoderIndices, type Layout } from '~/lib/keyboards'
 import { effectiveLayerName, planAddLayer, planDeleteLayer, type AddLayerPlan, type DeleteLayerPlan, type LayerSnapshot } from '~/lib/layerOps'
 import type { ArgosComboDefinition, ArgosLed } from '~/lib/protocol/argos'
 import { HidUnsupportedError } from '~/lib/protocol/bytes'
@@ -185,8 +185,8 @@ export function useKeymap() {
     const keys = await s.via.getLayer(layer, rows, cols)
     const encoders = new Map<number, EncoderCodes>()
     if (s.info.encoders) {
-      for (const { encoder } of board?.keys ?? []) {
-        if (encoder === undefined || encoders.has(encoder)) continue
+      for (const encoder of layoutEncoderIndices(board)) {
+        if (s.info.encoderCount !== undefined && encoder >= s.info.encoderCount) continue
         encoders.set(encoder, {
           ccw: await s.via.getEncoder(layer, encoder, false),
           cw: await s.via.getEncoder(layer, encoder, true),
@@ -236,6 +236,7 @@ export function useKeymap() {
   async function setEncoder(layer: number, index: number, clockwise: boolean, code: number) {
     const s = ensureSession()
     if (!s.info.encoders) throw new Error('Keyboard does not support encoder mapping')
+    if (s.info.encoderCount !== undefined && index >= s.info.encoderCount) throw new Error('Encoder is outside the firmware map')
     await s.via.setEncoder(layer, index, clockwise, code)
     if (session.value !== s) return
     const data = layers.value.get(layer)

@@ -1,13 +1,27 @@
 <script setup lang="ts">
-import { variantLabel } from '~/lib/keyboards'
+import AppHalfHardwareControls from './AppHalfHardwareControls.vue'
+import { hardwareKey, type HardwareConfig } from '~/lib/keyboards'
 
 defineProps<{ collapsed: boolean }>()
 const {
   session, modelName, demo, status, handedness, handednessKnown, definitionSource,
-  variantId, variantOptions, variantNeedsConfirmation, setVariant,
+  model, hardware, requiredPointer, hardwareNeedsConfirmation, setHardware,
 } = useKeyboard()
 const firmware = computed(() => session.value && `VIA ${session.value.info.viaProtocolVersion} · ${session.value.info.argos ? 'Argos detected' : 'Argos not detected'}`)
-const handednessName = computed(() => handedness.value === 'left' ? 'Left-handed' : 'Right-handed')
+const pointingSide = computed(() => {
+  const config = hardware.value
+  if (config && config.left.pointer === 'none' && config.right.pointer === 'none') return
+  const half = handedness.value === 'left' ? 'Left half' : 'Right half'
+  return handednessKnown.value ? half : `${half} · not verified by firmware`
+})
+const draft = shallowRef<HardwareConfig>()
+watch(hardware, (value) => { draft.value = value }, { immediate: true })
+const changed = computed(() => model.value && hardware.value && draft.value
+  && hardwareKey(model.value, hardware.value) !== hardwareKey(model.value, draft.value))
+
+function applyHardware() {
+  if (draft.value) setHardware(draft.value)
+}
 </script>
 
 <template>
@@ -51,16 +65,14 @@ const handednessName = computed(() => handedness.value === 'left' ? 'Left-handed
       <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm tabular-nums">
         <dt class="text-base-content/70">Model</dt>
         <dd class="font-semibold wrap-anywhere">{{ modelName }}</dd>
-        <dt class="text-base-content/70">Handedness</dt>
-        <dd>
-          {{ handednessKnown ? handednessName : `Unknown — Argos not detected, using the ${handednessName.toLowerCase()} layout` }}
-        </dd>
+        <dt v-if="pointingSide" class="text-base-content/70">Primary pointing side</dt>
+        <dd v-if="pointingSide">{{ pointingSide }}</dd>
         <dt class="text-base-content/70">VIA protocol</dt>
         <dd>{{ session.info.viaProtocolVersion }}</dd>
         <dt class="text-base-content/70">Layers</dt>
         <dd>{{ session.info.layerCount }}</dd>
-        <dt class="text-base-content/70">Encoder</dt>
-        <dd>{{ session.info.encoders ? 'Supported' : 'Not detected' }}</dd>
+        <dt class="text-base-content/70">Encoder slots</dt>
+        <dd>{{ session.info.encoderCount ?? 'Detected · count unknown' }}</dd>
         <dt class="text-base-content/70">Argos protocol</dt>
         <dd>{{ session.info.argos ? `0x${session.info.argos.protocolVersion.toString(16).padStart(3, '0').toUpperCase()}` : 'Not detected' }}</dd>
         <dt class="text-base-content/70">Pointing controls</dt>
@@ -68,21 +80,32 @@ const handednessName = computed(() => handedness.value === 'left' ? 'Left-handed
         <dt class="text-base-content/70">Definition</dt>
         <dd>{{ definitionSource === 'custom' ? 'Custom' : 'Built-in' }}</dd>
       </dl>
-      <label v-if="variantOptions.length" class="mt-4 grid gap-1 border-t border-base-content/10 pt-3 text-sm font-semibold">
-        Variant
-        <select
-          :value="variantNeedsConfirmation ? '' : variantId"
-          :disabled="status !== 'connected'"
-          class="select select-sm w-full min-w-0"
-          @change="setVariant(($event.target as HTMLSelectElement).value)"
-        >
-          <option v-if="variantNeedsConfirmation" value="" disabled>Select the keyboard’s variant</option>
-          <option v-for="item in variantOptions" :key="item.id" :value="item.id">{{ variantLabel(item) }}</option>
-        </select>
-        <span class="text-xs font-normal text-base-content/75">
-          {{ variantNeedsConfirmation ? 'Confirm the physical variant to enable per-key RGB.' : 'Saved for this USB model.' }}
-        </span>
-      </label>
+      <form v-if="model && draft" class="mt-4 grid gap-2 border-t border-base-content/10 pt-3" @submit.prevent="applyHardware">
+        <h3 class="text-sm font-bold">Hardware</h3>
+        <AppHalfHardwareControls
+          v-model="draft"
+          :board="model"
+          :disabled="demo || status !== 'connected'"
+          :encoder-count="session.info.encoderCount"
+          :encoder-detected="session.info.encoders"
+          :required-pointer="requiredPointer"
+        />
+        <p v-if="!demo && session.info.encoders && session.info.encoderCount === undefined" class="text-xs text-base-content/75">
+          Firmware reports encoders but not how many. Select the halves that have one.
+        </p>
+        <p v-else-if="!demo && session.info.encoderCount === 1" class="text-xs text-base-content/75">
+          Firmware reports one encoder. Select the half where it is installed.
+        </p>
+        <p v-if="!demo && hardwareNeedsConfirmation" class="text-xs text-base-content/75">
+          Per-key RGB needs a confirmed Cirque or Procyon touchpad. Select the installed hardware and apply.
+        </p>
+        <p v-if="!demo && definitionSource === 'custom'" class="text-xs text-base-content/75">
+          Your custom definition still controls the key layout.
+        </p>
+        <button v-if="!demo" type="submit" class="btn btn-primary btn-sm" :disabled="status !== 'connected' || (!changed && !hardwareNeedsConfirmation)">
+          Apply hardware
+        </button>
+      </form>
     </section>
   </div>
 </template>

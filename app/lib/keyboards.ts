@@ -10,10 +10,7 @@ import charybdis from '~/data/keyboards/charybdis_4x6.json'
 import charybdisLeft from '~/data/keyboards/charybdis_4x6_left.json'
 import dilemma2 from '~/data/keyboards/dilemma_3x5_2.json'
 import dilemma3 from '~/data/keyboards/dilemma_3x5_3.json'
-import dilemma3Procyon from '~/data/keyboards/dilemma_3x5_3_procyon.json'
-import dilemma3Trackball from '~/data/keyboards/dilemma_3x5_3_trackball.json'
 import dilemmaMax from '~/data/keyboards/dilemma_4x6_4.json'
-import dilemmaMaxProcyon from '~/data/keyboards/dilemma_4x6_4_procyon.json'
 
 export interface CustomKeycode {
   name: string
@@ -22,6 +19,20 @@ export interface CustomKeycode {
 }
 
 export type Handedness = 'right' | 'left'
+
+export type PointerKind = 'none' | 'trackball' | 'cirque' | 'procyon'
+export interface HalfHardware { pointer: PointerKind; encoder: boolean }
+export interface HardwareConfig { left: HalfHardware; right: HalfHardware }
+export type ModelId = 'charybdis-3x5' | 'charybdis-3x6' | 'charybdis-4x6'
+  | 'dilemma-3x5-2' | 'dilemma-3x5-3' | 'dilemma-4x6-4'
+
+export interface KeyboardModel {
+  id: ModelId
+  label: string
+  family: 'Charybdis' | 'Dilemma'
+  productId: number
+  stock: HardwareConfig
+}
 
 export interface KeyboardVariant {
   id: string
@@ -35,12 +46,23 @@ export interface KeyboardVariant {
 }
 
 interface PointingDevice {
-  kind: Exclude<KeyboardVariant['pointing'], 'none'>
+  kind: Exclude<PointerKind, 'none'>
   /** Center and dimensions in key units. */
   x: number
   y: number
   w: number
   h: number
+}
+
+interface HalfPointer extends PointingDevice {
+  side: Handedness
+}
+
+interface RotaryKnob {
+  index: number
+  x: number
+  y: number
+  size: number
 }
 
 export interface KeyboardDefinition {
@@ -49,8 +71,8 @@ export interface KeyboardDefinition {
   productId: string
   matrix: { rows: number; cols: number }
   pointing?: PointingDevice
-  /** With EC11 installed, these left thumb keys mirror their right-side counterparts. */
-  ec11Thumbs?: Readonly<Record<string, string>>
+  pointers?: HalfPointer[]
+  rotary?: RotaryKnob[]
   customKeycodes?: CustomKeycode[]
   layouts: { keymap: unknown[][] }
 }
@@ -72,39 +94,160 @@ export interface LayoutKey {
 
 export interface Layout {
   keys: LayoutKey[]
-  pointing?: PointingDevice
-  ec11Thumbs?: KeyboardDefinition['ec11Thumbs']
+  pointers: HalfPointer[]
+  rotary: RotaryKnob[]
   width: number
   height: number
 }
 
-function withoutEc11({ ec11Thumbs: _, pointing, ...definition }: typeof mini | typeof nano): KeyboardDefinition {
-  return {
-    ...definition,
-    pointing: { ...pointing, kind: 'trackball' },
-    // The EC11 click is an ordinary matrix key on the standard board.
-    layouts: { keymap: definition.layouts.keymap.map(row =>
-      row.map(item => typeof item === 'string' && item.endsWith('\ne0') ? item.split('\n')[0] : item),
-    ) },
-  }
+/** VIA encoder indices for push-key encoders and standalone rotary knobs. */
+export function layoutEncoderIndices(layout: Layout | null | undefined): number[] {
+  if (!layout) return []
+  const indices = new Set<number>()
+  for (const { encoder } of layout.keys) if (encoder !== undefined) indices.add(encoder)
+  for (const { index } of layout.rotary) indices.add(index)
+  return [...indices].sort((a, b) => a - b)
 }
 
 const definitions = {
   'charybdis-4x6': charybdis,
   'charybdis-4x6-left': charybdisLeft,
-  'charybdis-3x6': withoutEc11(mini),
+  'charybdis-3x6': mini,
   'charybdis-3x6-ec11': mini,
   'charybdis-3x6-left': miniLeft,
-  'charybdis-3x5': withoutEc11(nano),
+  'charybdis-3x5': nano,
   'charybdis-3x5-ec11': nano,
   'charybdis-3x5-left': nanoLeft,
   'dilemma-3x5-2': dilemma2,
   'dilemma-3x5-3': dilemma3,
-  'dilemma-3x5-3-procyon': dilemma3Procyon,
-  'dilemma-3x5-3-trackball': dilemma3Trackball,
+  'dilemma-3x5-3-procyon': { ...dilemma3, name: `${dilemma3.name} Procyon`, pointing: { ...dilemma3.pointing, kind: 'procyon' } },
+  'dilemma-3x5-3-trackball': { ...dilemma3, name: `${dilemma3.name} Trackball`, pointing: { ...dilemma3.pointing, kind: 'trackball' } },
   'dilemma-4x6-4': dilemmaMax,
-  'dilemma-4x6-4-procyon': dilemmaMaxProcyon,
+  'dilemma-4x6-4-procyon': { ...dilemmaMax, name: `${dilemmaMax.name} Procyon`, pointing: { ...dilemmaMax.pointing, kind: 'procyon' } },
 } as Record<string, KeyboardDefinition>
+
+const sides = ['left', 'right'] as const
+const pointerKinds: readonly PointerKind[] = ['none', 'trackball', 'cirque', 'procyon']
+
+export const MODELS: readonly KeyboardModel[] = ([
+  'charybdis-3x5', 'charybdis-3x6', 'charybdis-4x6', 'dilemma-3x5-2', 'dilemma-3x5-3', 'dilemma-4x6-4',
+] as const).map(id => {
+  const def = definitions[id]!
+  const family = id.startsWith('charybdis-') ? 'Charybdis' : 'Dilemma'
+  const encoder = id === 'dilemma-3x5-3' || id === 'dilemma-4x6-4'
+  return {
+    id, family, label: def.name, productId: Number(def.productId),
+    stock: { left: { pointer: 'none', encoder }, right: { pointer: def.pointing!.kind, encoder } },
+  }
+})
+
+export function allowedPointers(_model: KeyboardModel | ModelId): readonly PointerKind[] {
+  return pointerKinds
+}
+
+export function hardwareKey(model: KeyboardModel | ModelId, hardware: HardwareConfig): string {
+  const id = typeof model === 'string' ? model : model.id
+  const { left, right } = hardware
+  return `${id}:L-${left.pointer}${left.encoder ? '+enc' : ''}/R-${right.pointer}${right.encoder ? '+enc' : ''}`
+}
+
+export function parseHardwareKey(key: string): { model: ModelId; hardware: HardwareConfig } | undefined {
+  const model = MODELS.find(model => key === model.id || key.startsWith(`${model.id}:`) || key.startsWith(`${model.id}-`))
+  if (!model) return
+  if (key.startsWith(`${model.id}:`)) {
+    const match = /^L-(none|trackball|cirque|procyon)(\+enc)?\/R-(none|trackball|cirque|procyon)(\+enc)?$/.exec(key.slice(model.id.length + 1))
+    if (!match || /\s$/.test(key)) return
+    return { model: model.id, hardware: {
+      left: { pointer: match[1] as PointerKind, encoder: !!match[2] },
+      right: { pointer: match[3] as PointerKind, encoder: !!match[4] },
+    } }
+  }
+  const legacy = KEYBOARD_VARIANTS.find(variant => variant.id === key)
+  if (!legacy) return
+  return { model: model.id, hardware: {
+    left: { pointer: legacy.handedness === 'left' ? legacy.pointing : 'none', encoder: legacy.ec11 || model.stock.left.encoder },
+    right: { pointer: legacy.handedness === 'right' ? legacy.pointing : 'none', encoder: model.stock.right.encoder },
+  } }
+}
+
+export function buildDefinition(model: KeyboardModel | ModelId, hardware: HardwareConfig): KeyboardDefinition {
+  const selected = typeof model === 'string' ? MODELS.find(item => item.id === model) : model
+  if (!selected) throw new Error(`Unknown keyboard model: ${model}`)
+  const base = definitions[selected.id]!
+  const leftDefinition = definitions[`${selected.id}-left`]
+  const rightLayout = parseLayout(base)
+  const leftLayout = leftDefinition ? parseLayout(leftDefinition) : rightLayout
+  const halfRows = base.matrix.rows / 2
+  const isCharybdis = selected.family === 'Charybdis'
+  // Two large pads need a little extra room in the Max's narrower split gap.
+  const splitSpace = selected.id === 'dilemma-4x6-4' && hardware.left.pointer !== 'none' && hardware.right.pointer !== 'none' ? 1.2 : 0
+  const pointers: HalfPointer[] = []
+  const rotary: RotaryKnob[] = []
+  const keymap: unknown[][] = []
+  let encoderIndex = 0
+  for (const side of sides) {
+    const { pointer, encoder } = hardware[side]
+    const left = side === 'left'
+    const shift = left ? 0 : splitSpace
+    const hasPointer = pointer !== 'none'
+    const source = isCharybdis && left === hasPointer ? leftLayout : rightLayout
+    const keys = source.keys.filter(key => (key.row < halfRows) === left)
+    const thumbRow = left ? halfRows - 1 : base.matrix.rows - 1
+    const anchor = (left ? leftLayout : rightLayout).pointers.find(p => p.side === side)
+      ?? rightLayout.pointers[0]!
+    const anchorX = left && anchor.side !== side ? rightLayout.width - anchor.x : anchor.x
+    const knobSize = 1.15
+    const axis = left ? -1 : 1
+    if (hasPointer) {
+      const w = pointer === 'trackball' ? (isCharybdis ? 1.15 : 1.8) : 2.05
+      const h = pointer === 'procyon' ? 2.52 : w
+      pointers.push({
+        side, kind: pointer, w, h,
+        x: anchorX + shift + (isCharybdis ? axis * (w - knobSize) / 2 : 0),
+        y: anchor.y + (isCharybdis ? (h - knobSize) / 2 : 0),
+      })
+    }
+    const index = encoder ? encoderIndex++ : undefined
+    const middleCol = base.matrix.cols - 2
+    const push = encoder && (isCharybdis
+      ? (!hasPointer ? keys.find(key => key.row === thumbRow && key.col === middleCol) : undefined)
+      : keys.find(key => key.encoder !== undefined))
+    if (index !== undefined && !push) {
+      const device = hasPointer ? pointers.at(-1) : undefined
+      const x = isCharybdis && device
+        ? device.x + axis * (device.w / 2 + knobSize / 2 + .3)
+        : (left ? 3.1 : rightLayout.width - 3.1) + shift
+      rotary.push({ index, x, y: isCharybdis ? device?.y ?? anchor.y : 3.95, size: knobSize })
+    }
+    // The surviving upper thumb switches mirror the pointing half. On 4x6
+    // the two lower switches are still present and keep their original positions.
+    const upperThumb = (key: LayoutKey, row: number) => key.row === row && (halfRows === 4 || layoutKeyCenter(key).y < 5.5)
+    const mirrors = isCharybdis && push
+      ? (left ? rightLayout : leftLayout).keys.filter(key => upperThumb(key, left ? base.matrix.rows - 1 : halfRows - 1))
+        .sort((a, b) => axis * (layoutKeyCenter(a).x - layoutKeyCenter(b).x))
+      : []
+    const remaining = mirrors.length
+      ? keys.filter(key => key !== push && upperThumb(key, thumbRow))
+        .sort((a, b) => -axis * (layoutKeyCenter(a).x - layoutKeyCenter(b).x))
+      : []
+    for (const key of keys) {
+      const mirror = mirrors[remaining.indexOf(key)]
+      const center = layoutKeyCenter(mirror ?? key)
+      const moved = key === push && isCharybdis
+      const x = shift + (moved ? anchorX : mirror ? rightLayout.width - center.x : center.x)
+      const y = moved ? anchor.y : center.y
+      const w = moved ? knobSize : key.w
+      const h = moved ? knobSize : key.h
+      const r = key === push ? 0 : mirror ? -mirror.r : key.r
+      const label = `${key.row},${key.col}${key === push ? `\n\n\n\n\n\n\n\n\ne${index}` : ''}`
+      keymap.push([{ rx: x, ry: y, r, x: -w / 2, y: -h / 2, w, h }, label])
+    }
+  }
+  return {
+    name: selected.label, vendorId: base.vendorId, productId: base.productId, matrix: base.matrix,
+    customKeycodes: base.customKeycodes, pointers, rotary, layouts: { keymap },
+  }
+}
 
 export const KEYBOARD_VARIANTS: readonly KeyboardVariant[] = Object.entries(definitions).map(([id, def]) => ({
   id,
@@ -113,7 +256,7 @@ export const KEYBOARD_VARIANTS: readonly KeyboardVariant[] = Object.entries(defi
   productId: Number(def.productId),
   handedness: id.endsWith('-left') ? 'left' : 'right',
   pointing: def.pointing?.kind ?? 'none',
-  ec11: def.ec11Thumbs !== undefined,
+  ec11: id.endsWith('-ec11'),
 }))
 
 export function variantsFor(productId: number): KeyboardVariant[] {
@@ -146,12 +289,14 @@ export function resolveConnectedVariant(
 
 export function definitionForVariant(id: string): KeyboardDefinition {
   if (!Object.hasOwn(definitions, id)) throw new Error(`Unknown keyboard variant: ${id}`)
-  return definitions[id]!
+  const parsed = parseHardwareKey(id)!
+  const built = buildDefinition(parsed.model, parsed.hardware)
+  return { ...built, name: definitions[id]!.name }
 }
 
 export function definitionFor(productId: number, handedness: Handedness = 'right'): KeyboardDefinition | undefined {
   const variant = KEYBOARD_VARIANTS.find(variant => variant.productId === productId && variant.handedness === handedness)
-  return variant ? definitions[variant.id] : undefined
+  return variant && definitionForVariant(variant.id)
 }
 
 interface KleProps {
@@ -240,6 +385,21 @@ export function parseLayout(def: KeyboardDefinition): Layout {
     right = Math.max(right, x + hw)
     bottom = Math.max(bottom, y + hh)
   }
+  const p = def.pointing
+  const pointers: HalfPointer[] = def.pointers ?? (p ? [{ ...p, side: p.x < (left + right) / 2 ? 'left' : 'right' }] : [])
+  const rotary = def.rotary ?? []
+  for (const { x, y, w, h } of pointers) {
+    left = Math.min(left, x - w / 2)
+    top = Math.min(top, y - h / 2)
+    right = Math.max(right, x + w / 2)
+    bottom = Math.max(bottom, y + h / 2)
+  }
+  for (const { x, y, size } of rotary) {
+    left = Math.min(left, x - size / 2)
+    top = Math.min(top, y - size / 2)
+    right = Math.max(right, x + size / 2)
+    bottom = Math.max(bottom, y + size / 2)
+  }
   if (left || top) {
     for (const k of keys) {
       k.x -= left
@@ -248,7 +408,9 @@ export function parseLayout(def: KeyboardDefinition): Layout {
       k.ry -= top
     }
   }
-  const p = def.pointing
-  const pointing = p && { ...p, x: p.x - left, y: p.y - top }
-  return { keys, pointing, ec11Thumbs: def.ec11Thumbs, width: right - left, height: bottom - top }
+  return {
+    keys, width: right - left, height: bottom - top,
+    pointers: pointers.map(p => ({ ...p, x: p.x - left, y: p.y - top })),
+    rotary: rotary.map(knob => ({ ...knob, x: knob.x - left, y: knob.y - top })),
+  }
 }

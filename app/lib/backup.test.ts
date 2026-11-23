@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { exportConfig, importConfig } from './backup'
-import { definitionFor, definitionForVariant, parseLayout } from './keyboards'
+import { buildDefinition, definitionFor, definitionForVariant, hardwareKey, parseHardwareKey, parseLayout } from './keyboards'
 import { openSession } from './protocol/session'
 import { createSimulatedDevice } from './sim/device'
 
@@ -12,6 +12,7 @@ describe('keyboard configuration backup', () => {
     const text = 'こんにちは 🌍'.repeat(3)
     try {
       await via.setEncoder(4, 1, false, 0x002b) // The nonphysical slot also lives in EEPROM.
+      await via.setEncoder(4, 0, false, 0x002d)
       await via.writeMacros(Uint8Array.of(0x48, 0x69, 0))
       await argos!.setCombo(0, { result: 4, keys: [6, 7, 8, 9] })
       await argos!.setTapDance(0, { onTap: 4, onHold: 5, onDoubleTap: 6, onTapHold: 7, tappingTerm: 230 })
@@ -23,7 +24,18 @@ describe('keyboard configuration backup', () => {
       await layerMeta!.setName(hiddenLayer, '隠し🔑')
       await layerMeta!.setVisibleCount(3)
       await textSlots!.write(0, text)
-      const original = await exportConfig(session, layout, 'builtin', 'charybdis-3x6')
+      const ec11 = parseHardwareKey('charybdis-3x6-ec11')!
+      const activeHardware = hardwareKey(ec11.model, ec11.hardware)
+      const original = await exportConfig(session, layout, 'builtin', activeHardware)
+      expect(JSON.parse(original).hardwareKey).toBe(activeHardware)
+      const legacy = JSON.parse(original)
+      for (const layer of legacy.encoders) layer.push({ ccw: 1, cw: 1 })
+      legacy.encoders[4][1].ccw = 0x002b
+      delete legacy.encoderIndices
+      expect(legacy.encoders[4]).toEqual([{ ccw: 0x002d, cw: 1 }, { ccw: 0x002b, cw: 1 }])
+      legacy.version = 6
+      legacy.variantId = 'charybdis-3x6'
+      delete legacy.hardwareKey
       const { slotCount, maxLen } = await textSlots!.info()
       const saved = JSON.parse(original).textSlots
       expect(saved).toMatchObject({ slotCount, maxLen })
@@ -37,6 +49,7 @@ describe('keyboard configuration backup', () => {
 
       await via.setKeycode(0, 0, 0, 0x002a)
       await via.setEncoder(4, 1, false, 0x002c)
+      await via.setEncoder(4, 0, false, 0x002e)
       await via.resetMacros()
       await textSlots!.write(0, 'replacement')
       await textSlots!.write(1, 'must be cleared')
@@ -71,18 +84,20 @@ describe('keyboard configuration backup', () => {
       await argos!.setLed(9, 40, { r: 1, g: 2, b: 3, custom: true, passthrough: false, on: true })
 
       const progress: number[] = []
-      const summary = await importConfig(session, layout, original, event => progress.push(event.completed))
+      const summary = await importConfig(session, layout, JSON.stringify(legacy), event => progress.push(event.completed), activeHardware)
       expect(summary.skipped).toEqual([])
       expect(summary.written.slice(0, 2)).toEqual(['Keymap', 'Text slots'])
       expect(await textSlots!.read(0)).toBe(text)
       expect(await textSlots!.read(1)).toBe('')
       expect(summary.written).toContain('Layer metadata')
+      expect(await via.getEncoder(4, 0, false)).toBe(0x002d)
+      expect(await via.getEncoder(4, 1, false)).toBe(0x002c)
       expect(await layerMeta!.getName(1)).toBe('')
       expect(await layerMeta!.getName(hiddenLayer)).toBe('隠し🔑')
       expect((await layerMeta!.info()).visibleCount).toBe(3)
       expect(progress[0]).toBe(0)
       expect(progress.at(-1)).toBe(summary.written.length)
-      expect(await exportConfig(session, layout, 'builtin', 'charybdis-3x6')).toBe(original)
+      expect(await exportConfig(session, layout, 'builtin', activeHardware)).toBe(original)
     } finally {
       await session.close()
     }
@@ -122,7 +137,7 @@ describe('keyboard configuration backup', () => {
       // Identical custom layouts do not override a known handedness mismatch.
       const layout = parseLayout(definitionFor(productId)!)
       const json = await exportConfig(source, layout, 'custom')
-      expect(JSON.parse(json)).toMatchObject({ version: 6, handedness: 'left', definitionSource: 'custom' })
+      expect(JSON.parse(json)).toMatchObject({ version: 7, handedness: 'left', definitionSource: 'custom' })
       const send = vi.spyOn(device, 'sendReport')
       await expect(importConfig(receiver, layout, json)).rejects.toThrow('handedness does not match')
       expect(send).not.toHaveBeenCalled()
@@ -328,7 +343,7 @@ describe('keyboard configuration backup', () => {
     }
   })
 
-  it.each([6, 5])('restores a version %i keymap across Dilemma Max variants without writing incompatible sections', async version => {
+  it.each([7, 6, 5])('restores a version %i keymap across Dilemma Max variants without writing incompatible sections', async version => {
     const sourceId = 'dilemma-4x6-4-procyon'
     const receiverId = 'dilemma-4x6-4'
     const source = await openSession(createSimulatedDevice({ variant: sourceId }))
@@ -341,23 +356,55 @@ describe('keyboard configuration backup', () => {
       await receiver.pointer!.setAutoMouseTime(1250)
       const led = { r: 1, g: 2, b: 3, custom: true, passthrough: false, on: true }
       await receiver.argos!.setLed(0, 0, led)
-      const data = JSON.parse(await exportConfig(source, sourceLayout, 'builtin', sourceId))
-      expect(data).toMatchObject({ variantId: sourceId, pointerType: 1, ledCount: 104 })
+      const sourceHardware = parseHardwareKey(sourceId)!
+      const receiverHardware = parseHardwareKey(receiverId)!
+      const activeHardware = hardwareKey(receiverHardware.model, receiverHardware.hardware)
+      const sourceHardwareKey = hardwareKey(sourceHardware.model, sourceHardware.hardware)
+      const data = JSON.parse(await exportConfig(source, sourceLayout, 'builtin', sourceHardwareKey))
+      expect(data).toMatchObject({ hardwareKey: sourceHardwareKey, pointerType: 1, ledCount: 104 })
       expect(data.leds[0]).toHaveLength(104)
+      data.version = version
+      if (version < 7) {
+        data.variantId = sourceId
+        delete data.hardwareKey
+      }
       if (version === 5) {
-        data.version = 5
         delete data.variantId
         delete data.pointerType
         delete data.ledCount
       }
 
-      const summary = await importConfig(receiver, receiverLayout, JSON.stringify(data))
+      const summary = await importConfig(receiver, receiverLayout, JSON.stringify(data), undefined, activeHardware)
       expect(summary.skipped).toContain('Pointing settings (pointing device type differs)')
       expect(summary.skipped).toContain('Per-LED RGB (LED count differs: backup 104, keyboard 102)')
       expect(summary.written).toContain('Keymap')
       expect(await receiver.via.getKeycode(0, 0, 0)).toBe(0x002a)
       expect(await receiver.pointer!.getAutoMouseTime()).toBe(1250)
       expect(await receiver.argos!.getLed(0, 0)).toEqual(led)
+    } finally {
+      await Promise.all([source.close(), receiver.close()])
+    }
+  })
+
+  it('skips pointer settings when the second sensor differs despite an identical primary probe', async () => {
+    const model = 'dilemma-3x5-3'
+    const from = { left: { pointer: 'cirque', encoder: false }, right: { pointer: 'trackball', encoder: true } } as const
+    const to = { ...from, right: { pointer: 'procyon', encoder: true } } as const
+    const source = await openSession(createSimulatedDevice({ model, hardware: from }))
+    const receiver = await openSession(createSimulatedDevice({ model, hardware: to }))
+    try {
+      const sourceLayout = parseLayout(buildDefinition(model, from))
+      const receiverLayout = parseLayout(buildDefinition(model, to))
+      expect(source.info.pointerType).toBe(receiver.info.pointerType)
+      await source.pointer!.setAutoMouseTime(300)
+      await receiver.pointer!.setAutoMouseTime(500)
+      const backup = await exportConfig(source, sourceLayout, 'builtin', hardwareKey(model, from))
+      expect(JSON.parse(backup).encoders[0]).toHaveLength(1)
+      const summary = await importConfig(receiver, receiverLayout, backup, undefined, hardwareKey(model, to))
+      expect(summary.written).toContain('Keymap')
+      expect(summary.written).toContain('Encoders')
+      expect(summary.skipped).toContain('Pointing settings (pointing device type differs)')
+      expect(await receiver.pointer!.getAutoMouseTime()).toBe(500)
     } finally {
       await Promise.all([source.close(), receiver.close()])
     }

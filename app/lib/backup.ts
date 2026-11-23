@@ -1,12 +1,11 @@
-import type { Handedness, Layout } from './keyboards'
+import { hardwareKey, layoutEncoderIndices, parseHardwareKey, type Handedness, type HardwareConfig, type Layout } from './keyboards'
 import type { ArgosComboDefinition, ArgosLed, ArgosTapDance } from './protocol/argos'
 import { HidUnsupportedError } from './protocol/bytes'
 import type { PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from './protocol/pointer'
 import type { KeyboardSession } from './protocol/session'
 import type { ViaRgbColor, ViaClient } from './protocol/via'
 
-const VERSION = 6
-const ENCODER_SLOTS = 2 // Both EC11 builds store two slots, though only slot 0 is physical.
+const VERSION = 7
 const LED_LAYERS = 10 // The Argos LED store is independent of the VIA layer count.
 const MODES = 14
 const WORD = 0xffff
@@ -29,7 +28,7 @@ type Backup = {
   version: typeof VERSION
   vendorId: number
   productId: number
-  variantId: string | null
+  hardwareKey: string | null
   pointerType: number | null
   ledCount: number | null
   handedness: Handedness | 'unknown'
@@ -40,6 +39,7 @@ type Backup = {
   layers: number[][]
   layerMeta?: { visibleCount: number; names: string[] }
   textSlots?: { slotCount: number; maxLen: number; slots: string[] }
+  encoderIndices?: number[]
   encoders?: Encoder[][]
   macros?: MacroBackup
   argos?: ArgosBackup
@@ -78,19 +78,26 @@ function layoutFingerprint(layout: Layout): string {
   return layout.keys.map(({ row, col }) => `${row},${col}`).sort().join(';')
 }
 
+function backupEncoderIndices(info: KeyboardSession['info'], layout: Layout): number[] {
+  if (info.encoderCount !== undefined) return Array.from({ length: info.encoderCount }, (_, index) => index)
+  return info.encoders ? layoutEncoderIndices(layout) : []
+}
+
 export async function exportConfig(
   { info, via, argos, pointer, textSlots, layerMeta }: KeyboardSession,
   layout: Layout,
   definitionSource: Backup['definitionSource'],
-  variantId?: string,
+  hardwareId?: string,
 ): Promise<string> {
   const { vendorId, productId, layerCount, matrix } = info
   const ledCount = info.profile?.ledCount
+  const composition = hardwareId ? parseHardwareKey(hardwareId) : undefined
+  const encoderIndices = backupEncoderIndices(info, layout)
   if (!matrix) throw new Error('The keyboard matrix size is unknown.')
   const { rows, cols } = matrix
   const data: Backup = {
     version: VERSION, vendorId, productId, layerCount, matrix,
-    variantId: variantId ?? null,
+    hardwareKey: composition ? hardwareKey(composition.model, composition.hardware) : null,
     pointerType: info.pointerType ?? null,
     ledCount: ledCount ?? null,
     handedness: info.argos?.pointingSide ?? 'unknown',
@@ -106,10 +113,15 @@ export async function exportConfig(
     const { slotCount, maxLen } = await textSlots.info()
     data.textSlots = { slotCount, maxLen, slots: await readEach(slotCount, slot => textSlots.read(slot)) }
   }
-  if (info.encoders) {
-    data.encoders = await readEach(layerCount, layer => readEach(ENCODER_SLOTS, async index => ({
-      ccw: await via.getEncoder(layer, index, false), cw: await via.getEncoder(layer, index, true),
-    })))
+  if (encoderIndices.length) {
+    data.encoderIndices = encoderIndices
+    data.encoders = await readEach(layerCount, async layer => {
+      const slots: Encoder[] = []
+      for (const index of encoderIndices) slots.push({
+        ccw: await via.getEncoder(layer, index, false), cw: await via.getEncoder(layer, index, true),
+      })
+      return slots
+    })
   }
   const macros = await optional(async () => {
     const count = await via.getMacroCount()
@@ -187,6 +199,7 @@ export async function importConfig(
   layout: Layout,
   json: string,
   onProgress?: (progress: ImportProgress) => void,
+  activeHardwareKey?: string,
 ): Promise<ImportSummary> {
   let parsed: unknown
   try { parsed = JSON.parse(json) } catch { invalid('not valid JSON') }
@@ -195,11 +208,23 @@ export async function importConfig(
   if (data.version === 2) invalid('backup version 2 does not record the vendor ID; export a new backup from the source keyboard')
   const version = int(data.version, VERSION, 'unsupported backup version')
   if (version < 3) invalid('unsupported backup version')
-  if (version === VERSION && data.variantId !== null && (typeof data.variantId !== 'string' || !data.variantId)) invalid('keyboard variant ID')
-  const backedUpPointerType = version === VERSION && data.pointerType !== null
+  const currentHardware = activeHardwareKey ? parseHardwareKey(activeHardwareKey)?.hardware : undefined
+  let savedHardware: HardwareConfig | undefined
+  if (version >= 7 && data.hardwareKey !== null) {
+    const saved = typeof data.hardwareKey === 'string' ? parseHardwareKey(data.hardwareKey) : undefined
+    if (!saved || hardwareKey(saved.model, saved.hardware) !== data.hardwareKey) invalid('hardware key')
+    savedHardware = saved.hardware
+  } else if (version === 6 && data.variantId !== null) {
+    if (typeof data.variantId !== 'string' || !data.variantId) invalid('keyboard variant ID')
+    // Older backups used the bare right-handed ID for stock and EC11 firmware.
+    const id = (data.variantId === 'charybdis-3x5' || data.variantId === 'charybdis-3x6') && data.encoders !== undefined
+      ? `${data.variantId}-ec11` : data.variantId
+    savedHardware = parseHardwareKey(id)?.hardware
+  }
+  const backedUpPointerType = version >= 6 && data.pointerType !== null
     ? int(data.pointerType, BYTE, 'pointing device type')
     : null
-  const backedUpLedCount = version === VERSION && data.ledCount !== null
+  const backedUpLedCount = version >= 6 && data.ledCount !== null
     ? int(data.ledCount, WORD, 'LED count')
     : null
   if (data.vendorId !== info.vendorId) invalid('vendor ID does not match this keyboard')
@@ -212,7 +237,9 @@ export async function importConfig(
   if (handedness !== 'left' && handedness !== 'right' && handedness !== 'unknown') invalid('backup handedness')
   if (definitionSource !== 'builtin' && definitionSource !== 'custom') invalid('backup definition source')
   const pointingSide = info.argos?.pointingSide
-  if (pointingSide && handedness !== 'unknown' && handedness !== pointingSide) invalid('handedness does not match this keyboard')
+  if (pointingSide && handedness !== 'unknown' && handedness !== pointingSide && (!savedHardware || !currentHardware)) {
+    invalid('handedness does not match this keyboard')
+  }
   if (data.layoutFingerprint !== layoutFingerprint(layout)) invalid('layout fingerprint does not match this keyboard')
   const layers = size(data.layers, info.layerCount, 'keymap layers').map((layer, index) =>
     size(layer, rows * cols, `layer ${index}`).map(key => int(key, WORD, `layer ${index} keycode`)),
@@ -270,19 +297,30 @@ export async function importConfig(
     }
   }
 
-  if (data.encoders !== undefined && info.encoders) {
-    const encoders = size(data.encoders, info.layerCount, 'encoder layers').map(layer =>
-      size(layer, ENCODER_SLOTS, 'encoder slots').map(encoder => numbers(encoder, ['ccw', 'cw'], WORD, 'encoder')),
+  const encoderIndices = new Set(backupEncoderIndices(info, layout))
+  const encoderPlacementDiffers = savedHardware && currentHardware
+    && (savedHardware.left.encoder !== currentHardware.left.encoder || savedHardware.right.encoder !== currentHardware.right.encoder)
+  if (data.encoders !== undefined && encoderIndices.size && !encoderPlacementDiffers) {
+    const layers = size(data.encoders, info.layerCount, 'encoder layers')
+    const saved = version < 7 ? [0, 1] : data.encoderIndices
+    if (!Array.isArray(saved) || !saved.length || saved.length > 256) invalid('encoder indices')
+    const indices = saved.map(value => int(value, BYTE, 'encoder index'))
+    if (new Set(indices).size !== indices.length) invalid('duplicate encoder index')
+    const encoders = layers.map(layer =>
+      size(layer, indices.length, 'encoder slots').map(encoder => numbers(encoder, ['ccw', 'cw'], WORD, 'encoder')),
     )
-    jobs.push({ section: 'Encoders', write: async () => {
+    const writable = indices.flatMap((index, column) => encoderIndices.has(index) ? [{ index, column }] : [])
+    if (writable.length) jobs.push({ section: 'Encoders', write: async () => {
       for (const [layer, slots] of encoders.entries()) {
-        for (const [index, { ccw, cw }] of slots.entries()) {
+        for (const { index, column } of writable) {
+          const { ccw, cw } = slots[column]!
           await via.setEncoder(layer, index, false, ccw)
           await via.setEncoder(layer, index, true, cw)
         }
       }
     } })
-  } else summary.skipped.push('Encoders')
+    else summary.skipped.push('Encoders (no matching encoder indices)')
+  } else summary.skipped.push(encoderPlacementDiffers ? 'Encoders (encoder placement differs)' : 'Encoders')
 
   const macroSize = data.macros === undefined ? undefined : await optional(() => via.getMacroBufferSize())
   if (macroSize) {
@@ -360,10 +398,12 @@ export async function importConfig(
 
   const pointing = data.pointer === undefined ? undefined : record(data.pointer, 'pointing settings')
   const pointingType = pointing && int(pointing.type, BYTE, 'pointing device type')
-  if (pointing && version === VERSION && pointingType !== backedUpPointerType) {
+  if (pointing && version >= 6 && pointingType !== backedUpPointerType) {
     invalid('pointing device type does not match the backup metadata')
   }
-  if (pointing && pointingType !== info.pointerType) {
+  const pointerKindsDiffer = savedHardware && currentHardware
+    && (savedHardware.left.pointer !== currentHardware.left.pointer || savedHardware.right.pointer !== currentHardware.right.pointer)
+  if (pointing && (pointerKindsDiffer || pointingType !== info.pointerType)) {
     summary.skipped.push('Pointing settings (pointing device type differs)')
   } else if (pointing && pointer) {
     const autoMouse = bool(pointing.autoMouseLayerEnabled, 'auto mouse layer')
@@ -417,18 +457,18 @@ export async function importConfig(
   const ledCount = profile?.ledCount
   const savedLeds = data.leds
   const firstLedLayer = Array.isArray(savedLeds) && savedLeds[0]
-  const savedLedCount = version === VERSION
+  const savedLedCount = version >= 6
     ? backedUpLedCount
     : Array.isArray(savedLeds) && savedLeds.length === LED_LAYERS && Array.isArray(firstLedLayer)
       && savedLeds.every(layer => Array.isArray(layer) && layer.length === firstLedLayer.length)
       ? firstLedLayer.length
       : null
   if (savedLeds !== undefined && profile && ledCount === undefined) {
-    summary.skipped.push('Per-LED RGB (select the keyboard variant)')
+    summary.skipped.push('Per-LED RGB (confirm the keyboard hardware)')
   } else if (savedLeds !== undefined && ledCount !== undefined && savedLedCount !== null && savedLedCount !== ledCount) {
     summary.skipped.push(`Per-LED RGB (LED count differs: backup ${savedLedCount}, keyboard ${ledCount})`)
   } else if (savedLeds !== undefined && argos && ledCount) {
-    if (version === VERSION && savedLedCount === null) invalid('per-LED RGB requires a backup LED count')
+    if (version >= 6 && savedLedCount === null) invalid('per-LED RGB requires a backup LED count')
     const leds = size(savedLeds, LED_LAYERS, 'RGB layers').map(layer =>
       size(layer, ledCount, 'layer LED colors').map((value): ArgosLed => {
         const led = record(value, 'LED color')

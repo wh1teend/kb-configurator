@@ -1,32 +1,19 @@
 <script setup lang="ts">
-import { KEYBOARD_VARIANTS, definitionForVariant, variantLabel, variantsFor } from '~/lib/keyboards'
+import AppHalfHardwareControls from '~/components/app/AppHalfHardwareControls.vue'
+import { MODELS, type HardwareConfig, type ModelId } from '~/lib/keyboards'
 
 const { status, error, needsCustomDefinition, webHidAvailable, connect, reconnect, connectDemo } = useKeyboard()
 const opening = ref(false)
 const actionError = ref<string>()
 const connectionError = computed(() => actionError.value ?? error.value)
-const families = (['Charybdis', 'Dilemma'] as const).map((label) => {
-  const productIds = new Set(KEYBOARD_VARIANTS.filter(variant => variant.family === label).map(variant => variant.productId))
-  const models = [...productIds].map(id => variantsFor(id)[0]!).sort((a, b) => {
-    const left = definitionForVariant(a.id).matrix
-    const right = definitionForVariant(b.id).matrix
-    return left.rows - right.rows || left.cols - right.cols
-  })
-  return { label, models }
-})
-const variantId = ref('charybdis-3x6')
+const families = (['Charybdis', 'Dilemma'] as const).map(label => ({
+  label, models: MODELS.filter(item => item.family === label),
+}))
+const modelId = ref<ModelId>('charybdis-3x6')
+const model = computed(() => MODELS.find(item => item.id === modelId.value)!)
+const hardware = shallowRef<HardwareConfig>(model.value.stock)
 const argos = ref(true)
-const ec11 = ref(false)
-const model = computed({
-  get: () => KEYBOARD_VARIANTS.find(variant => variant.id === variantId.value)!.productId,
-  set: (productId: number) => { variantId.value = variantsFor(productId)[0]!.id },
-})
-const modelVariants = computed(() => variantsFor(model.value))
-const variants = computed(() => modelVariants.value.filter(variant => !variant.ec11))
-const ec11Variant = computed(() => modelVariants.value.find(variant => variant.ec11 && variant.id === `${variantId.value}-ec11`))
-const demoVariantId = computed(() => (ec11.value && ec11Variant.value ? ec11Variant.value.id : variantId.value))
-
-watch(variantId, () => { ec11.value = false })
+watch(model, (board) => { hardware.value = board.stock }, { flush: 'sync' })
 
 watch(status, (value) => {
   if (value === 'connected') void navigateTo('/keymap', { replace: true })
@@ -90,28 +77,17 @@ async function run(action: () => Promise<void>, noKeyboardMessage?: string) {
               Reopen last keyboard
             </button>
           </div>
-          <form class="mt-2 grid gap-2" @submit.prevent="run(() => connectDemo(demoVariantId, { argos }))">
+          <form class="mt-2 grid gap-2" @submit.prevent="run(() => connectDemo(modelId, hardware, { argos }))">
             <p class="text-center text-sm text-base-content/75">Or try an example keymap:</p>
             <div class="grid gap-1">
               <label for="example-model" class="text-sm font-semibold">Model</label>
-              <select id="example-model" v-model="model" class="select select-sm w-full" :disabled="opening">
+              <select id="example-model" v-model="modelId" class="select select-sm w-full" :disabled="opening">
                 <optgroup v-for="family in families" :key="family.label" :label="family.label">
-                  <option v-for="item in family.models" :key="item.productId" :value="item.productId">{{ item.label }}</option>
+                  <option v-for="item in family.models" :key="item.id" :value="item.id">{{ item.label }}</option>
                 </optgroup>
               </select>
             </div>
-            <div class="grid gap-1">
-              <label for="example-variant" class="text-sm font-semibold">Variant</label>
-              <select id="example-variant" v-model="variantId" class="select select-sm w-full" :disabled="opening">
-                <option v-for="item in variants" :key="item.id" :value="item.id">
-                  {{ variantLabel(item) }}
-                </option>
-              </select>
-            </div>
-            <label v-if="ec11Variant" class="flex min-h-9 cursor-pointer items-center gap-2 text-sm font-semibold">
-              <input v-model="ec11" type="checkbox" class="checkbox checkbox-primary checkbox-sm" :disabled="opening">
-              EC11 encoder
-            </label>
+            <AppHalfHardwareControls v-model="hardware" :board="model" :disabled="opening" />
             <label class="flex min-h-9 cursor-pointer items-center gap-2 text-sm font-semibold">
               <input v-model="argos" type="checkbox" class="checkbox checkbox-primary checkbox-sm" :disabled="opening">
               Argos firmware

@@ -1,0 +1,49 @@
+import type { Handedness, HardwareConfig, PointerKind } from './keyboards'
+
+export interface DetectedHardware {
+  encoderCount: number | undefined
+  encoders: boolean
+  pointer?: { side: Handedness; kind: Exclude<PointerKind, 'none'> }
+}
+
+export function resolveHardware(stock: HardwareConfig, detected: DetectedHardware, saved?: HardwareConfig): HardwareConfig {
+  const current = saved ?? stock
+  const config = { left: { ...current.left }, right: { ...current.right } }
+  const pointer = detected.pointer
+  if (pointer) {
+    const other = pointer.side === 'left' ? 'right' : 'left'
+    if (!saved || config[pointer.side].pointer === 'none' && config[other].pointer === pointer.kind) config[other].pointer = 'none'
+    config[pointer.side].pointer = pointer.kind
+  }
+  const { encoderCount, encoders } = detected
+  if (!encoders || encoderCount === 0) {
+    config.left.encoder = config.right.encoder = false
+  } else if (encoderCount !== undefined && encoderCount >= 2) {
+    config.left.encoder = config.right.encoder = true
+  } else if (encoderCount === 1 || (!config.left.encoder && !config.right.encoder)) {
+    // Keep a known placement; otherwise use the free half when exactly one has a pointer.
+    const left = config.left.encoder !== config.right.encoder
+      ? config.left.encoder
+      : config.left.pointer === 'none' || config.right.pointer !== 'none'
+    config.left.encoder = left
+    config.right.encoder = !left
+  }
+  return config
+}
+
+export function encoderLocked(config: HardwareConfig, side: Handedness, count?: number, detected = false) {
+  if (count === 0 || (count !== undefined && count >= 2)) return true
+  if (!config[side].encoder) return false
+  const other = side === 'left' ? 'right' : 'left'
+  return count === 1 || (detected && !config[other].encoder)
+}
+
+export function changeEncoderSide(config: HardwareConfig, side: Handedness, encoder: boolean, count?: number, detected = false) {
+  if (encoderLocked(config, side, count, detected)) return config
+  const next = { ...config, [side]: { ...config[side], encoder } }
+  if (count === 1 && encoder) {
+    const other = side === 'left' ? 'right' : 'left'
+    next[other] = { ...next[other], encoder: false }
+  }
+  return next
+}

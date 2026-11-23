@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import KbKeyboard from '~/components/kb/KbKeyboard.vue'
 import { basicKeycode } from '~/lib/keycodes'
+import { layoutEncoderIndices } from '~/lib/keyboards'
 
 type Highlight = 'primary' | 'secondary' | 'muted'
 
@@ -74,12 +75,10 @@ const highlights = computed(() => {
 const canSimulate = computed(() => Boolean(simulator.value && simulatedUnlock.value && status.value === 'connected'))
 const disabled = computed(() => {
   const ids = new Set<string>()
-  for (const { row, col, encoder } of layout.value?.keys ?? []) {
-    if (!canSimulate.value) ids.add(`${row},${col}`)
-    if (encoder !== undefined) {
-      ids.add(`enc:${encoder}:ccw`)
-      ids.add(`enc:${encoder}:cw`)
-    }
+  if (!canSimulate.value) for (const { row, col } of layout.value?.keys ?? []) ids.add(`${row},${col}`)
+  for (const index of layoutEncoderIndices(layout.value)) {
+    ids.add(`enc:${index}:ccw`)
+    ids.add(`enc:${index}:cw`)
   }
   return ids
 })

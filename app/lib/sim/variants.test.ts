@@ -112,7 +112,7 @@ it('keeps the Dilemma encoder map when simulating VIA without Argos', async () =
   }
 })
 
-it('requires a Max variant choice when Argos does not identify its pointer driver', async () => {
+it('requires Max hardware confirmation when Argos does not identify its pointer driver', async () => {
   const device = createSimulatedDevice({ variant: 'dilemma-4x6-4-procyon', pointer: false })
   const send = vi.spyOn(device, 'sendReport')
   const session = await openSession(device)
@@ -121,8 +121,8 @@ it('requires a Max variant choice when Argos does not identify its pointer drive
   try {
     expect(session.info.profile?.ledCount).toBeUndefined()
     send.mockClear()
-    await expect(argos.setLed(1, 0, led)).rejects.toThrow('Select the keyboard variant')
-    await expect(argos.getLed(1, 0)).rejects.toThrow('Select the keyboard variant')
+    await expect(argos.setLed(1, 0, led)).rejects.toThrow('Confirm the keyboard hardware')
+    await expect(argos.getLed(1, 0)).rejects.toThrow('Confirm the keyboard hardware')
     expect(send).not.toHaveBeenCalled()
 
     session.applyVariantProfile(1)
@@ -133,7 +133,7 @@ it('requires a Max variant choice when Argos does not identify its pointer drive
     await procyon.setLed(1, 103, led)
     expect(await procyon.getLed(1, 103)).toEqual(led)
     await expect(procyon.setLed(1, 104, led)).rejects.toThrow('LED index')
-    await expect(argos.getLed(1, 0)).rejects.toThrow('Select the keyboard variant')
+    await expect(argos.getLed(1, 0)).rejects.toThrow('Confirm the keyboard hardware')
 
     // A published session snapshot must be able to switch again.
     const published = { ...session }
@@ -142,6 +142,12 @@ it('requires a Max variant choice when Argos does not identify its pointer drive
     expect(published.info.profile?.ledCount).toBe(102)
     await expect(published.argos!.getLed(1, 103)).rejects.toThrow('LED index')
     expect(await procyon.getLed(1, 103)).toEqual(led)
+
+    const cirque = published.argos
+    published.applyVariantProfile(undefined)
+    expect(published.argos).not.toBe(cirque)
+    expect(published.info.profile?.ledCount).toBeUndefined()
+    await expect(published.argos!.setLed(1, 0, led)).rejects.toThrow('Confirm the keyboard hardware')
   } finally {
     await session.close()
   }

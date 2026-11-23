@@ -4,6 +4,7 @@ import KbLayerList from '~/components/kb/KbLayerList.vue'
 import RgbGlobal from '~/components/rgb/RgbGlobal.vue'
 import RgbRange from '~/components/rgb/RgbRange.vue'
 import { ledIndexAt } from '~/data/lighting/profiles'
+import { layoutEncoderIndices } from '~/lib/keyboards'
 import type { ArgosLed } from '~/lib/protocol/argos'
 
 type Color = Pick<ArgosLed, 'r' | 'g' | 'b'>
@@ -50,9 +51,7 @@ const keyIndices = computed(() => {
 })
 const selectedIndex = computed(() => selected.value === null ? undefined : keyIndices.value.get(selected.value))
 const keyDisabled = computed(() => toolsDisabled.value || selectedIndex.value === undefined)
-const disabledSlots = computed(() => new Set((layout.value?.keys ?? []).flatMap(({ encoder }) =>
-  encoder === undefined ? [] : [`enc:${encoder}:ccw`, `enc:${encoder}:cw`],
-)))
+const disabledSlots = computed(() => new Set(layoutEncoderIndices(layout.value).flatMap(index => [`enc:${index}:ccw`, `enc:${index}:cw`])))
 const keyColors = computed(() => {
   const colors = new Map<string, string>()
   for (const [id, index] of keyIndices.value) {

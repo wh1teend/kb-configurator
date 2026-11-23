@@ -43,7 +43,7 @@ export class ArgosClient {
   ) {}
 
   /** Return a new client with the same detected capacities and a fixed LED stride. */
-  withLedCount(ledCount: number): ArgosClient {
+  withLedCount(ledCount: number | undefined): ArgosClient {
     const client = new ArgosClient(this.transport, ledCount, this.matrix)
     client.comboCount = this.comboCount
     client.comboKeyCount = this.comboKeyCount
@@ -146,7 +146,7 @@ export class ArgosClient {
     const ledCount = this.ledCount
     if (ledCount === undefined) {
       throw new Error(this.matrix
-        ? 'Select the keyboard variant to resolve the Argos LED stride'
+        ? 'Confirm the keyboard hardware to resolve the Argos LED stride'
         : 'LED addressing requires a known Argos LED stride')
     }
     if (!ledCount) throw new Error('Keyboard has no Argos LED matrix')

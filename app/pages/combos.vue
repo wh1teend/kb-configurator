@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { keyLegend } from '~/lib/legends'
+import { layoutEncoderIndices } from '~/lib/keyboards'
 import type { ArgosCombo, ArgosComboDefinition } from '~/lib/protocol/argos'
 
 const { session, layout, status } = useKeyboard()
@@ -33,10 +34,10 @@ const disabledKeys = computed(() => {
   for (const key of layout.value?.keys ?? []) {
     const id = `${key.row},${key.col}`
     if (editingDisabled.value || !keycodes.value.get(id)) ids.add(id)
-    if (key.encoder !== undefined) {
-      ids.add(`enc:${key.encoder}:ccw`)
-      ids.add(`enc:${key.encoder}:cw`)
-    }
+  }
+  for (const index of layoutEncoderIndices(layout.value)) {
+    ids.add(`enc:${index}:ccw`)
+    ids.add(`enc:${index}:cw`)
   }
   return ids
 })

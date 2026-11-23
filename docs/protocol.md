@@ -10,16 +10,16 @@ This describes the local QMK and community-module sources used for BastardKB Cha
 - There is no sequence ID: serialize requests and never retry, even on timeout. A timeout or ambiguous send failure makes the connection desynced. Drop every subsequent input packet in that state, reject queued/new requests, and require close/open with a new transport to resume. Never wait for replies from known no-reply commands.
 - Firmware dispatch: `quantum/via.c:290–305,479–490` calls `via_command_kb` first. The Argos override intercepts leading `90`; recognized commands return `true` even if their `send_data` is `false`, so VIA does not send a second reply. Unknown Argos **command IDs** fall through and generate VIA `FF` preserving byte 1 on. Unknown Argos **term subcommands** are consumed silently; unknown supported-pointer subcommands instead echo. See `argos/argos.c:116–131,401–432,523–559` and `bk_pointing_device/bk_pointing_device.c:90–163`.
 
-| BastardKB model | PID | Matrix | QMK LEDs | Argos stride | VIA encoder slots in the demo |
+| BastardKB model | PID | Matrix | QMK LEDs | Argos stride | Stock physical encoders |
 |---|---|---|---:|---:|---:|
-| Charybdis Nano | `1832` | 8×5 | 36 | 36 | 2 EC11 / 0 standard |
+| Charybdis Nano | `1832` | 8×5 | 36 | 36 | 0 |
 | Charybdis | `1833` | 10×6 | 58 | 56 | 0 |
-| Charybdis Mini | `1834` | 8×6 | 42 | 41 | 2 EC11 / 0 standard |
+| Charybdis Mini | `1834` | 8×6 | 42 | 41 | 0 |
 | Dilemma 3x5+2 | `1835` | 8×5 | 0 | no lighting | 0 |
 | Dilemma 3x5+3, Cirque / Procyon / trackball | `1836` | 8×5 | 72 | 72 | 2 |
 | Dilemma Max, Cirque / Procyon | `1837` | 10×6 | 104 | 102 / 104 | 2 |
 
-Matrix dimensions and QMK LED counts come from the corresponding `keyboards/bastardkb` `keyboard.json`/`info.json`; the Argos stride comes from `RGBLIGHT_LED_COUNT` in the userspace `vendor` or `ec11` keymap. The Dilemma 3x5+2 reserves RGB storage but has neither RGB driver enabled. The Dilemma Max builds share a PID: Argos device type `01` identifies the Procyon stride and `03` the Cirque stride. If neither is reported, the app blocks per-LED reads and writes until the user explicitly chooses a variant. VIA does not identify variants or count encoders; the app probes encoder mapping support to distinguish a connected EC11 Mini/Nano from the standard versions. The simulator uses compiled stock QMK maps for the standard right-handed Mini/Nano, vendor defaults for the other models, and the EC11 firmware maps when the demo's EC11 checkbox is checked. Regenerate the stock and vendor fixtures using `scripts/gen-vendor-defaults.mjs`.
+Matrix dimensions and QMK LED counts come from `keyboards/bastardkb`'s `keyboard.json`/`info.json`; the Argos stride comes from `RGBLIGHT_LED_COUNT` in the userspace `vendor` or `ec11` keymap. The Dilemma 3x5+2 reserves RGB storage but has neither RGB driver enabled. The Dilemma Max builds share a PID: Argos device type `01` identifies the Procyon stride and `03` the Cirque stride. Without either type, per-LED reads and writes stay disabled until a compatible pointer choice confirms the stride. The simulator uses compiled stock or vendor keymaps and exposes the selected encoders in left-to-right order. Selecting only a left encoder and right trackball on a Mini/Nano uses the original EC11 keymap. Regenerate the stock and vendor fixtures using `scripts/gen-vendor-defaults.mjs`.
 
 ## VIA (protocol 000D)
 
@@ -51,7 +51,7 @@ The switch matrix uses `ceil(cols / 8)` bytes per row, most significant byte fir
 
 Keymap offset is `layer*rows*cols*2 + row*cols*2 + col*2`; bulk bytes are row-major, including vacant matrix positions, with BE keycodes. Counts are not encoded in the buffer. Encoder storage immediately follows all keys; layer stride `NUM_ENCODERS*4`, index stride `4`, CW byte offset `0`, CCW `2`. Macro storage follows encoders (or keys if no encoder map). The keymap buffer commands never reach either adjacent region (`quantum/nvm/eeprom/nvm_dynamic_keymap.c:34–69,81–151`).
 
-The encoder protocol does not expose a count: a successful get only proves the encoder map handler exists. EC11 has two slots but only slot 0 is physical. Defaults for slot 0 (CCW/CW): Mini `D9/DA, AA/A9, 032B/012B, DB/DC`; Nano `D9/DA, 01/01, 032B/012B, AA/A9, DB/DC, 01/01, 01/01`. Slot 1 is `KC_NO` for explicitly compiled layers; extra Argos layers use `KC_TRNS` in both slots (`ec11/config.h:55–65`, 3x6 `ec11/keymap.c:97–108`, 3x5 `ec11/keymap.c:219–236`, `quantum/keymap_introspection.c:67–72`). Matrix dimensions and physical encoders come from board definitions, not probes.
+The configurator probes encoder indices 0 through 3 on layer 0, stopping at the first `FF` reply. `FF` at index 0 means the encoder map is unsupported. The composed simulator returns `FF` outside its physical slots so the count is known. In stock QMK, an out-of-range index returns `KC_NO`, which can also be a valid mapped value. Four echoed replies leave the count unknown; choose the physical encoder sides in Hardware. The original EC11 firmware has two stored slots but only slot 0 is physical. Defaults for slot 0 (CCW/CW): Mini `D9/DA, AA/A9, 032B/012B, DB/DC`; Nano `D9/DA, 01/01, 032B/012B, AA/A9, DB/DC, 01/01, 01/01`. Slot 1 is `KC_NO` for explicitly compiled layers; extra Argos layers use `KC_TRNS` in both slots (`ec11/config.h:55–65`, 3x6 `ec11/keymap.c:97–108`, 3x5 `ec11/keymap.c:219–236`, `quantum/keymap_introspection.c:67–72`).
 
 Macro data consists of NUL-terminated QMK Send String streams. If the last byte is nonzero, QMK refuses to execute macros (write-in-progress guard, `quantum/dynamic_keymap.c:140–171`). Full buffer writes mark it busy before updating and clear it only after all chunks succeed; interrupted writes can leave macros disabled until explicitly rewritten or reset. Raw byte operations leave encoding to the caller.
 

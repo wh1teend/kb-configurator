@@ -3,7 +3,11 @@ import { BASTARDKB_VENDOR_ID, getGrantedKeyboards, requestKeyboard } from '~/lib
 import { openSession, type KeyboardSession } from '~/lib/protocol/session'
 import { createSimulatedDevice, type SimulatedDevice } from '~/lib/sim/device'
 import { definitionKey } from '~/lib/customDefinitions'
-import { definitionForVariant, parseLayout, resolveConnectedVariant, variantsFor, type Handedness, type KeyboardDefinition, type KeyboardVariant, type Layout } from '~/lib/keyboards'
+import { resolveHardware } from '~/lib/connectedHardware'
+import {
+  MODELS, allowedPointers, buildDefinition, hardwareKey, parseHardwareKey, parseLayout,
+  type Handedness, type HardwareConfig, type KeyboardDefinition, type KeyboardModel, type Layout, type ModelId, type PointerKind,
+} from '~/lib/keyboards'
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'desynced' | 'error'
 
@@ -15,87 +19,105 @@ const status = ref<ConnectionStatus>('disconnected')
 const error = ref<string | null>(null)
 const needsCustomDefinition = ref(false)
 const definitionSource = ref<'builtin' | 'custom'>('builtin')
-const variant = shallowRef<KeyboardVariant>()
-const variantOptions = shallowRef<readonly KeyboardVariant[]>([])
-const modelName = computed(() => {
-  const selected = variant.value
-  if (!selected || definitionSource.value === 'custom') return definition.value?.name
-  return selected.ec11 ? `${selected.label} · EC11` : selected.label
-})
+const model = shallowRef<KeyboardModel>()
+const hardware = shallowRef<HardwareConfig>()
+const activeHardwareKey = computed(() => model.value && hardware.value && hardwareKey(model.value, hardware.value))
+const modelName = computed(() => definitionSource.value === 'custom' ? definition.value?.name : model.value?.label)
 const handednessKnown = computed(() => session.value?.info.argos !== undefined)
-const handedness = computed<Handedness>(() => session.value?.info.argos?.pointingSide ?? variant.value?.handedness ?? 'right')
+const handedness = computed<Handedness>(() => session.value?.info.argos?.pointingSide
+  ?? (hardware.value && primaryPointer(hardware.value)?.side) ?? 'right')
 const demo = ref(false)
 // The in-memory firmware behind demo mode, for demo-only controls (test page).
 const simulator = shallowRef<SimulatedDevice | null>(null)
 let device: HidDeviceLike | null = null
 
-const pointingTypes: Partial<Record<number, KeyboardVariant['pointing']>> = { 1: 'procyon', 2: 'trackball', 3: 'cirque' }
-const variantNeedsConfirmation = computed(() => {
-  const info = session.value?.info
-  return info?.vendorId === BASTARDKB_VENDOR_ID && info.productId === 0x1837 && info.profile?.ledCount === undefined
-})
+const pointerKinds: Partial<Record<number, Exclude<PointerKind, 'none'>>> = { 1: 'procyon', 2: 'trackball', 3: 'cirque' }
+const sides = ['left', 'right'] as const
 
-function applySelectedProfile(s: KeyboardSession, selected: KeyboardVariant) {
-  if (selected.productId !== 0x1837) return
-  if (selected.pointing === 'procyon') s.applyVariantProfile(1)
-  if (selected.pointing === 'cirque') s.applyVariantProfile(3)
+function primaryPointer(config: HardwareConfig) {
+  for (const side of sides) {
+    const kind = config[side].pointer
+    if (kind !== 'none') return { side, kind }
+  }
 }
 
-function variantStorageKey(dev: HidDeviceLike) {
-  return `charybdis.variant:${definitionKey(dev.vendorId, dev.productId)}`
+function detectedPointer(s?: KeyboardSession | null) {
+  const side = s?.info.argos?.pointingSide
+  const kind = pointerKinds[s?.info.pointerType ?? 0]
+  return side && kind ? { side, kind } : undefined
 }
 
-function preferredVariant(dev: HidDeviceLike) {
-  try { return localStorage.getItem(variantStorageKey(dev)) } catch { return null }
+const requiredPointer = computed(() => detectedPointer(session.value))
+const hardwareNeedsConfirmation = computed(() =>
+  model.value?.id === 'dilemma-4x6-4' && !!session.value?.argos && session.value.info.profile?.ledCount === undefined,
+)
+
+function applySelectedProfile(s: KeyboardSession, config: HardwareConfig) {
+  const side = s.info.argos?.pointingSide
+  const kind = detectedPointer(s)?.kind ?? (side && config[side].pointer !== 'none' ? config[side].pointer : primaryPointer(config)?.kind)
+  s.applyVariantProfile(kind === 'procyon' ? 1 : kind === 'cirque' ? 3 : undefined)
 }
 
-function setVariant(id: string) {
+function hardwareStorageKey(dev: HidDeviceLike) {
+  return `charybdis.hardware:${definitionKey(dev.vendorId, dev.productId)}`
+}
+
+function savedHardware(dev: HidDeviceLike, id: ModelId) {
+  try {
+    const stored = localStorage.getItem(hardwareStorageKey(dev))
+      ?? localStorage.getItem(`charybdis.variant:${definitionKey(dev.vendorId, dev.productId)}`)
+    const parsed = stored ? parseHardwareKey(stored) : undefined
+    if (parsed?.model === id) return parsed.hardware
+  } catch { /* Use the stock hardware if storage is unavailable. */ }
+}
+
+function withDetectedHardware(s: KeyboardSession, base: HardwareConfig, saved?: HardwareConfig): HardwareConfig {
+  const { encoderCount, encoders } = s.info
+  return resolveHardware(base, { encoderCount, encoders, pointer: detectedPointer(s) }, saved)
+}
+
+function setHardware(config: HardwareConfig) {
   const s = session.value
   const dev = device
-  const selected = variantOptions.value.find(item => item.id === id)
-  if (!s || !dev || !selected || status.value !== 'connected') return
-  if (selected === variant.value && !variantNeedsConfirmation.value) return
-  const next = { ...s, info: { ...s.info } }
-  applySelectedProfile(next, selected)
-  if (definitionSource.value === 'builtin') {
-    const def = definitionForVariant(id)
-    definition.value = def
-    layout.value = parseLayout(def)
+  const board = model.value
+  if (!s || !dev || !board || demo.value || status.value !== 'connected') return
+  if (sides.some(side => !allowedPointers(board).includes(config[side].pointer))) return
+  const detected = withDetectedHardware(s, board.stock, config)
+  const key = hardwareKey(board, config)
+  if (hardwareKey(board, detected) !== key) return
+  if (key !== activeHardwareKey.value || hardwareNeedsConfirmation.value) {
+    const next = { ...s, info: { ...s.info } }
+    applySelectedProfile(next, config)
+    if (definitionSource.value === 'builtin') {
+      const def = buildDefinition(board, config)
+      layout.value = parseLayout(def)
+      definition.value = def
+    }
+    hardware.value = config
+    // Consumers discard keymaps and selections projected through the old layout.
+    session.value = next
   }
-  variant.value = selected
-  // Session-keyed consumers must discard selections and keymaps projected through the old layout.
-  session.value = next
-  try { localStorage.setItem(variantStorageKey(dev), id) } catch { /* Keep the in-memory choice. */ }
+  try { localStorage.setItem(hardwareStorageKey(dev), key) } catch { /* Keep the in-memory choice. */ }
 }
 
-async function attach(dev: HidDeviceLike, custom?: KeyboardDefinition, demoVariantId?: string) {
+async function attach(dev: HidDeviceLike, custom?: KeyboardDefinition, demoHardware?: HardwareConfig) {
   await detach()
   status.value = 'connecting'
   error.value = null
   let opened: KeyboardSession | undefined
   try {
-    const supported = dev.vendorId === BASTARDKB_VENDOR_ID ? variantsFor(dev.productId) : []
-    if (!custom && !supported.length) {
+    const board = dev.vendorId === BASTARDKB_VENDOR_ID ? MODELS.find(item => item.productId === dev.productId) : undefined
+    if (!custom && !board) {
       needsCustomDefinition.value = true
       throw new Error(`No keyboard definition found for ${definitionKey(dev.vendorId, dev.productId)}.`)
     }
     const s = opened = await openSession(dev)
-    const detectedSide = s.info.argos?.pointingSide
-    const unresolvedMax = dev.productId === 0x1837 && s.info.profile?.ledCount === undefined
-    const pointer = unresolvedMax ? undefined : pointingTypes[s.info.pointerType ?? 0]
-    const { candidates, preferred } = resolveConnectedVariant(
-      supported,
-      { encoders: s.info.encoders, handedness: detectedSide, pointing: pointer },
-      demoVariantId ? null : preferredVariant(dev),
-    )
-    const explicit = demoVariantId
-      ? supported.find(item => item.id === demoVariantId)
-      : preferred
-    const selected = explicit ?? candidates[0]
-    const def = custom ?? (selected && definitionForVariant(selected.id))
+    const saved = board && !demoHardware ? savedHardware(dev, board.id) : undefined
+    const config = demoHardware ?? (board && withDetectedHardware(s, board.stock, saved))
+    const def = custom ?? (board && config && buildDefinition(board, config))
     if (!def) {
       needsCustomDefinition.value = true
-      throw new Error(`No built-in definition matches ${definitionKey(dev.vendorId, dev.productId)} and the firmware's reported hardware.`)
+      throw new Error(`No built-in definition matches ${definitionKey(dev.vendorId, dev.productId)}.`)
     }
     const { rows, cols } = def.matrix
     if (s.info.matrix && (s.info.matrix.rows !== rows || s.info.matrix.cols !== cols)) {
@@ -105,7 +127,7 @@ async function attach(dev: HidDeviceLike, custom?: KeyboardDefinition, demoVaria
       throw new Error('The definition’s matrix and firmware layer count exceed the VIA keymap buffer limit.')
     }
     s.info.matrix ??= def.matrix
-    if (explicit) applySelectedProfile(s, explicit)
+    if (config && (saved || demoHardware)) applySelectedProfile(s, config)
     const parsedLayout = parseLayout(def)
     s.transport.onStateChange((state) => {
       if (session.value?.transport !== s.transport) return
@@ -113,10 +135,10 @@ async function attach(dev: HidDeviceLike, custom?: KeyboardDefinition, demoVaria
       if (state === 'closed') status.value = 'disconnected'
     })
     device = dev
-    demo.value = demoVariantId !== undefined
-    simulator.value = demoVariantId ? (dev as SimulatedDevice) : null
-    variant.value = selected
-    variantOptions.value = demoVariantId || (custom && dev.productId !== 0x1837) || candidates.length < 2 ? [] : candidates
+    demo.value = demoHardware !== undefined
+    simulator.value = demoHardware ? (dev as SimulatedDevice) : null
+    model.value = board
+    hardware.value = config
     definition.value = def
     layout.value = parsedLayout
     definitionSource.value = custom ? 'custom' : 'builtin'
@@ -136,8 +158,9 @@ async function detach() {
   layout.value = null
   needsCustomDefinition.value = false
   definitionSource.value = 'builtin'
-  variant.value = undefined
-  variantOptions.value = []
+  model.value = undefined
+  hardware.value = undefined
+  demo.value = false
   device = null
   simulator.value = null
   if (s) await s.close().catch(() => {})
@@ -152,8 +175,8 @@ if (import.meta.client && 'hid' in navigator) {
 
 export function useKeyboard() {
   const custom = useCustomDefinitions()
-  const attachDevice = (dev: HidDeviceLike, demoId?: string) =>
-    attach(dev, demoId ? undefined : custom.find(dev.vendorId, dev.productId), demoId)
+  const attachDevice = (dev: HidDeviceLike, demoHardware?: HardwareConfig) =>
+    attach(dev, demoHardware ? undefined : custom.find(dev.vendorId, dev.productId), demoHardware)
 
   return {
     // shallowReadonly: a deep readonly proxy would wrap the protocol clients
@@ -161,10 +184,12 @@ export function useKeyboard() {
     session: shallowReadonly(session),
     definition: shallowReadonly(definition),
     modelName,
-    variantId: computed(() => variant.value?.id),
-    variantOptions: shallowReadonly(variantOptions),
-    variantNeedsConfirmation,
-    setVariant,
+    model: shallowReadonly(model),
+    hardware: shallowReadonly(hardware),
+    hardwareKey: activeHardwareKey,
+    requiredPointer,
+    hardwareNeedsConfirmation,
+    setHardware,
     layout: shallowReadonly(layout),
     handedness,
     handednessKnown,
@@ -179,11 +204,11 @@ export function useKeyboard() {
     /** Closes and reopens the current device; the only way out of `desynced`. */
     async recover() {
       const dev = device
-      const demoId = demo.value ? variant.value?.id : undefined
+      const demoHardware = demo.value ? hardware.value : undefined
       if (!dev) return
       await detach()
       await dev.close().catch(() => {})
-      await attachDevice(dev, demoId)
+      await attachDevice(dev, demoHardware)
     },
     /** Shows the browser device picker, then opens the chosen keyboard. */
     async connect() {
@@ -196,8 +221,8 @@ export function useKeyboard() {
       if (dev) await attachDevice(dev)
     },
     /** Offline mode against the in-memory firmware simulator. */
-    async connectDemo(variantId: string, options: { argos?: boolean } = {}) {
-      await attachDevice(createSimulatedDevice({ variant: variantId, argos: options.argos ?? true }), variantId)
+    async connectDemo(model: ModelId, hardware: HardwareConfig, options: { argos?: boolean } = {}) {
+      await attachDevice(createSimulatedDevice({ model, hardware, argos: options.argos ?? true }), hardware)
     },
     disconnect: detach,
   }

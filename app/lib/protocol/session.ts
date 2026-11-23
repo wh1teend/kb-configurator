@@ -18,8 +18,10 @@ export interface KeyboardSessionInfo {
   /** Known board wiring, selected only when both USB IDs match. */
   profile?: CharybdisProfile
   matrix?: { rows: number; cols: number }
-  /** Whether the firmware responds to VIA's encoder-map command. */
+  /** False only when the VIA encoder-map handler is unsupported. */
   encoders: boolean
+  /** Count proved by a terminating 0xFF reply; stock QMK can leave it unknown. */
+  encoderCount: number | undefined
   /** Driver reported by Argos: 0 unknown, 1 Procyon, 2 trackball, 3 Cirque. */
   pointerType?: number
   argos?: ArgosKbInfo
@@ -34,8 +36,8 @@ export interface KeyboardSession {
   textSlots: TextSlotsClient | null
   layerMeta: LayerMetaClient | null
   info: KeyboardSessionInfo
-  /** Resolve a Dilemma Max stride when the driver is unknown; replaces the Argos client so identity-based guards can stop stale batches. */
-  applyVariantProfile(this: KeyboardSession, pointerType: 1 | 3): void
+  /** Resolve or clear a manually selected Max stride; replaces the Argos client to invalidate stale batches. */
+  applyVariantProfile(this: KeyboardSession, pointerType: 1 | 3 | undefined): void
   close(): Promise<void>
 }
 
@@ -47,13 +49,13 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
     const via = new ViaClient(transport)
     const viaProtocolVersion = await via.getProtocolVersion()
     const layerCount = await via.getLayerCount()
-    const encoder = await probe(() => via.getEncoder(0, 0, false))
+    const encoderCount = await probeEncoderCount(via)
     const knownVendor = device.vendorId === BASTARDKB_VENDOR_ID
     const pointer = new PointerClient(transport)
     const usesVariantStride = knownVendor && device.productId === 0x1837
     function deviceProfile(pointerType?: number) {
       const profile = knownVendor ? charybdisProfile(device.productId, pointerType) : undefined
-      return profile && encoder === null && profile.encoderCount ? { ...profile, encoderCount: 0 } : profile
+      return profile && encoderCount !== undefined && encoderCount !== profile.encoderCount ? { ...profile, encoderCount } : profile
     }
     const initialProfile = deviceProfile()
     const matrix = initialProfile && { rows: initialProfile.rows, cols: initialProfile.cols }
@@ -71,7 +73,8 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
       productId: device.productId,
       viaProtocolVersion,
       layerCount,
-      encoders: encoder !== null,
+      encoders: encoderCount !== 0,
+      encoderCount,
       profile,
       matrix,
       pointerType,
@@ -93,7 +96,7 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
         if (!usesVariantStride || resolvedPointerType !== undefined) return
         const profile = deviceProfile(pointerType)
         const ledCount = profile?.ledCount
-        if (ledCount === undefined || ledCount === this.info.profile?.ledCount) return
+        if (ledCount === this.info.profile?.ledCount) return
         this.info = { ...this.info, profile }
         this.argos = this.argos?.withLedCount(ledCount) ?? null
       },
@@ -103,6 +106,15 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
     await transport.close().catch(() => {})
     throw error
   }
+}
+
+async function probeEncoderCount(via: ViaClient): Promise<number | undefined> {
+  for (let index = 0; index < 4; index++) {
+    if (await probe(() => via.getEncoder(0, index, false)) === null) return index
+  }
+  // Unmodified QMK echoes the request with KC_NO for out-of-range slots.
+  // KC_NO also denotes a valid unmapped slot, so the keycode cannot prove the count.
+  return undefined
 }
 
 async function probe<T>(read: () => Promise<T>): Promise<T | null> {

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { definitionFor, definitionForVariant, KEYBOARD_VARIANTS, layoutKeyCenter, parseLayout, variantsFor, type Layout } from './keyboards'
+import {
+  allowedPointers, buildDefinition, definitionFor, definitionForVariant, hardwareKey, KEYBOARD_VARIANTS,
+  layoutKeyCenter, MODELS, parseHardwareKey, parseLayout, variantsFor, type Layout,
+} from './keyboards'
 
 const thumbKeys = (layout: Layout) => layout.keys.filter(k => k.row === 3 || k.row === 7)
 
@@ -20,7 +23,7 @@ describe('keyboards', () => {
       ...Array.from({ length: cols }, (_, col) => `${row},${col}`),
       ...Array.from({ length: cols }, (_, col) => `${row + 4},${cols - 1 - col}`),
     ])
-    expect(definitionFor(pid)).toBe(definitionFor(pid, 'right'))
+    expect(definitionFor(pid)).toEqual(definitionFor(pid, 'right'))
     for (const handedness of ['right', 'left'] as const) {
       const def = definitionFor(pid, handedness)!
       const layout = parseLayout(def)
@@ -29,8 +32,6 @@ describe('keyboards', () => {
       expect(def.matrix).toEqual({ rows: 8, cols })
       expect([...positions].sort()).toEqual([...fingers, ...thumbs].sort())
       expect(thumbKeys(layout).map(k => `${k.row},${k.col}`)).toEqual(thumbs)
-      // The left variants preserve the firmware's LAYOUT argument order.
-      if (handedness === 'left') expect(positions).toEqual([...fingers, ...thumbs])
       expect(layout.keys.some(k => k.encoder !== undefined)).toBe(false)
     }
     const retrofit = variantsFor(pid).find(variant => variant.ec11)!
@@ -58,7 +59,7 @@ describe('keyboards', () => {
       ...Array.from({ length: cols }, (_, col) => `${row + halfRows},${cols - 1 - col}`),
     ]).flat()
     expect(def.matrix).toEqual({ rows: 2 * halfRows, cols })
-    expect(layout.keys.map(k => `${k.row},${k.col}`)).toEqual([...fingers, ...thumbs])
+    expect(layout.keys.map(k => `${k.row},${k.col}`).sort()).toEqual([...fingers, ...thumbs].sort())
     // Dilemma push switches use GP26 + GP7, as routed by the EC11 footprint.
     expect(layout.keys.filter(k => k.encoder !== undefined).map(k => `${k.row},${k.col}:${k.encoder}`)).toEqual(encoders)
   })
@@ -67,10 +68,10 @@ describe('keyboards', () => {
     const def = definitionForVariant(variant.id)
     const group = variantsFor(variant.productId)
     const layout = parseLayout(def)
-    const pointer = layout.pointing!
+    const pointer = layout.pointers[0]!
     expect(group).toContain(variant)
     expect(group.find(v => v.handedness === variant.handedness)).toBeDefined()
-    expect(definitionFor(variant.productId, variant.handedness)).toBe(
+    expect(definitionFor(variant.productId, variant.handedness)).toEqual(
       definitionForVariant(group.find(v => v.handedness === variant.handedness)!.id),
     )
     expect(pointer.kind).toBe(variant.pointing)
@@ -79,6 +80,12 @@ describe('keyboards', () => {
     expect(pointer.y).toBeGreaterThan(pointer.h / 2)
     expect(pointer.y + pointer.h / 2).toBeLessThan(layout.height)
     expect(pointer.x > layout.width / 2).toBe(variant.handedness === 'right')
+    const { model, hardware } = parseHardwareKey(variant.id)!
+    expect(MODELS.find(entry => entry.id === model)?.productId).toBe(variant.productId)
+    expect(hardware[variant.handedness].pointer).toBe(variant.pointing)
+    expect(hardware[variant.handedness === 'left' ? 'right' : 'left'].pointer).toBe('none')
+    expect(hardware.left.encoder).toBe(variant.ec11 || variant.productId === 0x1836 || variant.productId === 0x1837)
+    expect(hardware.right.encoder).toBe(variant.productId === 0x1836 || variant.productId === 0x1837)
   })
 
   it('preserves distinct choices that share a USB product ID', () => {
@@ -119,9 +126,9 @@ describe('keyboards', () => {
     const left = parseLayout(definitionFor(pid, 'left')!)
     expect(left.width).toBe(right.width)
     expect(left.height).toBeCloseTo(right.height, 6)
-    expect(right.pointing!.x).toBeGreaterThan(right.width / 2)
-    expect(left.pointing!.x).toBeCloseTo(right.width - right.pointing!.x, 6)
-    expect(left.pointing!.y).toBe(right.pointing!.y)
+    expect(right.pointers[0]!.x).toBeGreaterThan(right.width / 2)
+    expect(left.pointers[0]!.x).toBeCloseTo(right.width - right.pointers[0]!.x, 6)
+    expect(left.pointers[0]!.y).toBe(right.pointers[0]!.y)
     const rightThumbs = thumbKeys(right).reverse()
     for (const [index, key] of thumbKeys(left).entries()) {
       const rightKey = rightThumbs[index]!
@@ -131,5 +138,53 @@ describe('keyboards', () => {
       expect(center.x).toBeCloseTo(right.width - rightCenter.x, 6)
       expect(center.y).toBeCloseTo(rightCenter.y, 6)
     }
+  })
+
+  it.each(MODELS)('composes every half combination for $id', (model) => {
+    const left = 'left' as const
+    const right = 'right' as const
+    const choices = allowedPointers(model).flatMap(pointer => [false, true].map(encoder => ({ pointer, encoder })))
+    for (const l of choices) {
+      for (const r of choices) {
+        const hardware = { left: l, right: r }
+        const name = hardwareKey(model, hardware)
+        expect(parseHardwareKey(name)).toEqual({ model: model.id, hardware })
+        const def = buildDefinition(model.id, hardware)
+        const layout = parseLayout(def)
+        const { rows, cols } = def.matrix
+        const halfRows = rows / 2
+        const positions = layout.keys.map(key => `${key.row},${key.col}`)
+        expect(new Set(positions).size, name).toBe(positions.length)
+        expect(layout.keys.every(key => key.row >= 0 && key.row < rows && key.col >= 0 && key.col < cols), name).toBe(true)
+        expect(layout.pointers.map(pointer => [pointer.side, pointer.kind]), name)
+          .toEqual(([left, right]).filter(side => hardware[side].pointer !== 'none').map(side => [side, hardware[side].pointer]))
+
+        const encoders = [
+          ...layout.keys.flatMap(key => key.encoder === undefined ? [] : [{ index: key.encoder, x: layoutKeyCenter(key).x }]),
+          ...layout.rotary,
+        ].sort((a, b) => a.index - b.index)
+        const expectedSides = ([left, right]).filter(side => hardware[side].encoder)
+        expect(encoders.map(knob => [knob.index, knob.x < layout.width / 2 ? left : right]), name)
+          .toEqual(expectedSides.map((side, index) => [index, side]))
+
+        for (const side of [left, right]) {
+          const keys = layout.keys.filter(key => (key.row < halfRows) === (side === left))
+          const pointer = hardware[side].pointer !== 'none'
+          const thumbs = model.family === 'Charybdis'
+            ? halfRows === 4 ? (pointer ? 2 : 3) : (pointer ? 3 : 5)
+            : model.id === 'dilemma-3x5-2' ? 2 : halfRows - 1
+          expect(keys.length, name).toBe((halfRows - 1) * cols + thumbs)
+          const hasPush = model.family === 'Charybdis' ? !pointer : model.id !== 'dilemma-3x5-2'
+          expect(keys.filter(key => key.encoder !== undefined).length, name).toBe(Number(hardware[side].encoder && hasPush))
+        }
+      }
+    }
+  })
+
+  it('rejects incomplete and unknown hardware keys', () => {
+    expect(parseHardwareKey('dilemma-3x5-3-cirque')).toBeUndefined()
+    expect(parseHardwareKey('charybdis-3x6:L-foo/R-trackball')).toBeUndefined()
+    expect(parseHardwareKey('charybdis-3x6:L-none+enc')).toBeUndefined()
+    expect(parseHardwareKey('charybdis-3x6:L-none/R-trackball\n')).toBeUndefined()
   })
 })

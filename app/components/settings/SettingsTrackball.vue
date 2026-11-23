@@ -9,7 +9,10 @@ const { session, status, layout } = useKeyboard()
 const { layerNames } = useKeymap()
 const { language } = useKeyboardLanguage()
 const { notify } = useNotify()
-const heading = computed(() => layout.value?.pointing && layout.value.pointing.kind !== 'trackball' ? 'Trackpad settings' : 'Trackball settings')
+const heading = computed(() => {
+  const device = layout.value?.pointers[0]
+  return device && device.kind !== 'trackball' ? 'Trackpad settings' : 'Trackball settings'
+})
 const blocked = computed(() => props.blocked || status.value !== 'connected')
 const { change, changeDpi, flushWrites, pending } = useSettingWrites(blocked)
 

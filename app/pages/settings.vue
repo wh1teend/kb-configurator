@@ -4,7 +4,7 @@ import SettingsTrackball from '~/components/settings/SettingsTrackball.vue'
 import { exportConfig, importConfig } from '~/lib/backup'
 import type { ArgosClient } from '~/lib/protocol/argos'
 
-const { session, status, definition, layout, definitionSource, modelName, variantId } = useKeyboard()
+const { session, status, definition, layout, definitionSource, modelName, hardwareKey } = useKeyboard()
 const { invalidate, invalidateLayerMeta } = useKeymap()
 const { invalidate: invalidateTextSlots } = useTextSlots()
 const { notify } = useNotify()
@@ -81,12 +81,12 @@ async function download() {
   const current = session.value
   const activeLayout = layout.value
   const source = definitionSource.value
-  const activeVariant = variantId.value
+  const activeHardware = hardwareKey.value
   if (!current || !activeLayout || blocked.value) return
   backupTask.value = 'export'
   try {
     await flushSettings()
-    const json = await exportConfig(current, activeLayout, source, activeVariant)
+    const json = await exportConfig(current, activeLayout, source, activeHardware)
     const date = new Date()
     const stamp = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`
     const { vendorId, productId, profile } = current.info
@@ -133,7 +133,7 @@ async function upload(event: Event) {
     const summary = await importConfig(current, activeLayout, await file.text(), value => {
       started = true
       progress.value = value
-    })
+    }, hardwareKey.value)
     notify.success(`Configuration imported.${summary.skipped.length ? ` Skipped: ${summary.skipped.join(', ')}.` : ''}`)
   } catch (error) {
     const cause = error instanceof Error && error.cause ? ` ${errorText(error.cause)}` : ''
