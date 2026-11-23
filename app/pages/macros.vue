@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { hex } from '~/lib/keycodes'
 import { keyLegend } from '~/lib/legends'
+import { invalidateStoredMacros, readStoredMacros } from '~/lib/storedMacros'
 import { MAX_MACRO_DELAY, parseMacroBuffer, serializeMacros, type MacroAction } from '~/utils/macros'
 
 const { session, status } = useKeyboard()
@@ -74,17 +75,12 @@ watch(session, async (keyboard, _, onCleanup) => {
   selectStep()
   if (!keyboard) return
   try {
-    const count = await keyboard.via.getMacroCount()
+    const stored = await readStoredMacros(keyboard)
     if (cancelled) return
-    const size = await keyboard.via.getMacroBufferSize()
-    if (cancelled) return
-    const bytes = await keyboard.via.getMacroBuffer(0, size)
-    if (cancelled) return
-    const { macros, used } = parseMacroBuffer(bytes, count)
-    loadSteps(macros)
-    capacity.value = size
-    baseline.value = bytes.subarray(0, used)
-    interrupted.value = Boolean(bytes.at(-1))
+    loadSteps(stored.macros)
+    capacity.value = stored.capacity
+    baseline.value = stored.bytes
+    interrupted.value = stored.interrupted
   } catch (error) {
     if (cancelled) return
     loadError.value = `Could not read macros: ${String(error)}`
@@ -97,7 +93,7 @@ watch(session, async (keyboard, _, onCleanup) => {
 watch(selected, () => selectStep())
 
 function loadSteps(macros: MacroAction[][]) {
-  slots.value = macros.map(actions => actions.map(action => ({ id: nextId++, action })))
+  slots.value = macros.map(actions => actions.map(action => ({ id: nextId++, action: { ...action } })))
   selectStep()
 }
 
@@ -183,6 +179,7 @@ async function save() {
   const bytes = encoded.value.bytes
   if (!keyboard || !bytes || cannotSave.value) return
   saving.value = true
+  invalidateStoredMacros(keyboard)
   try {
     await keyboard.via.writeMacros(bytes)
     if (session.value !== keyboard) return

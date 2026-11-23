@@ -14,7 +14,7 @@ const props = defineProps<{
   pointerDpi?: number
   pointerEditor?: boolean
 }>()
-const emit = defineEmits<{ select: [id: string] }>()
+const emit = defineEmits<{ select: [id: string]; blank: [] }>()
 const { language } = useKeyboardLanguage()
 const { session, handedness } = useKeyboard()
 const { cache, load } = useTextSlots()
@@ -99,15 +99,59 @@ const pointers = computed(() => {
 const height = computed(() => Math.max(contentHeight.value, ...pointers.value.map(pointer =>
   pointerEditable.value ? pointer.slotY + slotHeight + .02 : pointer.y + pointer.h / 2,
 )))
+
+const boardElement = useTemplateRef<HTMLDivElement>('board')
+const inspectorElement = useTemplateRef<HTMLDivElement>('inspector')
+const inspectorLeft = ref<number>()
+
+watch([boardElement, inspectorElement, () => props.layout, hasEncoders, pointerEditable], ([board, inspector], _, onCleanup) => {
+  if (!board || !inspector) return
+  const place = () => {
+    const boardBounds = board.getBoundingClientRect()
+    const { width, height: cardHeight } = inspector.getBoundingClientRect()
+    if (!cardHeight || cardHeight > boardBounds.height) {
+      inspectorLeft.value = undefined
+      return
+    }
+    const gutter = 8
+    const middle = boardBounds.width / 2
+    let left = gutter
+    let right = boardBounds.width - gutter
+    // Measure the whole top-aligned strip behind the card, including rotated caps and thumb hardware.
+    for (const element of board.querySelectorAll('.kb-cap, .kb-rotary, .kb-trackball, .kb-slot')) {
+      const bounds = element.getBoundingClientRect()
+      if (bounds.top - boardBounds.top >= cardHeight + gutter) continue
+      const start = bounds.left - boardBounds.left
+      const end = bounds.right - boardBounds.left
+      if (end <= middle) left = Math.max(left, end + gutter)
+      else if (start >= middle) right = Math.min(right, start - gutter)
+      else {
+        inspectorLeft.value = undefined
+        return
+      }
+    }
+    inspectorLeft.value = right - left >= width
+      ? Math.max(left, Math.min(middle - width / 2, right - width))
+      : undefined
+  }
+  const observer = new ResizeObserver(place)
+  observer.observe(board)
+  observer.observe(inspector)
+  onCleanup(() => observer.disconnect())
+  place()
+}, { flush: 'post' })
+
+function boardClick(event: MouseEvent) {
+  if (event.target instanceof Element && !event.target.closest('button, a, [role="img"]')) emit('blank')
+}
 </script>
 
 <template>
   <div class="kb-frame" :style="{ maxWidth: `${layout.width * 62}px` }">
     <div
-      class="kb-board"
+      ref="board" class="kb-board"
       :style="{ '--layout-width': layout.width, '--layout-height': height, '--cap-inset': capInset, '--slot-height': slotHeight }"
-      role="group"
-      aria-label="Physical keyboard"
+      role="group" aria-label="Physical keyboard" @click="boardClick"
     >
       <button
         v-for="key of keys" :key="key.id" type="button" class="btn btn-primary btn-soft kb-cap"
@@ -183,6 +227,13 @@ const height = computed(() => Math.max(contentHeight.value, ...pointers.value.ma
         </div>
       </template>
     </div>
+    <div
+      v-if="$slots.inspector" ref="inspector" class="kb-inspector"
+      :class="{ 'kb-inspector-overlay': inspectorLeft !== undefined }"
+      :style="inspectorLeft === undefined ? undefined : { left: `${inspectorLeft}px` }"
+    >
+      <slot name="inspector" />
+    </div>
   </div>
 </template>
 
@@ -191,6 +242,17 @@ const height = computed(() => Math.max(contentHeight.value, ...pointers.value.ma
   container-type: inline-size;
   width: 100%;
   margin-inline: auto;
+  position: relative;
+}
+.kb-inspector {
+  width: min(12rem, 100%);
+  margin: .5rem auto 0;
+}
+.kb-inspector:empty { display: none; }
+.kb-inspector-overlay {
+  position: absolute;
+  top: 0;
+  margin: 0;
 }
 .kb-board {
   --unit: calc(100cqi / var(--layout-width));

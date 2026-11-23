@@ -7,7 +7,7 @@ const props = defineProps<{
   disabled?: boolean
   encoderCount?: number
   encoderDetected?: boolean
-  requiredPointer?: { side: Handedness; kind: PointerKind }
+  requiredPointer?: { side: Handedness; kind?: Exclude<PointerKind, 'none'> }
 }>()
 const hardware = defineModel<HardwareConfig>({ required: true })
 const sides = ['left', 'right'] as const
@@ -16,11 +16,18 @@ const pointerLabel: Record<PointerKind, string> = {
   none: 'None', trackball: 'Trackball', cirque: 'Cirque touchpad', procyon: 'Procyon touchpad',
 }
 const pointers = computed(() => allowedPointers(props.board))
+const pointerOptions = computed(() => {
+  const required = props.requiredPointer
+  const detectedOptions = required?.kind ? [required.kind] : pointers.value.filter(kind => kind !== 'none')
+  return {
+    left: required?.side === 'left' ? detectedOptions : pointers.value,
+    right: required?.side === 'right' ? detectedOptions : pointers.value,
+  }
+})
 
 function changePointer(side: Handedness, event: Event) {
-  if (props.requiredPointer?.side === side) return
   const pointer = (event.target as HTMLSelectElement).value as PointerKind
-  if (pointers.value.includes(pointer)) hardware.value = { ...hardware.value, [side]: { ...hardware.value[side], pointer } }
+  if (pointerOptions.value[side].includes(pointer)) hardware.value = { ...hardware.value, [side]: { ...hardware.value[side], pointer } }
 }
 
 function locked(side: Handedness) {
@@ -47,12 +54,12 @@ function changeEncoder(side: Handedness, event: Event) {
         <select
           :value="hardware[side].pointer"
           :aria-label="`${sideLabel[side]} pointer`"
-          :disabled="requiredPointer?.side === side"
-          :title="requiredPointer?.side === side ? 'Detected by firmware' : undefined"
+          :disabled="requiredPointer?.side === side && !!requiredPointer.kind"
+          :title="requiredPointer?.side === side ? 'Pointing device detected on this half' : undefined"
           class="select select-sm w-full min-w-0 px-2 pr-6 text-xs"
           @change="changePointer(side, $event)"
         >
-          <option v-for="kind in requiredPointer?.side === side ? [requiredPointer.kind] : pointers" :key="kind" :value="kind">{{ pointerLabel[kind] }}</option>
+          <option v-for="kind in pointerOptions[side]" :key="kind" :value="kind">{{ pointerLabel[kind] }}</option>
         </select>
       </label>
       <label class="flex min-h-8 items-center gap-1.5 text-sm">

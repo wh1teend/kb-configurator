@@ -3,7 +3,7 @@ import { BASTARDKB_VENDOR_ID, getGrantedKeyboards, requestKeyboard } from '~/lib
 import { openSession, type KeyboardSession } from '~/lib/protocol/session'
 import { createSimulatedDevice, type SimulatedDevice } from '~/lib/sim/device'
 import { definitionKey } from '~/lib/customDefinitions'
-import { resolveHardware } from '~/lib/connectedHardware'
+import { pointingConstraint, resolveHardware } from '~/lib/connectedHardware'
 import {
   MODELS, allowedPointers, buildDefinition, hardwareKey, parseHardwareKey, parseLayout,
   type Handedness, type HardwareConfig, type KeyboardDefinition, type KeyboardModel, type Layout, type ModelId, type PointerKind,
@@ -44,17 +44,17 @@ function primaryPointer(config: HardwareConfig) {
 function detectedPointer(s?: KeyboardSession | null) {
   const side = s?.info.argos?.pointingSide
   const kind = pointerKinds[s?.info.pointerType ?? 0]
-  return side && kind ? { side, kind } : undefined
+  return { side, kind }
 }
 
-const requiredPointer = computed(() => detectedPointer(session.value))
+const requiredPointer = computed(() => model.value && pointingConstraint(model.value.stock, detectedPointer(session.value)))
 const hardwareNeedsConfirmation = computed(() =>
   model.value?.id === 'dilemma-4x6-4' && !!session.value?.argos && session.value.info.profile?.ledCount === undefined,
 )
 
 function applySelectedProfile(s: KeyboardSession, config: HardwareConfig) {
   const side = s.info.argos?.pointingSide
-  const kind = detectedPointer(s)?.kind ?? (side && config[side].pointer !== 'none' ? config[side].pointer : primaryPointer(config)?.kind)
+  const kind = detectedPointer(s).kind ?? (side && config[side].pointer !== 'none' ? config[side].pointer : primaryPointer(config)?.kind)
   s.applyVariantProfile(kind === 'procyon' ? 1 : kind === 'cirque' ? 3 : undefined)
 }
 

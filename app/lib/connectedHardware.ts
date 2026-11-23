@@ -3,17 +3,26 @@ import type { Handedness, HardwareConfig, PointerKind } from './keyboards'
 export interface DetectedHardware {
   encoderCount: number | undefined
   encoders: boolean
-  pointer?: { side: Handedness; kind: Exclude<PointerKind, 'none'> }
+  pointer?: { side?: Handedness; kind?: Exclude<PointerKind, 'none'> }
+}
+
+export function pointingConstraint(stock: HardwareConfig, pointer?: DetectedHardware['pointer']) {
+  if (!pointer?.side && !pointer?.kind) return
+  const side = pointer.side ?? (stock.left.pointer !== 'none' ? 'left' : 'right')
+  return { side, kind: pointer.kind }
 }
 
 export function resolveHardware(stock: HardwareConfig, detected: DetectedHardware, saved?: HardwareConfig): HardwareConfig {
   const current = saved ?? stock
   const config = { left: { ...current.left }, right: { ...current.right } }
-  const pointer = detected.pointer
+  const pointer = pointingConstraint(stock, detected.pointer)
   if (pointer) {
-    const other = pointer.side === 'left' ? 'right' : 'left'
-    if (!saved || config[pointer.side].pointer === 'none' && config[other].pointer === pointer.kind) config[other].pointer = 'none'
-    config[pointer.side].pointer = pointer.kind
+    const { side } = pointer
+    const other = side === 'left' ? 'right' : 'left'
+    const stockKind = stock[side].pointer !== 'none' ? stock[side].pointer : stock[other].pointer
+    const kind = pointer.kind ?? (config[side].pointer !== 'none' ? config[side].pointer : stockKind === 'none' ? 'trackball' : stockKind)
+    if (!saved || (config[side].pointer === 'none' && config[other].pointer === kind)) config[other].pointer = 'none'
+    config[side].pointer = kind
   }
   const { encoderCount, encoders } = detected
   if (!encoders || encoderCount === 0) {

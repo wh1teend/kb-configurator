@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import KbKeyboard from '~/components/kb/KbKeyboard.vue'
 import KbLayerList from '~/components/kb/KbLayerList.vue'
-import { layoutEncoderIndices } from '~/lib/keyboards'
 
 const props = defineProps<{
-  busy?: boolean; matrixOnly?: boolean; selected?: string | null; pointerDpi?: number; manageLayers?: boolean
+  busy?: boolean; disabledSlots?: ReadonlySet<string>; selected?: string | null; pointerDpi?: number; manageLayers?: boolean
 }>()
-const emit = defineEmits<{ select: [id: string]; rename: [index: number, name: string]; add: []; delete: [index: number] }>()
+const emit = defineEmits<{ select: [id: string]; blank: []; rename: [index: number, name: string]; add: []; delete: [index: number] }>()
 const layer = defineModel<number>({ required: true })
 const { session, layout, status } = useKeyboard()
 const { layers, layerNames, layerMetadata, loadLayer } = useKeymap()
@@ -17,16 +16,6 @@ const lock = computed(() => props.busy || status.value !== 'connected')
 const localNames = computed(() => !!session.value && !session.value.layerMeta)
 const canAdd = computed(() => !localNames.value && !!layerMetadata.value && layerMetadata.value.visibleCount < layerMetadata.value.maxLayers)
 const canDelete = computed(() => !localNames.value && layerNames.value.length > 1)
-
-const disabledSlots = computed(() => {
-  if (!props.matrixOnly && session.value?.info.encoders) return undefined
-  const slots = new Set<string>()
-  for (const index of layoutEncoderIndices(layout.value)) {
-    slots.add(`enc:${index}:ccw`)
-    slots.add(`enc:${index}:cw`)
-  }
-  return slots
-})
 
 watch([session, layout, layer, status], async ([current, board, index, connection], _, onCleanup) => {
   let active = true
@@ -54,8 +43,11 @@ watch([session, layout, layer, status], async ([current, board, index, connectio
       <KbKeyboard
         v-if="layerData" :layout="layout" :keycodes="layerData.keys" :encoder-codes="layerData.encoders"
         :pointer-editor="manageLayers" :pointer-dpi="pointerDpi"
-        :layer-names="layerNames" :selected="selected" :disabled="disabledSlots" @select="emit('select', $event)"
-      />
+        :layer-names="layerNames" :selected="selected" :disabled="disabledSlots"
+        @select="emit('select', $event)" @blank="emit('blank')"
+      >
+        <template v-if="$slots.inspector" #inspector><slot name="inspector" /></template>
+      </KbKeyboard>
       <p v-else-if="readError" class="mt-2 text-sm text-error" role="alert">{{ readError }}</p>
       <p v-else-if="status === 'connected'" class="mt-2 text-sm text-base-content/75" role="status">Reading keymap…</p>
     </fieldset>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import KbPicker from '~/components/kb/KbPicker.vue'
 import KeymapBoard from '~/components/keymap/KeymapBoard.vue'
+import KeymapKeyInfo from '~/components/keymap/KeymapKeyInfo.vue'
 import SettingsTrackball from '~/components/settings/SettingsTrackball.vue'
 import { decodeKeycode } from '~/lib/keycodes'
 import type { AddLayerPlan } from '~/lib/layerOps'
@@ -207,8 +208,20 @@ async function replay(direction: 'undo' | 'redo') {
   }
 }
 
+function deselect() {
+  if (!locked.value) selected.value = null
+}
+
 function onShortcut(event: KeyboardEvent) {
-  if (event.defaultPrevented || event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) return
+  if (event.defaultPrevented || event.isComposing) return
+  if (event.key === 'Escape' && selected.value && !locked.value && !document.querySelector('dialog[open], :popover-open')) {
+    if (document.activeElement?.closest('[data-key-inspector]')) {
+      document.querySelector<HTMLElement>(`[data-key-id="${CSS.escape(selected.value)}"]`)?.focus({ preventScroll: true })
+    }
+    deselect()
+    return
+  }
+  if (event.altKey || !(event.ctrlKey || event.metaKey)) return
   const target = event.target
   if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
   const key = event.key.toLowerCase()
@@ -225,8 +238,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
   <section v-if="session && layout" class="space-y-2" aria-label="Keymap">
     <KeymapBoard
       v-model="layer" :selected="selected" :busy="busy" :pointer-dpi="trackball?.normalDpi" manage-layers
-      @select="selected = $event" @rename="rename" @add="startAdd" @delete="removeLayer"
-    />
+      @select="selected = $event" @blank="deselect" @rename="rename" @add="startAdd" @delete="removeLayer"
+    >
+      <template #inspector>
+        <KeymapKeyInfo v-if="selected && current !== undefined" :code="current" :slot="selected" :layer="layer" :disabled="pickerDisabled" @pick="pick" />
+      </template>
+    </KeymapBoard>
     <div class="flex flex-wrap items-center justify-between gap-2 px-2">
       <p class="text-sm text-base-content/75" aria-live="polite">
         <code v-if="currentCode" class="font-mono">{{ currentCode }}</code>

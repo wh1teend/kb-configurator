@@ -3,6 +3,7 @@ import SettingsRange from '~/components/settings/SettingsRange.vue'
 import SettingsTrackball from '~/components/settings/SettingsTrackball.vue'
 import { exportConfig, importConfig } from '~/lib/backup'
 import type { ArgosClient } from '~/lib/protocol/argos'
+import { invalidateStoredMacros } from '~/lib/storedMacros'
 
 const { session, status, definition, layout, definitionSource, modelName, hardwareKey } = useKeyboard()
 const { invalidate, invalidateLayerMeta } = useKeymap()
@@ -143,6 +144,7 @@ async function upload(event: Event) {
       invalidate()
       invalidateLayerMeta()
       invalidateTextSlots()
+      invalidateStoredMacros(current)
       if (status.value === 'connected') await Promise.all([loadTerms(), trackball.value?.load()])
     }
     progress.value = null

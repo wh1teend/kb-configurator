@@ -46,6 +46,33 @@ describe('physical keyboard hardware settings', () => {
     expect(saved.right.pointer).toBe('trackball')
   })
 
+  it('moves the stock pointer to the reported left side without a pointer type reply', () => {
+    const detected = { encoderCount: 0, encoders: false, pointer: { side: 'left' } } as const
+    const expected = {
+      left: { pointer: 'trackball', encoder: false },
+      right: { pointer: 'none', encoder: false },
+    }
+    expect(resolveHardware(stock, detected)).toEqual(expected)
+    expect(resolveHardware(stock, detected, stock)).toEqual(expected)
+  })
+
+  it('uses the stock side when only the pointer type is reported', () => {
+    const detected = { encoderCount: 0, encoders: false, pointer: { kind: 'procyon' } } as const
+    expect(resolveHardware(stock, detected)).toEqual({
+      left: { pointer: 'none', encoder: false },
+      right: { pointer: 'procyon', encoder: false },
+    })
+  })
+
+  it('does not lock a fallback pointer type when the firmware reports only its side', () => {
+    const detected = { encoderCount: 0, encoders: false, pointer: { side: 'left' } } as const
+    const chosen: HardwareConfig = {
+      left: { pointer: 'procyon', encoder: false },
+      right: { pointer: 'none', encoder: false },
+    }
+    expect(resolveHardware(stock, detected, chosen)).toEqual(chosen)
+  })
+
   it('does not turn a saved single trackball into two when the new firmware reports the opposite side', () => {
     const detected = { encoderCount: 0, encoders: false, pointer: { side: 'left', kind: 'trackball' } } as const
     expect(resolveHardware(stock, detected, stock)).toEqual({
