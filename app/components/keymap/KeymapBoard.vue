@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import KbKeyboard from '~/components/kb/KbKeyboard.vue'
+import KbKeyboard, { type TrackballSlot } from '~/components/kb/KbKeyboard.vue'
 import KbLayerList from '~/components/kb/KbLayerList.vue'
 
-const props = defineProps<{ busy?: boolean; matrixOnly?: boolean; selected?: string | null }>()
+const props = defineProps<{ busy?: boolean; matrixOnly?: boolean; selected?: string | null; trackballSlots?: readonly TrackballSlot[] }>()
 const emit = defineEmits<{ select: [id: string] }>()
 const layer = defineModel<number>({ required: true })
 const { session, layout, status } = useKeyboard()
@@ -44,6 +44,7 @@ watch([session, layout, layer, status], async ([current, board, index, connectio
     <fieldset :disabled="lock" class="min-w-0 flex-1">
       <KbKeyboard
         v-if="layerData" :layout="layout" :keycodes="layerData.keys" :encoder-codes="layerData.encoders"
+        :trackball-slots="trackballSlots"
         :layer-names="layerNames" :selected="selected" :disabled="disabledSlots" @select="emit('select', $event)"
       />
       <p v-else-if="readError" class="mt-2 text-sm text-error" role="alert">{{ readError }}</p>

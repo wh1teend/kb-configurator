@@ -89,10 +89,10 @@ async function disconnectKeyboard() {
       </template>
     </nav>
 
-    <footer class="flex shrink-0 border-t border-base-content/10 p-2" :class="{ 'justify-center': collapsed }">
+    <footer class="flex shrink-0 justify-center border-t border-base-content/10 p-2">
       <button
         type="button"
-        class="btn btn-ghost btn-sm px-2"
+        class="btn btn-ghost btn-sm"
         :class="{ 'btn-square': collapsed }"
         :disabled="recovering || disconnecting"
         :aria-label="collapsed ? 'Disconnect' : undefined"

@@ -1,3 +1,12 @@
+<script lang="ts">
+export interface TrackballSlot {
+  id: string
+  icon: string
+  label: string
+  value: number
+}
+</script>
+
 <script setup lang="ts">
 import { keyLegend, textSlotIndex } from '~/lib/legends'
 import { layoutKeyCenter, type Layout } from '~/lib/keyboards'
@@ -11,6 +20,7 @@ const props = defineProps<{
   disabled?: ReadonlySet<string>
   layerNames?: readonly string[]
   encoderCodes?: ReadonlyMap<number, { ccw: number; cw: number }>
+  trackballSlots?: readonly TrackballSlot[]
 }>()
 const emit = defineEmits<{ select: [id: string] }>()
 const { language } = useKeyboardLanguage()
@@ -70,18 +80,21 @@ const encoders = computed(() => geometry.value.flatMap(key => {
   }]
 }))
 const contentHeight = computed(() => Math.max(props.layout.height, ...encoders.value.map(key => key.y + slotHeight + 0.02)))
+const firstTrackballSlot = computed(() => props.trackballSlots?.[0])
 const trackball = computed(() => {
   const { width, trackball } = props.layout
   if (!trackball && !session.value?.pointer) return
   const diameter = Math.min(1.15, width / 2)
   return {
-    // VIA layouts without a known center still get a settings shortcut below the keys.
+    // VIA layouts without a known center put the ball below the keys.
     x: trackball?.x ?? width * (handedness.value === 'left' ? .25 : .75),
     y: trackball?.y ?? contentHeight.value + .15 + diameter / 2,
     diameter,
   }
 })
-const height = computed(() => Math.max(contentHeight.value, (trackball.value?.y ?? 0) + (trackball.value?.diameter ?? 0) / 2))
+const height = computed(() => Math.max(contentHeight.value,
+  (trackball.value?.y ?? 0) + (trackball.value?.diameter ?? 0) / 2 + (firstTrackballSlot.value ? encoderOffset + slotHeight + .02 : 0),
+))
 </script>
 
 <template>
@@ -134,15 +147,32 @@ const height = computed(() => Math.max(contentHeight.value, (trackball.value?.y 
         </button>
       </div>
       <component
-        :is="session?.pointer ? NuxtLink : 'span'"
+        :is="firstTrackballSlot ? 'button' : (trackballSlots === undefined && session?.pointer ? NuxtLink : 'span')"
         v-if="trackball"
         class="kb-trackball"
-        :to="session?.pointer ? '/settings#trackball-heading' : undefined"
-        :role="session?.pointer ? undefined : 'img'"
-        :aria-label="session?.pointer ? 'Trackball settings' : 'Trackball'"
+        :type="firstTrackballSlot ? 'button' : undefined"
+        :to="trackballSlots === undefined && session?.pointer ? '/settings#trackball-heading' : undefined"
+        :role="firstTrackballSlot || (trackballSlots === undefined && session?.pointer) ? undefined : 'img'"
+        :aria-label="firstTrackballSlot ? `Trackball: ${firstTrackballSlot.label}` : 'Trackball'"
         title="Trackball"
         :style="{ '--x': trackball.x, '--y': trackball.y, '--size': trackball.diameter }"
+        @click="firstTrackballSlot && emit('select', firstTrackballSlot.id)"
       />
+      <div
+        v-if="trackball && firstTrackballSlot" class="kb-encoder" role="group" aria-label="Trackball settings"
+        :style="{ '--x': trackball.x, '--y': trackball.y + trackball.diameter / 2 + encoderOffset }"
+      >
+        <button
+          v-for="slot in trackballSlots"
+          :key="slot.id" type="button" class="btn btn-soft kb-slot"
+          :data-key-id="slot.id" :aria-pressed="selected === slot.id"
+          :aria-label="`${slot.label}: ${slot.value} DPI`" :title="`${slot.label}: ${slot.value} DPI`"
+          @click="emit('select', slot.id)"
+        >
+          <Icon :name="slot.icon" aria-hidden="true" />
+          <span class="kb-slot-label" aria-hidden="true">{{ slot.value }}</span>
+        </button>
+      </div>
     </div>
   </div>
 </template>
@@ -198,8 +228,9 @@ const height = computed(() => Math.max(contentHeight.value, (trackball.value?.y 
     var(--color-base-300) 68%);
   box-shadow: inset 0 1px 3px color-mix(in oklab, var(--color-base-content) 16%, transparent);
 }
-a.kb-trackball:hover { border-color: var(--color-primary); }
-a.kb-trackball:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.kb-trackball:is(a, button):not(:disabled) { cursor: pointer; }
+.kb-trackball:is(a, button):not(:disabled):hover { border-color: var(--color-primary); }
+.kb-trackball:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .kb-cap[data-led-off] { border-style: dashed; }
 .kb-cap:is([data-highlight="primary"], [data-highlight="secondary"], [data-highlight="warning"], [data-highlight="error"]) {
   border-color: var(--highlight);

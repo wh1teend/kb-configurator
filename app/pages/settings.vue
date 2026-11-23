@@ -61,9 +61,7 @@ const pointerError = ref('')
 const backupTask = ref<'export' | 'import' | null>(null)
 const progress = ref<{ completed: number; total: number; section: string } | null>(null)
 const blocked = computed(() => status.value !== 'connected' || backupTask.value !== null)
-const pending = reactive(new Set<string>())
-const scheduled = new Map<string, { timer: ReturnType<typeof setTimeout>; run: () => void; rollback: () => void }>()
-let writeQueue = Promise.resolve()
+const { change, changeDpi, flushWrites, pending } = useSettingWrites(blocked)
 let revision = 0
 
 function errorText(error: unknown) {
@@ -128,42 +126,6 @@ watch(session, () => {
   void loadSettings()
 }, { immediate: true })
 
-function change<T, K extends keyof T>(
-  id: string, target: T, key: K, value: T[K], write: () => Promise<void>, debounce = false,
-) {
-  const current = session.value
-  if (blocked.value || !current || pending.has(id) || target[key] === value) return
-  const old = scheduled.get(id)
-  const previous = target[key]
-  const rollback = old?.rollback ?? (() => { target[key] = previous })
-  target[key] = value
-  const run = () => {
-    const batch = scheduled.get(id)
-    if (batch) clearTimeout(batch.timer)
-    scheduled.delete(id)
-    pending.add(id)
-    writeQueue = writeQueue.then(async () => {
-      try {
-        if (session.value === current) await write()
-        else rollback()
-      } catch (error) {
-        rollback()
-        notify.error(`Could not save setting: ${errorText(error)}`)
-      } finally {
-        pending.delete(id)
-      }
-    })
-  }
-  if (old) clearTimeout(old.timer)
-  if (debounce) scheduled.set(id, { timer: setTimeout(run, 160), run, rollback })
-  else run()
-}
-
-function flushWrites() {
-  for (const { run } of scheduled.values()) run()
-  return writeQueue
-}
-
 function changeAutoOption(option: typeof autoOptions[number], event: Event) {
   const pointer = session.value?.pointer
   const values = device.value
@@ -197,12 +159,12 @@ onBeforeUnmount(() => {
 })
 
 function changeMode<K extends keyof PointerModeInfo>(
-  field: K, value: PointerModeInfo[K], write: (pointer: PointerClient, index: number) => Promise<void>, debounce = false,
+  field: K, value: PointerModeInfo[K], write: (pointer: PointerClient, index: number) => Promise<void>,
 ) {
   const index = modeIndex.value
   const current = mode.value
   const pointer = session.value?.pointer
-  if (current && pointer) change(`${index}:${field}`, current, field, value, () => write(pointer, index), debounce)
+  if (current && pointer) change(`${index}:${field}`, current, field, value, () => write(pointer, index))
 }
 
 function changeCustomKey(code: number) {
@@ -353,7 +315,7 @@ async function upload(event: Event) {
               <SettingsRange
                 label="DPI" :value="mode.dpi" :min="mode.minDpi" :max="mode.maxDpi" :step="mode.dpiStep"
                 :disabled="blocked || !mode.dpiStep || pending.has(`${modeIndex}:dpi`)"
-                @change="value => changeMode('dpi', value, (pointer, index) => pointer.setDpi(index, value), true)"
+                @change="value => mode && changeDpi(modeIndex, mode, value)"
               />
               <template v-for="axis in axes" :key="axis.field">
                 <label :for="axis.field" class="sm:text-right">{{ axis.label }}</label>
