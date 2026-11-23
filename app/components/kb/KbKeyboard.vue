@@ -30,12 +30,17 @@ const keys = computed(() => geometry.value.map(key => {
   const color = props.keyColors?.get(key.id)
   return { ...key, color, ledOff: color === '#000000', face: legend(props.keycodes.get(key.id)) }
 }))
+const encoderOffset = 0.1
+const slotHeight = 0.53
 const encoders = computed(() => geometry.value.flatMap(key => {
   const index = key.encoder
   if (index === undefined) return []
   const codes = props.encoderCodes?.get(index)
   return [{
-    ...key, index, slots: directions.map(direction => {
+    id: key.id, index,
+    x: key.x - Math.sin(key.r * Math.PI / 180) * (key.h / 2 + encoderOffset + slotHeight / 2),
+    y: key.y + key.h / 2 + encoderOffset,
+    slots: directions.map(direction => {
       const code = codes?.[direction.id]
       const face = legend(code)
       return {
@@ -45,9 +50,7 @@ const encoders = computed(() => geometry.value.flatMap(key => {
     }),
   }]
 }))
-const encoderOffset = 0.1
-const slotHeight = 0.53
-const height = computed(() => Math.max(props.layout.height, ...encoders.value.map(key => key.y + key.h / 2 + encoderOffset + slotHeight + 0.02)))
+const height = computed(() => Math.max(props.layout.height, ...encoders.value.map(key => key.y + slotHeight + 0.02)))
 </script>
 
 <template>
@@ -83,7 +86,7 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
       </button>
       <div
         v-for="key of encoders" :key="key.id" class="kb-encoder"
-        :style="{ '--x': key.x, '--y': key.y + key.h / 2 + encoderOffset }"
+        :style="{ '--x': key.x, '--y': key.y }"
       >
         <button
           v-for="slot in key.slots"
@@ -189,14 +192,24 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
 .kb-badge {
   background: var(--color-primary);
   color: var(--color-primary-content);
-  width: 100%;
-  padding: calc(var(--unit) * .05) 1px;
-  font-size: clamp(6px, calc(var(--unit) * .18), 11px);
+  flex: none;
+  min-width: 0;
+  padding: calc(var(--unit) * .045) 2px;
+  font-size: clamp(6px, calc(var(--unit) * .16), 10px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .kb-long { font-size: clamp(5px, calc(var(--unit) * .14), 9px); }
+.kb-knob .kb-badge {
+  align-self: center;
+  width: 78%;
+  margin-bottom: calc(var(--unit) * .17);
+  border-radius: 999px;
+  padding: calc(var(--unit) * .025) 1px;
+  font-size: clamp(5px, calc(var(--unit) * .128), 8px);
+}
+.kb-knob .kb-badge.kb-long { font-size: clamp(5px, calc(var(--unit) * .11), 7px); }
 .kb-encoder {
   position: absolute;
   left: calc(var(--x) * var(--unit));

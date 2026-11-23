@@ -5,7 +5,15 @@ export const BASTARDKB_VENDOR_ID = 0xa8f8
 
 const usagePage = 0xff60
 const usage = 0x61
-const filters = [0x1834, 0x1832].map(productId => ({ vendorId: BASTARDKB_VENDOR_ID, productId, usagePage, usage }))
+const supportedProducts = [0x1834, 0x1832]
+const filters = [
+  ...supportedProducts.map(productId => ({ vendorId: BASTARDKB_VENDOR_ID, productId, usagePage, usage })),
+  { usagePage, usage },
+]
+
+function knownBoard(device: HidDeviceLike) {
+  return device.vendorId === BASTARDKB_VENDOR_ID && supportedProducts.includes(device.productId)
+}
 
 /** Show WebHID's filtered chooser; return null if no keyboard was chosen. */
 export async function requestKeyboard(): Promise<HidDeviceLike | null> {
@@ -18,7 +26,7 @@ export async function requestKeyboard(): Promise<HidDeviceLike | null> {
 export async function getGrantedKeyboards(): Promise<HidDeviceLike[]> {
   if (typeof navigator === 'undefined' || !navigator.hid) return []
   return (await navigator.hid.getDevices()).filter(device =>
-    filters.some(filter => device.vendorId === filter.vendorId && device.productId === filter.productId) &&
+    // Match the same VIA collection as the chooser, regardless of vendor.
     device.collections.some(collection => collection.usagePage === usagePage && collection.usage === usage),
-  )
+  ).sort((a, b) => Number(knownBoard(b)) - Number(knownBoard(a)))
 }

@@ -1,11 +1,13 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { exportConfig, importConfig } from './backup'
+import { definitionFor, parseLayout } from './keyboards'
 import { openSession } from './protocol/session'
 import { createSimulatedDevice } from './sim/device'
 
 describe('keyboard configuration backup', () => {
   it('restores every writable section on the simulated Mini', async () => {
     const session = await openSession(createSimulatedDevice({ productId: 0x1834 }))
+    const layout = parseLayout(definitionFor(0x1834)!)
     const { via, argos, pointer } = session
     try {
       await via.setEncoder(4, 1, false, 0x002b) // The nonphysical slot also lives in EEPROM.
@@ -14,7 +16,7 @@ describe('keyboard configuration backup', () => {
       await argos!.setTapDance(0, { onTap: 4, onHold: 5, onDoubleTap: 6, onTapHold: 7, tappingTerm: 230 })
       await via.setKeycode(0, 0, 0, 0x5700)
       await via.setRgbEffect(0)
-      const original = await exportConfig(session)
+      const original = await exportConfig(session, layout, 'builtin')
 
       await via.setKeycode(0, 0, 0, 0x002a)
       await via.setEncoder(4, 1, false, 0x002c)
@@ -47,11 +49,11 @@ describe('keyboard configuration backup', () => {
       await argos!.setLed(9, 40, { r: 1, g: 2, b: 3, custom: true, passthrough: false, on: true })
 
       const progress: number[] = []
-      const summary = await importConfig(session, original, event => progress.push(event.completed))
+      const summary = await importConfig(session, layout, original, event => progress.push(event.completed))
       expect(summary.skipped).toEqual([])
       expect(progress[0]).toBe(0)
       expect(progress.at(-1)).toBe(summary.written.length)
-      expect(await exportConfig(session)).toBe(original)
+      expect(await exportConfig(session, layout, 'builtin')).toBe(original)
     } finally {
       await session.close()
     }
@@ -59,16 +61,119 @@ describe('keyboard configuration backup', () => {
 
   it('rejects a different product ID and a malformed late section before any writes', async () => {
     const session = await openSession(createSimulatedDevice({ productId: 0x1832 }))
+    const layout = parseLayout(definitionFor(0x1832)!)
     try {
       const key = await session.via.getKeycode(0, 0, 0)
-      const data = JSON.parse(await exportConfig(session))
+      const data = JSON.parse(await exportConfig(session, layout, 'builtin'))
       data.layers[0][0] = 0x002a
       data.productId = 0x1834
-      await expect(importConfig(session, JSON.stringify(data))).rejects.toThrow('product ID')
+      await expect(importConfig(session, layout, JSON.stringify(data))).rejects.toThrow('product ID')
       data.productId = 0x1832
       data.leds[9].pop()
-      await expect(importConfig(session, JSON.stringify(data))).rejects.toThrow('layer LED colors')
+      await expect(importConfig(session, layout, JSON.stringify(data))).rejects.toThrow('layer LED colors')
       expect(await session.via.getKeycode(0, 0, 0)).toBe(key)
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('rejects a left-handed backup on a right-handed keyboard before sending any HID report', async () => {
+    const productId = 0x1832
+    const source = await openSession(createSimulatedDevice({ productId }))
+    const device = createSimulatedDevice({ productId })
+    const receiver = await openSession(device)
+    try {
+      source.info.argos!.pointingSide = 'left'
+      // Identical custom layouts do not override a known handedness mismatch.
+      const layout = parseLayout(definitionFor(productId)!)
+      const json = await exportConfig(source, layout, 'custom')
+      expect(JSON.parse(json)).toMatchObject({ version: 2, handedness: 'left', definitionSource: 'custom' })
+      const send = vi.spyOn(device, 'sendReport')
+      await expect(importConfig(receiver, layout, json)).rejects.toThrow('handedness does not match')
+      expect(send).not.toHaveBeenCalled()
+    } finally {
+      await Promise.all([source.close(), receiver.close()])
+    }
+  })
+
+  it('restores a known-handedness Nano backup to VIA-only firmware when matrix positions match', async () => {
+    const productId = 0x1832
+    const source = await openSession(createSimulatedDevice({ productId }))
+    const receiver = await openSession(createSimulatedDevice({ productId, argos: false }))
+    try {
+      const layout = parseLayout(definitionFor(productId)!)
+      const reordered = { ...layout, keys: [...layout.keys].reverse() }
+      // Match the VIA-only simulator's layer capacity to isolate handedness validation.
+      source.info.layerCount = receiver.info.layerCount
+      await source.via.setKeycode(0, 0, 0, 0x002a)
+      await source.via.writeMacros(Uint8Array.of(0x41, 0))
+      const json = await exportConfig(source, layout, 'builtin')
+      expect(JSON.parse(json).handedness).toBe('right')
+      const summary = await importConfig(receiver, reordered, json)
+      expect(summary.written).toContain('Keymap')
+      expect(summary.written).toContain('Macros')
+      expect(await receiver.via.getKeycode(0, 0, 0)).toBe(0x002a)
+      const restored = JSON.parse(await exportConfig(receiver, reordered, 'custom'))
+      expect(restored).toMatchObject({ handedness: 'unknown', definitionSource: 'custom' })
+      expect(restored.layoutFingerprint).toBe(JSON.parse(json).layoutFingerprint)
+      expect(restored.macros.bytes).toEqual(JSON.parse(json).macros.bytes.slice(0, restored.macros.bytes.length))
+
+      const offset = (await source.via.getMacroBufferSize()) - 2
+      await source.via.setMacroBuffer(offset, Uint8Array.of(0x42))
+      await importConfig(source, layout, JSON.stringify(restored))
+      expect(await source.via.getMacroBuffer(offset, 2)).toEqual(Uint8Array.of(0, 0))
+    } finally {
+      await Promise.all([source.close(), receiver.close()])
+    }
+  })
+
+  it('rejects macro bytes that do not fit before sending any HID write', async () => {
+    const productId = 0x1832
+    const device = createSimulatedDevice({ productId, argos: false })
+    const session = await openSession(device)
+    try {
+      const layout = parseLayout(definitionFor(productId)!)
+      const data = JSON.parse(await exportConfig(session, layout, 'builtin'))
+      const { count, bytes } = data.macros
+      const marker = bytes.length - 1
+      const send = vi.spyOn(device, 'sendReport')
+
+      // The receiver's write marker cannot hold a nonzero byte from a larger backup.
+      bytes[marker] = 0x41
+      bytes.push(0)
+      await expect(importConfig(session, layout, JSON.stringify(data))).rejects.toThrow('macro data does not fit')
+
+      // The nonzero bytes fit, but the final macro terminator would land in the marker.
+      bytes[marker] = 0
+      bytes.fill(0x41, 0, marker - count + 1)
+      await expect(importConfig(session, layout, JSON.stringify(data))).rejects.toThrow('macro data does not fit')
+
+      const commands = send.mock.calls.map(([, source]) => (ArrayBuffer.isView(source)
+        ? new DataView(source.buffer, source.byteOffset, source.byteLength)
+        : new DataView(source)).getUint8(0))
+      expect(commands).toEqual([0x0d, 0x0c, 0x0d, 0x0c]) // Only macro size and count reads.
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('rejects a different layout and unverifiable version 1 before sending any HID report', async () => {
+    const productId = 0x1832
+    const device = createSimulatedDevice({ productId, argos: false })
+    const session = await openSession(device)
+    try {
+      const layout = parseLayout(definitionFor(productId)!)
+      const json = await exportConfig(session, layout, 'builtin')
+      const send = vi.spyOn(device, 'sendReport')
+      const different = { ...layout, keys: layout.keys.slice(1) }
+      await expect(importConfig(session, different, json)).rejects.toThrow('layout fingerprint does not match')
+      const old = JSON.parse(json)
+      old.version = 1
+      delete old.handedness
+      delete old.definitionSource
+      delete old.layoutFingerprint
+      await expect(importConfig(session, layout, JSON.stringify(old))).rejects.toThrow('version 1 does not record handedness or layout')
+      expect(send).not.toHaveBeenCalled()
     } finally {
       await session.close()
     }

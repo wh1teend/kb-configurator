@@ -1,20 +1,23 @@
 <script setup lang="ts">
 import AppConfirm from '~/components/app/AppConfirm.vue'
+import AppKeyboardInfo from '~/components/app/AppKeyboardInfo.vue'
 import AppSidebar from '~/components/app/AppSidebar.vue'
 import AppThemeSelect from '~/components/app/AppThemeSelect.vue'
 import AppToasts from '~/components/app/AppToasts.vue'
 
-const { session, status, recover } = useKeyboard()
+const { session, status, recover, handednessKnown } = useKeyboard()
 const route = useRoute()
 const router = useRouter()
 const recovering = ref(false)
 const onConnectPage = computed(() => route.path === '/')
+const onPublicPage = computed(() => onConnectPage.value || route.path === '/design')
+const warningDismissedFor = shallowRef<typeof session.value>()
 
 function returnToConnect() {
-  if (!onConnectPage.value) void router.replace('/')
+  if (!onPublicPage.value) void router.replace('/')
 }
 
-watch([status, onConnectPage], () => {
+watch([status, onPublicPage], () => {
   if (!recovering.value && (status.value === 'disconnected' || status.value === 'error')) returnToConnect()
 }, { immediate: true })
 
@@ -37,7 +40,7 @@ async function reconnectKeyboard() {
     <main class="relative flex min-w-0 flex-1 flex-col">
       <header
         class="flex items-start justify-end gap-3 px-4 pt-3"
-        :class="onConnectPage ? 'absolute inset-x-0 top-0 z-10' : 'pb-1'"
+        :class="onConnectPage ? 'absolute inset-x-0 top-0 z-10' : 'relative pb-1'"
       >
         <div v-if="status === 'desynced' || recovering" class="alert alert-error mr-auto flex flex-wrap gap-3 self-stretch">
           <Icon name="lucide:triangle-alert" class="size-5 shrink-0" aria-hidden="true" />
@@ -49,10 +52,32 @@ async function reconnectKeyboard() {
             {{ recovering ? 'Reconnecting…' : 'Reconnect' }}
           </button>
         </div>
+        <AppKeyboardInfo />
         <AppThemeSelect class="shrink-0" />
       </header>
 
       <div class="flex-1" :class="{ 'px-4 pb-4': !onConnectPage }">
+        <div
+          v-if="session && !handednessKnown && warningDismissedFor !== session"
+          class="alert alert-warning alert-soft mb-4 flex items-start gap-3"
+        >
+          <Icon name="lucide:triangle-alert" class="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+          <div class="min-w-0 flex-1 text-sm" role="status">
+            <p class="font-semibold">Argos firmware not detected</p>
+            <p class="text-pretty">
+              Combos, key actions (tap dance), per-key RGB, trackball modes and term settings are unavailable.
+              To use these features, install Argos-enabled firmware, such as the Charybdis builds in <code>Firmwares/ec11/</code>.
+            </p>
+          </div>
+          <button
+            type="button"
+            class="btn btn-ghost btn-sm btn-square"
+            aria-label="Dismiss Argos firmware warning"
+            @click="warningDismissedFor = session"
+          >
+            <Icon name="lucide:x" class="size-4" aria-hidden="true" />
+          </button>
+        </div>
         <slot />
       </div>
     </main>

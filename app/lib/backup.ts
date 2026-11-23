@@ -1,3 +1,4 @@
+import type { Handedness, Layout } from './keyboards'
 import type { ArgosComboDefinition, ArgosLed, ArgosTapDance } from './protocol/argos'
 import { HidUnsupportedError } from './protocol/bytes'
 import type { PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from './protocol/pointer'
@@ -5,7 +6,7 @@ import { charybdisProfile } from './protocol/profiles'
 import type { KeyboardSession } from './protocol/session'
 import type { ViaRgbColor, ViaClient } from './protocol/via'
 
-const VERSION = 1
+const VERSION = 2
 const ENCODER_SLOTS = 2 // Both EC11 builds store two slots, though only slot 0 is physical.
 const LED_LAYERS = 10 // The Argos LED store is independent of the VIA layer count.
 const MODES = 14
@@ -27,6 +28,9 @@ type ArgosBackup = {
 type Backup = {
   version: typeof VERSION
   productId: number
+  handedness: Handedness | 'unknown'
+  definitionSource: 'builtin' | 'custom'
+  layoutFingerprint: string
   layerCount: number
   matrix: { rows: number; cols: number }
   layers: number[][]
@@ -64,12 +68,23 @@ async function readRgb(via: ViaClient): Promise<RgbSettings> {
   }
 }
 
-export async function exportConfig({ info, via, argos, pointer }: KeyboardSession): Promise<string> {
+function layoutFingerprint(layout: Layout): string {
+  return layout.keys.map(({ row, col }) => `${row},${col}`).sort().join(';')
+}
+
+export async function exportConfig(
+  { info, via, argos, pointer }: KeyboardSession,
+  layout: Layout,
+  definitionSource: Backup['definitionSource'],
+): Promise<string> {
   const { productId, layerCount, matrix } = info
   if (!matrix) throw new Error('The keyboard matrix size is unknown.')
   const { rows, cols } = matrix
   const data: Backup = {
     version: VERSION, productId, layerCount, matrix,
+    handedness: info.argos?.pointingSide ?? 'unknown',
+    definitionSource,
+    layoutFingerprint: layoutFingerprint(layout),
     layers: await readEach(layerCount, async layer => Array.from(await via.getLayer(layer, rows, cols))),
   }
   if (info.encoderSupported) {
@@ -151,18 +166,26 @@ function sameKeys(a: readonly number[], b: readonly number[]) {
 
 export async function importConfig(
   { info, via, argos, pointer }: KeyboardSession,
+  layout: Layout,
   json: string,
   onProgress?: (progress: ImportProgress) => void,
 ): Promise<ImportSummary> {
   let parsed: unknown
   try { parsed = JSON.parse(json) } catch { invalid('not valid JSON') }
   const data = record(parsed, 'expected a JSON object')
+  if (data.version === 1) invalid('backup version 1 does not record handedness or layout; export a new backup from the source keyboard')
   if (data.version !== VERSION) invalid('unsupported backup version')
   if (data.productId !== info.productId) invalid('product ID does not match this keyboard')
   if (data.layerCount !== info.layerCount) invalid('layer count does not match this keyboard')
   const matrix = record(data.matrix, 'matrix dimensions')
   const { rows, cols } = info.matrix ?? invalid('keyboard matrix size is unknown')
   if (matrix.rows !== rows || matrix.cols !== cols) invalid('matrix dimensions do not match this keyboard')
+  const { handedness, definitionSource } = data
+  if (handedness !== 'left' && handedness !== 'right' && handedness !== 'unknown') invalid('backup handedness')
+  if (definitionSource !== 'builtin' && definitionSource !== 'custom') invalid('backup definition source')
+  const pointingSide = info.argos?.pointingSide
+  if (pointingSide && handedness !== 'unknown' && handedness !== pointingSide) invalid('handedness does not match this keyboard')
+  if (data.layoutFingerprint !== layoutFingerprint(layout)) invalid('layout fingerprint does not match this keyboard')
   const layers = size(data.layers, info.layerCount, 'keymap layers').map((layer, index) =>
     size(layer, rows * cols, `layer ${index}`).map(key => int(key, WORD, `layer ${index} keycode`)),
   )
@@ -191,16 +214,27 @@ export async function importConfig(
   const macroSize = data.macros === undefined ? undefined : await optional(() => via.getMacroBufferSize())
   if (macroSize) {
     const macros = record(data.macros, 'macros')
-    if (macros.count !== await via.getMacroCount()) invalid('macro count does not match this keyboard')
-    const values = size(macros.bytes, macroSize, 'macro buffer')
-    const bytes = Uint8Array.from(values, byte => int(byte, BYTE, 'macro byte'))
-    if (bytes.at(-1) !== 0) invalid('macro buffer has an unfinished write')
+    const count = await via.getMacroCount()
+    if (macros.count !== count) invalid('macro count does not match this keyboard')
+    const values = macros.bytes
+    if (!Array.isArray(values) || values.length > WORD) invalid('macro buffer')
+    if (values.at(-1) !== 0) invalid('macro buffer has an unfinished write')
+    const marker = macroSize - 1
+    const bytes = new Uint8Array(marker)
+    // Each macro slot needs a NUL before the separate write marker.
+    let terminators = marker
+    for (let index = 0; index < values.length - 1; index++) {
+      const byte = int(values[index], BYTE, 'macro byte')
+      if (!byte) continue
+      if (index >= marker) invalid('macro data does not fit this keyboard’s macro buffer')
+      bytes[index] = byte
+      terminators--
+    }
+    if (terminators < count) invalid('macro data does not fit this keyboard’s macro buffer')
     jobs.push({ section: 'Macros', write: async () => {
-      const marker = macroSize - 1
-      // Preserve raw bytes, including unused space, while keeping the firmware's write guard set.
       await via.setMacroBuffer(marker, Uint8Array.of(BYTE))
-      await via.setMacroBuffer(0, bytes.subarray(0, marker))
-      await via.setMacroBuffer(marker, bytes.subarray(marker))
+      await via.setMacroBuffer(0, bytes)
+      await via.setMacroBuffer(marker, Uint8Array.of(0))
     } })
   } else summary.skipped.push('Macros')
 

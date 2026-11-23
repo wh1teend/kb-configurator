@@ -1,5 +1,6 @@
 import { HidTransport } from '../hid/transport'
 import type { HidDeviceLike } from '../hid/types'
+import { BASTARDKB_VENDOR_ID } from '../hid/webhid'
 import { ArgosClient, type ArgosKbInfo } from './argos'
 import { HidUnsupportedError } from './bytes'
 import { PointerClient } from './pointer'
@@ -37,7 +38,7 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
     const viaProtocolVersion = await via.getProtocolVersion()
     const layerCount = await via.getLayerCount()
     const encoder = await probe(() => via.getEncoder(0, 0, true))
-    const profile = charybdisProfile(device.productId)
+    const profile = device.vendorId === BASTARDKB_VENDOR_ID ? charybdisProfile(device.productId) : undefined
     const argos = new ArgosClient(transport, profile?.ledCount, profile && { layers: layerCount, rows: profile.rows, cols: profile.cols })
     const argosInfo = await probe(() => argos.getKbInfo())
     const pointer = argosInfo ? new PointerClient(transport) : null

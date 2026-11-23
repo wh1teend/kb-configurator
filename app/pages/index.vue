@@ -1,5 +1,5 @@
 <script setup lang="ts">
-const { status, error, webHidAvailable, connect, reconnect, connectDemo } = useKeyboard()
+const { status, error, needsCustomDefinition, webHidAvailable, connect, reconnect, connectDemo } = useKeyboard()
 const opening = ref(false)
 const actionError = ref<string>()
 const connectionError = computed(() => actionError.value ?? error.value)
@@ -32,7 +32,7 @@ async function run(action: () => Promise<void>, noKeyboardMessage?: string) {
         <div class="card-body p-6">
           <h1 id="connect-title" class="card-title text-lg text-balance">Let's connect to your keyboard</h1>
           <p class="text-pretty">
-            Connect a Charybdis Mini or Nano with VIA/Argos firmware, or try an example keymap.
+            Connect a Charybdis Mini or Nano with VIA firmware, or try an example keymap.
           </p>
 
           <div v-if="!webHidAvailable" class="alert alert-warning alert-soft flex items-start gap-2">
@@ -47,6 +47,9 @@ async function run(action: () => Promise<void>, noKeyboardMessage?: string) {
             <div class="min-w-0">
               <p class="font-semibold">Could not open the keyboard</p>
               <p class="wrap-anywhere">{{ connectionError }}</p>
+              <NuxtLink v-if="needsCustomDefinition && !actionError" to="/design" class="link font-semibold">
+                Load a VIA definition on the Design page
+              </NuxtLink>
             </div>
           </div>
 
@@ -70,7 +73,15 @@ async function run(action: () => Promise<void>, noKeyboardMessage?: string) {
             <button type="button" class="btn btn-outline h-auto min-h-10 px-3 py-2 leading-tight whitespace-normal" :disabled="opening" @click="run(() => connectDemo(0x1832))">
               Load example keymap — Charybdis Nano (3x5)
             </button>
+            <button type="button" class="btn btn-outline h-auto min-h-10 px-3 py-2 leading-tight whitespace-normal" :disabled="opening" @click="run(() => connectDemo(0x1834, false))">
+              Example without Argos
+            </button>
           </div>
+          <p class="mt-3 text-sm text-base-content/75">
+            Using another VIA keyboard?
+            <NuxtLink to="/design" class="link font-semibold">Open Design</NuxtLink>
+            to load its layout.
+          </p>
         </div>
       </div>
 

@@ -4,6 +4,8 @@
 
 import mini from '~/data/keyboards/charybdis_3x6.json'
 import nano from '~/data/keyboards/charybdis_3x5.json'
+import miniLeft from '~/data/keyboards/charybdis_3x6_left.json'
+import nanoLeft from '~/data/keyboards/charybdis_3x5_left.json'
 
 export interface CustomKeycode {
   name: string
@@ -41,10 +43,15 @@ export interface Layout {
   height: number
 }
 
-const definitions: KeyboardDefinition[] = [mini as KeyboardDefinition, nano as KeyboardDefinition]
+export type Handedness = 'right' | 'left'
 
-export function definitionFor(productId: number): KeyboardDefinition | undefined {
-  return definitions.find(d => Number.parseInt(d.productId, 16) === productId)
+const definitions: Record<Handedness, KeyboardDefinition[]> = {
+  right: [mini, nano],
+  left: [miniLeft, nanoLeft],
+}
+
+export function definitionFor(productId: number, handedness: Handedness = 'right'): KeyboardDefinition | undefined {
+  return definitions[handedness].find(d => Number.parseInt(d.productId, 16) === productId)
 }
 
 interface KleProps {
@@ -116,8 +123,7 @@ export function parseLayout(def: KeyboardDefinition): Layout {
     }
     y += 1
   }
-  // KLE coordinates are unrotated. In particular, the Mini's thumbs
-  // extend past their nominal rows once projected around the KLE origin.
+  // Rotated thumbs can extend past their nominal KLE rows.
   let left = 0
   let top = 0
   let right = 0

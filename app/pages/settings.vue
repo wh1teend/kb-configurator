@@ -6,7 +6,7 @@ import { keyLegend } from '~/lib/legends'
 import type { ArgosClient } from '~/lib/protocol/argos'
 import type { PointerClient, PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from '~/lib/protocol/pointer'
 
-const { session, status, definition } = useKeyboard()
+const { session, status, definition, layout, definitionSource } = useKeyboard()
 const { layerNames, invalidate } = useKeymap()
 const { language } = useKeyboardLanguage()
 const { notify } = useNotify()
@@ -229,11 +229,13 @@ function changeTimeout(event: Event) {
 
 async function download() {
   const current = session.value
-  if (!current || blocked.value) return
+  const activeLayout = layout.value
+  const source = definitionSource.value
+  if (!current || !activeLayout || blocked.value) return
   backupTask.value = 'export'
   try {
     await flushWrites()
-    const json = await exportConfig(current)
+    const json = await exportConfig(current, activeLayout, source)
     const date = new Date()
     const stamp = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`
     const model = current.info.productId === 0x1834 ? 'mini' : 'nano'
@@ -267,12 +269,13 @@ async function upload(event: Event) {
     confirmLabel: 'Import configuration',
     danger: true,
   })
-  if (!accepted || session.value !== current || blocked.value) return
+  const activeLayout = layout.value
+  if (!accepted || session.value !== current || !activeLayout || blocked.value) return
   backupTask.value = 'import'
   let started = false
   try {
     await flushWrites()
-    const summary = await importConfig(current, await file.text(), value => {
+    const summary = await importConfig(current, activeLayout, await file.text(), value => {
       started = true
       progress.value = value
     })
@@ -404,6 +407,7 @@ async function upload(event: Event) {
 
     <section class="space-y-3 rounded-box bg-base-200 p-4 sm:p-6" aria-labelledby="backup-heading">
       <h2 id="backup-heading" class="text-lg font-bold text-balance">Export / Import configuration</h2>
+      <p>Version 1 backups can’t be imported because they don’t identify the keyboard layout.</p>
       <div class="grid grid-cols-[max-content_minmax(0,15rem)] items-center justify-center gap-x-4 gap-y-2">
         <span>Export</span>
         <button type="button" class="btn" :disabled="blocked" @click="download">

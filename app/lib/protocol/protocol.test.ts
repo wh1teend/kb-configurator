@@ -272,4 +272,18 @@ describe('Argos with simulated EC11 firmware', () => {
     expect(noPointer.transport.state).toBe('ready')
     await noPointer.close()
   })
+
+  it('does not apply a Charybdis hardware profile to another vendor using the same product ID', async () => {
+    const device = createSimulatedDevice({ productId: 0x1834 })
+    Object.defineProperty(device, 'vendorId', { value: 0x1234 })
+    const session = await openSession(device)
+    try {
+      expect(session.info.productId).toBe(0x1834)
+      expect(session.info.matrix).toBeUndefined()
+      expect(session.info.argos?.protocolVersion).toBe(7)
+      await expect(session.argos!.getLed(0, 0)).rejects.toThrow('known Argos LED stride')
+    } finally {
+      await session.close()
+    }
+  })
 })
