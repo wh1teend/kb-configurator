@@ -12,8 +12,9 @@ use tray_icon::{
 };
 
 use crate::{
-    APP_NAME, Event, apps,
+    APP_NAME, Event, Notify, apps,
     devices::{Config, Watch},
+    event_loop,
     input::TextInput,
     layers::Layers,
     login::Login,
@@ -37,9 +38,8 @@ struct Tray {
     texts: Receiver<String>,
     input: TextInput,
     layers: Arc<Layers>,
-    apps: apps::Poller,
-    next_poll: Instant,
-    last_summary: Option<u64>,
+    apps: apps::Watcher,
+    summary: Option<(String, bool)>,
 }
 
 impl Tray {
@@ -49,7 +49,7 @@ impl Tray {
         layers: Arc<Layers>,
         text_tx: SyncSender<String>,
         texts: Receiver<String>,
-        notify: impl Fn(Event) + Send + Sync + Clone + 'static,
+        notify: Notify,
     ) -> Result<Self> {
         let login = Login::new().and_then(|login| Ok((login.enabled()?, login)))
             .inspect_err(|err| warn!(%err, "login startup unavailable")).ok();
@@ -77,37 +77,41 @@ impl Tray {
         let icon = builder
             .build()
             .context("creating the system tray (use --headless if no tray is available)")?;
-        let signal = notify.clone();
-        ctrlc::set_handler(move || signal(Event::Quit)).context("installing the shutdown handler")?;
+        let menu = Arc::clone(&notify);
+        MenuEvent::set_event_handler(Some(move |event| menu(Event::Menu(event))));
         let input = TextInput::new(&config);
-        let mut apps = apps::Poller::new();
-        apps.poll(&layers);
-        let watch = Watch::start(config, Some(Arc::clone(&layers)), text_tx, notify)?;
+        let apps = apps::Watcher::new(Arc::clone(&layers), Arc::clone(&notify));
+        let watch = Watch::start(config, Some(Arc::clone(&layers)), text_tx, move |event| notify(event))?;
         Ok(Self {
             _watch: watch, icon,
             connected, foreground, app_layers, pause, login_item, open_log, quit,
             login: login.map(|(_, login)| login), log_dir, paused: false, texts, input,
-            layers, apps, next_poll: Instant::now() + apps::POLL, last_summary: None,
+            layers, apps, summary: None,
         })
     }
 
-    fn poll_apps(&mut self) {
-        if Instant::now() >= self.next_poll {
-            self.apps.poll(&self.layers);
-            self.next_poll = Instant::now() + apps::POLL;
-        }
-        let requested = self.layers.requested();
-        if self.last_summary != Some(requested) {
-            let (name, enabled) = self.layers.summary();
-            self.foreground.set_text(name.replace('&', "&&"));
-            self.app_layers.set_checked(enabled);
-            self.last_summary = Some(requested);
+    fn refresh_menu(&mut self) {
+        let summary = self.layers.summary();
+        if self.summary.as_ref() != Some(&summary) {
+            self.foreground.set_text(summary.0.replace('&', "&&"));
+            self.app_layers.set_checked(summary.1);
+            self.summary = Some(summary);
         }
     }
 
-    fn handle(&mut self, event: Event) -> bool {
+}
+
+impl event_loop::App for Tray {
+    fn tick(&mut self) -> Instant {
+        let next = self.apps.tick();
+        self.refresh_menu();
+        next
+    }
+
+    fn event(&mut self, event: Event) -> bool {
         match event {
             Event::Quit => return false,
+            Event::ForegroundChanged => self.refresh_menu(),
             Event::Input => {
                 match self.texts.try_recv() {
                     Ok(text) if !self.paused => self.input.type_text(&text),
@@ -128,10 +132,11 @@ impl Tray {
                 self.paused = !self.paused;
                 self.layers.pause(self.paused);
                 self.pause.set_text(if self.paused { "Resume" } else { "Pause" });
+                self.refresh_menu();
             }
             Event::Menu(menu) if menu.id == *self.app_layers.id() => {
                 self.layers.toggle();
-                self.poll_apps();
+                self.refresh_menu();
             }
             Event::Menu(menu) if menu.id == *self.login_item.id() => {
                 if let Some(login) = &self.login {
@@ -181,90 +186,10 @@ fn make_icon() -> Result<Icon> {
     Ok(Icon::from_rgba(rgba, 16, 16)?)
 }
 
-#[cfg(target_os = "linux")]
 pub fn run(config: Config, layers: Arc<Layers>, log_dir: PathBuf, text_tx: SyncSender<String>, texts: Receiver<String>) -> Result<()> {
-    use std::sync::mpsc::RecvTimeoutError;
-
-    let (tx, rx) = std::sync::mpsc::channel();
-    let notify = move |event| { let _ = tx.send(event); };
-    let menu = notify.clone();
-    MenuEvent::set_event_handler(Some(move |event| menu(Event::Menu(event))));
-    let mut tray = Tray::new(config, log_dir, layers, text_tx, texts, notify)?;
-    loop {
-        tray.poll_apps();
-        match rx.recv_timeout(tray.next_poll.saturating_duration_since(Instant::now())) {
-            Ok(event) => {
-                if !tray.handle(event) { break; }
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "linux"))]
-pub fn run(config: Config, layers: Arc<Layers>, log_dir: PathBuf, text_tx: SyncSender<String>, texts: Receiver<String>) -> Result<()> {
-    use winit::{
-        application::ApplicationHandler,
-        event::{StartCause, WindowEvent},
-        event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-        window::WindowId,
-    };
-
-    struct App<F> {
-        setup: Option<F>,
-        tray: Option<Tray>,
-        error: Option<anyhow::Error>,
-    }
-
-    impl<F: FnOnce() -> Result<Tray>> ApplicationHandler<Event> for App<F> {
-        fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
-            if cause == StartCause::Init && let Some(setup) = self.setup.take() {
-                match setup() {
-                    Ok(tray) => self.tray = Some(tray),
-                    Err(err) => {
-                        self.error = Some(err);
-                        event_loop.exit();
-                    }
-                }
-            }
-            if let Some(tray) = &mut self.tray {
-                tray.poll_apps();
-                event_loop.set_control_flow(ControlFlow::WaitUntil(tray.next_poll));
-            }
-        }
-
-        fn resumed(&mut self, _: &ActiveEventLoop) {}
-
-        fn window_event(&mut self, _: &ActiveEventLoop, _: WindowId, _: WindowEvent) {}
-
-        fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Event) {
-            if let Some(tray) = &mut self.tray && !tray.handle(event) {
-                self.tray = None;
-                event_loop.exit();
-            }
-        }
-    }
-
-    let mut builder = EventLoop::<Event>::with_user_event();
-    #[cfg(target_os = "macos")]
-    {
-        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-        builder.with_activation_policy(ActivationPolicy::Accessory)
-            .with_default_menu(false)
-            .with_activate_ignoring_other_apps(false);
-    }
-    let event_loop = builder.build().context("starting the system tray event loop")?;
-    let proxy = event_loop.create_proxy();
-    let notify = move |event| { let _ = proxy.send_event(event); };
-    let menu = notify.clone();
-    MenuEvent::set_event_handler(Some(move |event| menu(Event::Menu(event))));
-    let mut app = App {
-        setup: Some(move || Tray::new(config, log_dir, layers, text_tx, texts, notify)),
-        tray: None,
-        error: None,
-    };
-    event_loop.run_app(&mut app).context("running the system tray")?;
-    app.error.map_or(Ok(()), Err)
+    let build = move |notify| Tray::new(config, log_dir, layers, text_tx, texts, notify);
+    #[cfg(not(target_os = "linux"))]
+    return event_loop::native(build);
+    #[cfg(target_os = "linux")]
+    event_loop::channel(build)
 }

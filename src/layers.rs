@@ -3,7 +3,8 @@ use std::{
     ffi::{CStr, CString},
     fs, io::{self, Write},
     path::PathBuf,
-    sync::{Mutex, atomic::{AtomicU64, Ordering::Relaxed}},
+    sync::{Mutex, mpsc::Sender},
+    time::Instant,
 };
 
 use anyhow::{Context, Result, ensure};
@@ -59,6 +60,18 @@ pub struct Keyboard {
     pub host_layers: bool,
 }
 
+struct KeyboardConnection {
+    keyboard: Keyboard,
+    changes: Option<Sender<LayerChange>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct LayerChange {
+    pub layer: u8,
+    pub started: Instant,
+    pub source: &'static str,
+}
+
 #[derive(Serialize)]
 pub struct Status<'a> {
     version: &'static str,
@@ -73,7 +86,10 @@ struct State {
     foreground: Option<App>,
     apps: Vec<App>,
     rules: Vec<Rule>,
-    keyboards: BTreeMap<CString, Keyboard>,
+    keyboards: BTreeMap<CString, KeyboardConnection>,
+    trace: Option<Sender<LayerChange>>,
+    foreground_at: Option<Instant>,
+    desired: u8,
 }
 
 impl State {
@@ -84,12 +100,28 @@ impl State {
         let id = &self.foreground.as_ref()?.id;
         self.rules.iter().find(|rule| rule.app == *id).map(|rule| rule.layer)
     }
+
+    fn update(&mut self, started: Instant, source: &'static str) {
+        let layer = self.active_layer().unwrap_or(NO_LAYER);
+        if self.desired == layer {
+            return;
+        }
+        self.desired = layer;
+        let change = LayerChange { layer, started, source };
+        if let Some(trace) = &self.trace {
+            let _ = trace.send(change);
+        }
+        for connection in self.keyboards.values() {
+            if let Some(changes) = &connection.changes {
+                let _ = changes.send(change);
+            }
+        }
+    }
 }
 
 pub struct Layers {
     state: Mutex<State>,
-    // An epoch distinguishes controls and later focus changes even when the requested layer is unchanged.
-    desired: AtomicU64,
+    save_guard: Mutex<()>,
     config_path: PathBuf,
 }
 
@@ -98,26 +130,26 @@ impl Layers {
         Self {
             state: Mutex::new(State {
                 paused: false, enabled: true, foreground: None, apps: Vec::new(), rules,
-                keyboards: BTreeMap::new(),
+                keyboards: BTreeMap::new(), trace: None, foreground_at: None, desired: NO_LAYER,
             }),
-            desired: AtomicU64::new(u64::from(NO_LAYER)),
+            save_guard: Mutex::new(()),
             config_path,
         }
     }
 
-    fn update(&self, state: &State) {
-        let epoch = self.desired.load(Relaxed).wrapping_add(256) & !255;
-        self.desired.store(epoch | u64::from(state.active_layer().unwrap_or(NO_LAYER)), Relaxed);
-    }
-
-    pub fn requested(&self) -> u64 { self.desired.load(Relaxed) }
-
-    pub fn set_foreground(&self, app: Option<App>) {
+    pub fn set_foreground(&self, app: Option<App>, at: Instant, source: &'static str) -> bool {
         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
-        if state.foreground != app {
-            state.foreground = app;
-            self.update(&state);
+        // A slower synchronous resync must not overwrite a newer native event.
+        if state.foreground_at.is_some_and(|latest| latest > at) {
+            return false;
         }
+        state.foreground_at = Some(at);
+        if state.foreground == app {
+            return false;
+        }
+        state.foreground = app;
+        state.update(at, source);
+        true
     }
 
     pub fn set_apps(&self, apps: Vec<App>) {
@@ -127,13 +159,13 @@ impl Layers {
     pub fn pause(&self, paused: bool) {
         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
         state.paused = paused;
-        self.update(&state);
+        state.update(Instant::now(), "pause");
     }
 
     pub fn toggle(&self) {
         let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
         state.enabled = !state.enabled;
-        self.update(&state);
+        state.update(Instant::now(), "toggle");
     }
 
     pub fn summary(&self) -> (String, bool) {
@@ -146,13 +178,22 @@ impl Layers {
         (text, state.enabled)
     }
 
-    pub fn keyboard(&self, path: CString, keyboard: Keyboard) {
-        self.state.lock().unwrap_or_else(|err| err.into_inner()).keyboards.insert(path, keyboard);
+    pub fn trace(&self, changes: Sender<LayerChange>) {
+        self.state.lock().unwrap_or_else(|err| err.into_inner()).trace = Some(changes);
     }
 
-    pub fn set_supported(&self, path: &CStr) {
-        if let Some(keyboard) = self.state.lock().unwrap_or_else(|err| err.into_inner()).keyboards.get_mut(path) {
-            keyboard.host_layers = true;
+    pub fn keyboard(&self, path: CString, keyboard: Keyboard) {
+        self.state.lock().unwrap_or_else(|err| err.into_inner()).keyboards
+            .insert(path, KeyboardConnection { keyboard, changes: None });
+    }
+
+    pub fn subscribe(&self, path: &CStr, changes: Sender<LayerChange>) {
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        let layer = state.desired;
+        if let Some(connection) = state.keyboards.get_mut(path) {
+            connection.keyboard.host_layers = true;
+            let _ = changes.send(LayerChange { layer, started: Instant::now(), source: "connect" });
+            connection.changes = Some(changes);
         }
     }
 
@@ -164,7 +205,7 @@ impl Layers {
         let state = self.state.lock().unwrap_or_else(|err| err.into_inner());
         serde_json::to_vec(&Status {
             version: env!("CARGO_PKG_VERSION"), paused: state.paused, foreground: state.foreground.as_ref(),
-            keyboards: state.keyboards.values().collect(),
+            keyboards: state.keyboards.values().map(|entry| &entry.keyboard).collect(),
         })
     }
 
@@ -177,11 +218,13 @@ impl Layers {
     }
 
     pub fn save(&self, rules: Vec<Rule>) -> Result<Vec<u8>> {
-        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        // Keep disk writes ordered without blocking foreground notifications behind filesystem I/O.
+        let _save = self.save_guard.lock().unwrap_or_else(|err| err.into_inner());
         let json = serde_json::to_vec(&rules)?;
         self.persist(&rules).context("saving app rules to config.toml")?;
+        let mut state = self.state.lock().unwrap_or_else(|err| err.into_inner());
         state.rules = rules;
-        self.update(&state);
+        state.update(Instant::now(), "rules");
         Ok(json)
     }
 
@@ -230,17 +273,66 @@ mod tests {
     #[test]
     fn follows_matching_focus_and_clears_when_paused_disabled_or_unmatched() {
         let layers = Layers::new(PathBuf::new(), vec![rule("com.example.Editor", 3)]);
-        layers.set_foreground(app("com.example.Editor"));
-        assert_eq!(layers.requested() as u8, 3);
+        let rx = subscribe(&layers);
+        assert_eq!(rx.try_recv().unwrap().layer, NO_LAYER);
+        layers.set_foreground(app("com.example.Editor"), Instant::now(), "notification");
+        assert_eq!(rx.try_recv().unwrap().layer, 3);
         layers.pause(true);
-        assert_eq!(layers.requested() as u8, NO_LAYER);
+        assert_eq!(rx.try_recv().unwrap().layer, NO_LAYER);
         layers.pause(false);
-        assert_eq!(layers.requested() as u8, 3);
+        assert_eq!(rx.try_recv().unwrap().layer, 3);
         layers.toggle();
-        assert_eq!(layers.requested() as u8, NO_LAYER);
+        assert_eq!(rx.try_recv().unwrap().layer, NO_LAYER);
         layers.toggle();
-        layers.set_foreground(app("com.example.EditorX"));
-        assert_eq!(layers.requested() as u8, NO_LAYER);
+        assert_eq!(rx.try_recv().unwrap().layer, 3);
+        layers.set_foreground(app("com.example.EditorX"), Instant::now(), "notification");
+        assert_eq!(rx.try_recv().unwrap().layer, NO_LAYER);
+    }
+
+    fn subscribe(layers: &Layers) -> std::sync::mpsc::Receiver<LayerChange> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let path = c"test keyboard";
+        layers.keyboard(path.into(), Keyboard { vid: 1, pid: 2, name: String::new(), host_layers: false });
+        layers.subscribe(path, tx);
+        rx
+    }
+
+    #[test]
+    fn reports_different_apps_but_only_dispatches_different_layers() {
+        let layers = Layers::new(PathBuf::new(), vec![rule("a", 3), rule("b", 3), rule("c", 4)]);
+        let rx = subscribe(&layers);
+        rx.try_recv().unwrap();
+        let at = Instant::now();
+        assert!(layers.set_foreground(app("a"), at, "notification"));
+        let change = rx.try_recv().unwrap();
+        assert_eq!(change.layer, 3);
+        assert_eq!(change.started, at);
+        assert!(layers.set_foreground(app("b"), Instant::now(), "notification"));
+        assert!(!layers.set_foreground(app("b"), Instant::now(), "resync"));
+        assert!(rx.try_recv().is_err());
+        assert!(layers.set_foreground(app("c"), Instant::now(), "notification"));
+        assert!(!layers.set_foreground(app("a"), at, "resync"));
+        assert_eq!(rx.try_recv().unwrap().layer, 4);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn rapid_changes_reach_each_keyboard_and_reconnect_uses_current_layer() {
+        let layers = Layers::new(PathBuf::new(), vec![rule("a", 1), rule("b", 2)]);
+        let first = subscribe(&layers);
+        let (tx, second) = std::sync::mpsc::channel();
+        let path = c"second test keyboard";
+        layers.keyboard(path.into(), Keyboard { vid: 1, pid: 2, name: String::new(), host_layers: false });
+        layers.subscribe(path, tx);
+        for id in ["a", "b", "a"] {
+            assert!(layers.set_foreground(app(id), Instant::now(), "notification"));
+        }
+        for changes in [&first, &second] {
+            assert_eq!(changes.try_iter().map(|change| change.layer).collect::<Vec<_>>(), [NO_LAYER, 1, 2, 1]);
+        }
+        layers.remove_keyboard(path);
+        assert!(matches!(second.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)));
+        assert_eq!(subscribe(&layers).try_recv().unwrap().layer, 1);
     }
 
     #[test]
@@ -260,12 +352,14 @@ mod tests {
         let original = "# personal settings\napi_port = 41234\n\n[[devices]]\nvid = 0x1234\npid = 0x2234\n";
         fs::write(&path, original).unwrap();
         let layers = Layers::new(path.clone(), Vec::new());
-        layers.set_foreground(app("example"));
+        let rx = subscribe(&layers);
+        rx.try_recv().unwrap();
+        layers.set_foreground(app("example"), Instant::now(), "notification");
         layers.save(vec![rule("example", 4)]).unwrap();
         assert!(fs::read_to_string(&path).unwrap().starts_with(original));
-        assert_eq!(layers.requested() as u8, 4);
+        assert_eq!(rx.try_recv().unwrap().layer, 4);
         layers.save(Vec::new()).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap().trim_end(), original.trim_end());
-        assert_eq!(layers.requested() as u8, NO_LAYER);
+        assert_eq!(rx.try_recv().unwrap().layer, NO_LAYER);
     }
 }

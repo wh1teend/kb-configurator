@@ -72,7 +72,7 @@ On Linux, add `input_backend = "x11"` or `input_backend = "wayland"` at the top 
 
 ## Per-app layers
 
-Run the helper normally or with `--headless`, connect a keyboard with layer metadata protocol v2 or newer, then open **Apps** in the Charybdis Configurator. The helper checks the foreground app about four times a second and refreshes the running app list every two seconds. Each app can overlay one layer until it loses focus. Apps without a rule leave no overlay. Rules use macOS bundle IDs or lowercase executable filenames (including `.exe` on Windows); the optional `name` is a label.
+Run the helper normally or with `--headless`, connect a keyboard with layer metadata protocol v2 or newer, then open **Apps** in the Charybdis Configurator. The helper responds to foreground-change events on macOS, Windows and X11. It also resynchronizes the foreground app and refreshes the running app list every two seconds. Each app can overlay one layer until it loses focus. Apps without a rule leave no overlay. Rules use macOS bundle IDs or lowercase executable filenames (including `.exe` on Windows); the optional `name` is a label.
 
 You can also edit the configuration directly. Put `api_port` and `allowed_origins` before any `[[app_layers]]` or `[[devices]]` table. Restart the helper after editing the file.
 
@@ -87,6 +87,8 @@ layer = 3
 ```
 
 On Linux the app tracker requires an X11 session and a window manager with EWMH active-window and client-list support. App tracking is unavailable on Wayland, even if text typing works there.
+
+To measure the host-side dispatch path without a v2 keyboard, launch with `TEXT_SLOTS_TRACE_LAYERS=1` and switch between apps assigned different layers. The logs include `HOST_LAYER dispatch` entries with `source="notification"` and `write_call_us`. The entry marked `mock=true` is a simulated write, not USB latency. If a v2 keyboard is present, `mock=false` entries also report when its HID write returns.
 
 ### Local API
 

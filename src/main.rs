@@ -3,6 +3,7 @@
 mod api;
 mod apps;
 mod devices;
+mod event_loop;
 mod host_layers;
 mod input;
 mod layers;
@@ -17,23 +18,29 @@ use std::{
     io::{self, Write},
     path::PathBuf,
     process::ExitCode,
-    sync::{Arc, mpsc::{RecvTimeoutError, channel, sync_channel}},
+    sync::{Arc, mpsc::{Receiver, SyncSender, channel, sync_channel}},
 };
 use std::time::Instant;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use directories::BaseDirs;
 use tracing::{Level, error};
 use tracing_subscriber::{filter::Targets, fmt::writer::MakeWriterExt, prelude::*};
 
+use devices::{Config, Watch};
+use input::TextInput;
+use layers::Layers;
 const APP_NAME: &str = "text-slots-helper";
 const HELP: &str = "Usage: text-slots-helper [--headless | --print]\n\
     No arguments: run in the system tray and type received text.\n\
     --headless: type received text without a tray.\n\
     --print: print received text to stdout without typing or starting a tray.";
 
+type Notify = Arc<dyn Fn(Event) + Send + Sync>;
+
 enum Event {
     Input,
+    ForegroundChanged,
     Connected(usize),
     Menu(tray_icon::menu::MenuEvent),
     Quit,
@@ -126,63 +133,84 @@ fn run(mode: Mode) -> Result<()> {
     let layers = (mode != Mode::Print).then(|| {
         Arc::new(layers::Layers::new(config_path, std::mem::take(&mut config.app_layers)))
     });
+    if let Some(layers) = &layers
+        && env::var_os("TEXT_SLOTS_TRACE_LAYERS").is_some_and(|v| v == "1")
+    {
+        let (tx, rx) = channel::<layers::LayerChange>();
+        std::thread::Builder::new().name("mock-layer-writer".into()).spawn(move || {
+            while let Ok(change) = rx.recv() {
+                let _ = host_layers::dispatch(change, change.layer, None, true);
+            }
+        }).context("starting the mock layer writer")?;
+        layers.trace(tx);
+    }
     let _api = if let Some(layers) = &layers {
         Some(api::Server::start(config.api_port, std::mem::take(&mut config.allowed_origins), Arc::clone(layers))?)
     } else {
         None
     };
     let (text_tx, text_rx) = sync_channel(64);
-    if let (Mode::Tray, Some(layers)) = (mode, &layers) {
-        return tray::run(config, Arc::clone(layers), log_dir, text_tx, text_rx);
+    match (mode, layers) {
+        (Mode::Tray, Some(layers)) => tray::run(config, layers, log_dir, text_tx, text_rx),
+        (Mode::Headless, Some(layers)) => {
+            let build = move |notify| Headless::new(config, layers, text_tx, text_rx, notify);
+            #[cfg(target_os = "macos")]
+            return event_loop::native(build);
+            #[cfg(not(target_os = "macos"))]
+            event_loop::channel(build)
+        }
+        _ => run_print(config, text_tx, text_rx),
+    }
+}
+
+struct Headless {
+    _watch: Watch,
+    apps: apps::Watcher,
+    input: TextInput,
+    texts: Receiver<String>,
+}
+
+impl Headless {
+    fn new(config: Config, layers: Arc<Layers>, text_tx: SyncSender<String>, texts: Receiver<String>, notify: Notify) -> Result<Self> {
+        let input = TextInput::new(&config);
+        let apps = apps::Watcher::new(Arc::clone(&layers), Arc::clone(&notify));
+        let watch = Watch::start(config, Some(layers), text_tx, move |event| notify(event))?;
+        Ok(Self { _watch: watch, apps, input, texts })
+    }
+}
+
+impl event_loop::App for Headless {
+    fn tick(&mut self) -> Instant {
+        self.apps.tick()
     }
 
-    let mut input = (mode == Mode::Headless).then(|| input::TextInput::new(&config));
-    let mut apps = layers.as_ref().map(|_| apps::Poller::new());
-    let mut next_poll = Instant::now();
-    let (tx, rx) = channel();
-    let quit = tx.clone();
-    ctrlc::set_handler(move || {
-        let _ = quit.send(Event::Quit);
-    })
-    .context("installing the shutdown handler")?;
-    let _watcher = devices::Watch::start(config, layers.clone(), text_tx, move |event| {
-        let _ = tx.send(event);
-    })?;
+    fn event(&mut self, event: Event) -> bool {
+        if matches!(event, Event::Input) && let Ok(text) = self.texts.try_recv() {
+            self.input.type_text(&text);
+        }
+        true
+    }
+}
 
+fn run_print(config: Config, text_tx: SyncSender<String>, texts: Receiver<String>) -> Result<()> {
+    let (tx, events) = channel();
+    let notify: Notify = Arc::new(move |event| { let _ = tx.send(event); });
+    event_loop::install_shutdown(&notify)?;
+    let _watch = Watch::start(config, None, text_tx, move |event| notify(event))?;
     loop {
-        let event = if let Some((apps, layers)) = apps.as_mut().zip(layers.as_ref()) {
-            let now = Instant::now();
-            if now >= next_poll {
-                #[cfg(target_os = "macos")]
-                apps::pump_headless_run_loop();
-                apps.poll(layers);
-                next_poll = Instant::now() + apps::POLL;
-            }
-            match rx.recv_timeout(next_poll.saturating_duration_since(Instant::now())) {
-                Ok(event) => event,
-                Err(RecvTimeoutError::Timeout) => continue,
-                Err(RecvTimeoutError::Disconnected) => bail!("HID event channel closed"),
-            }
-        } else {
-            rx.recv().context("HID event channel closed")?
-        };
-        match event {
+        match events.recv().context("HID event channel closed")? {
+            Event::Quit => return Ok(()),
             Event::Input => {
-                let text = text_rx.try_recv().context("missing queued HID text")?;
-                if let Some(input) = &mut input {
-                    input.type_text(&text);
-                } else {
-                    let mut stdout = io::stdout().lock();
-                    if let Err(err) = writeln!(stdout, "{text}").and_then(|()| stdout.flush()) {
-                        if err.kind() == io::ErrorKind::BrokenPipe {
-                            return Ok(());
-                        }
-                        return Err(err).context("printing received text");
+                let text = texts.try_recv().context("missing queued HID text")?;
+                let mut stdout = io::stdout().lock();
+                if let Err(err) = writeln!(stdout, "{text}").and_then(|()| stdout.flush()) {
+                    if err.kind() == io::ErrorKind::BrokenPipe {
+                        return Ok(());
                     }
+                    return Err(err).context("printing received text");
                 }
             }
-            Event::Quit => return Ok(()),
-            Event::Connected(_) | Event::Menu(_) => {}
+            _ => {}
         }
     }
 }

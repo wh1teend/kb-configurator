@@ -270,11 +270,8 @@ fn start_reader(
                 Ok(size)
             };
             let max = match keyboard.as_ref() {
-                Some(keyboard) => match Command::Info.exchange(&device, &mut read) {
-                    Ok(Some(Reply::Supported { max })) => {
-                        keyboard.layers.set_supported(&keyboard.path);
-                        Some(max)
-                    }
+                Some(_) => match Command::Info.exchange(&device, &mut read) {
+                    Ok(Some(Reply::Supported { max })) => Some(max),
                     Ok(_) => None,
                     Err(err) => {
                         debug!(%err, "could not probe keyboard for app layers");
@@ -283,35 +280,56 @@ fn start_reader(
                 },
                 None => None,
             };
-            let mut last_request = None;
+            let trace = std::env::var_os("TEXT_SLOTS_TRACE_LAYERS").is_some_and(|v| v == "1");
+            let changes = keyboard.as_ref().filter(|_| max.is_some()).map(|keyboard| {
+                let (tx, rx) = std::sync::mpsc::channel();
+                keyboard.layers.subscribe(&keyboard.path, tx);
+                rx
+            });
+            let mut queued = None;
+            let mut last_layer = None;
+            let mut pending: Option<(u8, Instant)> = None;
             let mut failed = false;
             while !reader_stop.load(Relaxed) {
-                if let (Some(keyboard), Some(max)) = (&keyboard, max) {
-                    let desired = keyboard.layers.requested();
-                    if last_request != Some(desired) {
-                        last_request = Some(desired);
-                        let layer = host_layers::for_keyboard(desired as u8, max);
-                        match Command::Set(layer).exchange(&device, &mut read) {
-                            Ok(Some(Reply::Applied)) => {}
-                            Ok(Some(Reply::Rejected)) if layer != NO_LAYER => {
-                                debug!(layer, "keyboard rejected app layer; clearing its previous app layer");
-                                if let Err(err) = Command::Set(NO_LAYER).write(&device) {
-                                    warn!(%err, "clearing rejected app layer failed");
-                                }
-                            }
-                            Ok(_) => warn!(layer, "keyboard did not acknowledge app layer"),
-                            Err(err) => {
-                                warn!(%err, "sending app layer failed");
-                                failed = true;
-                                break;
-                            }
+                if let Some(change) = queued.take().or_else(|| changes.as_ref()?.try_recv().ok()) {
+                    let layer = max.map_or(change.layer, |max| host_layers::for_keyboard(change.layer, max));
+                    if last_layer != Some(layer) {
+                        last_layer = Some(layer);
+                        if let Err(err) = host_layers::dispatch(change, layer, Some(&device), trace) {
+                            warn!(%err, "sending app layer failed");
+                            failed = true;
+                            break;
                         }
+                        pending = Some((layer, Instant::now() + host_layers::ACK_WAIT));
                     }
                 }
-                if let Err(err) = read(&mut bytes, 50) {
-                    info!(%err, "HID read ended; discovery will reopen the keyboard if present");
-                    failed = true;
-                    break;
+                let size = match read(&mut bytes, if changes.is_some() { 0 } else { 100 }) {
+                    Ok(size) => size,
+                    Err(err) => {
+                        info!(%err, "HID read ended; discovery will reopen the keyboard if present");
+                        failed = true;
+                        break;
+                    }
+                };
+                if let Some((layer, deadline)) = pending {
+                    if let Some(reply) = Command::Set(layer).reply(&bytes[..size]) {
+                        pending = None;
+                        if reply == Reply::Rejected && layer != NO_LAYER {
+                            debug!(layer, "keyboard rejected app layer; clearing its previous app layer");
+                            if let Err(err) = Command::Set(NO_LAYER).write(&device) {
+                                warn!(%err, "clearing rejected app layer failed");
+                            } else {
+                                last_layer = Some(NO_LAYER);
+                            }
+                        }
+                    } else if Instant::now() >= deadline {
+                        warn!(layer, "keyboard did not acknowledge app layer");
+                        pending = None;
+                    }
+                }
+                // Wait on the command channel, never on a USB read, when a device handles app layers.
+                if size == 0 && let Some(changes) = &changes {
+                    queued = changes.recv_timeout(Duration::from_millis(8)).ok();
                 }
             }
             if max.is_some() && !failed

@@ -4,7 +4,24 @@ use hidapi::{HidDevice, HidError, HidResult};
 
 use crate::{layers::NO_LAYER, report::REPORT_SIZE};
 
-const WAIT: Duration = Duration::from_millis(200);
+use crate::layers::LayerChange;
+
+pub fn dispatch(change: LayerChange, layer: u8, device: Option<&HidDevice>, trace: bool) -> HidResult<()> {
+    let packet = Command::Set(layer).packet();
+    let started = trace.then(|| change.started.elapsed().as_micros());
+    let result = match device {
+        Some(device) => write_packet(device, &packet),
+        None => { std::hint::black_box(&packet); Ok(()) }
+    };
+    if let Some(write_call_us) = started {
+        tracing::info!(layer, source = change.source, write_call_us,
+            write_complete_us = change.started.elapsed().as_micros(), mock = device.is_none(),
+            success = result.is_ok(), "HOST_LAYER dispatch");
+    }
+    result
+}
+
+pub const ACK_WAIT: Duration = Duration::from_millis(200);
 const GET: u8 = 0x08;
 const SET: u8 = 0x07;
 const INFO: u8 = 0x74;
@@ -27,7 +44,7 @@ impl Command {
         packet
     }
 
-    fn reply(self, report: &[u8]) -> Option<Reply> {
+    pub fn reply(self, report: &[u8]) -> Option<Reply> {
         if report.len() != REPORT_SIZE || report[1] != 0 {
             return None;
         }
@@ -49,14 +66,7 @@ impl Command {
     }
 
     pub fn write(self, device: &HidDevice) -> HidResult<()> {
-        let packet = self.packet();
-        let written = device.write(&packet)?;
-        // windows-native reports zero when overlapped I/O completes synchronously.
-        if written == packet.len() || (cfg!(windows) && written == 0) {
-            Ok(())
-        } else {
-            Err(HidError::HidApiError { message: format!("short HID write: {written} bytes") })
-        }
+        write_packet(device, &self.packet())
     }
 
     pub fn exchange(
@@ -65,7 +75,7 @@ impl Command {
         read: &mut impl FnMut(&mut [u8], i32) -> HidResult<usize>,
     ) -> HidResult<Option<Reply>> {
         self.write(device)?;
-        let deadline = Instant::now() + WAIT;
+        let deadline = Instant::now() + ACK_WAIT;
         let mut report = [0; REPORT_SIZE + 1];
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -73,6 +83,16 @@ impl Command {
             let size = read(&mut report, remaining.as_millis().max(1) as i32)?;
             if let Some(reply) = self.reply(&report[..size]) { return Ok(Some(reply)); }
         }
+    }
+}
+
+fn write_packet(device: &HidDevice, packet: &[u8]) -> HidResult<()> {
+    let written = device.write(packet)?;
+    // windows-native reports zero when overlapped I/O completes synchronously.
+    if written == packet.len() || (cfg!(windows) && written == 0) {
+        Ok(())
+    } else {
+        Err(HidError::HidApiError { message: format!("short HID write: {written} bytes") })
     }
 }
 
