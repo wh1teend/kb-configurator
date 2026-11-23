@@ -1,7 +1,7 @@
 import type { HidDeviceLike } from '~/lib/hid/types'
 import { getGrantedKeyboards, requestKeyboard } from '~/lib/hid/webhid'
 import { openSession, type KeyboardSession } from '~/lib/protocol/session'
-import { createSimulatedDevice } from '~/lib/sim/device'
+import { createSimulatedDevice, type SimulatedDevice } from '~/lib/sim/device'
 import { definitionFor, parseLayout, type KeyboardDefinition, type Layout } from '~/lib/keyboards'
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'desynced' | 'error'
@@ -13,6 +13,8 @@ const layout = shallowRef<Layout | null>(null)
 const status = ref<ConnectionStatus>('disconnected')
 const error = ref<string | null>(null)
 const demo = ref(false)
+// The in-memory firmware behind demo mode, for demo-only controls (test page).
+const simulator = shallowRef<SimulatedDevice | null>(null)
 let device: HidDeviceLike | null = null
 
 async function attach(dev: HidDeviceLike, isDemo: boolean) {
@@ -30,6 +32,7 @@ async function attach(dev: HidDeviceLike, isDemo: boolean) {
     })
     device = dev
     demo.value = isDemo
+    simulator.value = isDemo ? (dev as SimulatedDevice) : null
     definition.value = def
     layout.value = parseLayout(def)
     session.value = s
@@ -47,6 +50,7 @@ async function detach() {
   definition.value = null
   layout.value = null
   device = null
+  simulator.value = null
   if (s) await s.close().catch(() => {})
   status.value = 'disconnected'
 }
@@ -67,6 +71,7 @@ export function useKeyboard() {
     status: readonly(status),
     error: readonly(error),
     demo: readonly(demo),
+    simulator: shallowReadonly(simulator),
     webHidAvailable: import.meta.client && 'hid' in navigator,
 
     /** Closes and reopens the current device; the only way out of `desynced`. */

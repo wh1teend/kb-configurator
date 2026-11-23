@@ -1,41 +1,55 @@
 <script setup lang="ts">
-import { hex, parseKeycode } from '~/lib/keycodes'
-import { parseMacroBuffer, serializeMacros, type MacroAction } from '~/utils/macros'
+import { hex } from '~/lib/keycodes'
+import { keyLegend } from '~/lib/legends'
+import { MAX_MACRO_DELAY, parseMacroBuffer, serializeMacros, type MacroAction } from '~/utils/macros'
 
 const { session, status } = useKeyboard()
-const toast = useToast()
-const labels = { text: 'Text', tap: 'Tap', down: 'Key down', up: 'Key up', delay: 'Delay (ms)', raw: 'Raw bytes' }
-const addKinds = ['text', 'tap', 'down', 'up', 'delay'] as const
+const { layerNames } = useKeymap()
+const { language } = useKeyboardLanguage()
+const { notify } = useNotify()
+const { confirm } = useConfirm()
+
+const actions = [
+  { kind: 'down', label: 'Key down' },
+  { kind: 'up', label: 'Key up' },
+  { kind: 'tap', label: 'Tap key' },
+  { kind: 'text', label: 'Text' },
+  { kind: 'delay', label: 'Delay' },
+] as const
+const stepLabels = { down: 'Down', up: 'Up', tap: 'Tap', text: 'Text', delay: 'Delay', raw: 'Raw bytes' }
 
 type Row = { id: number; action: MacroAction }
 let nextId = 0
 const slots = ref<Row[][]>([])
 const selected = ref(0)
-const trigger = computed(() => `QK_MACRO_${selected.value}`)
-const active = computed(() => slots.value[selected.value] ?? [])
-const slotOptions = computed(() => slots.value.map((_, value) => ({ label: `Macro ${value}`, value })))
+const stepId = ref<number>()
 const baseline = shallowRef<Uint8Array | null>(null)
 const capacity = ref(0)
 const interrupted = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const loadError = ref('')
-const confirmOpen = ref(false)
-
-const pickerOpen = ref(false)
-const keyRow = ref<Row>()
-const keyTrigger = shallowRef<HTMLElement>()
-const keycode = computed(() => {
-  const action = keyRow.value?.action
-  return action && 'keycode' in action ? action.keycode : undefined
-})
 const pickerError = ref('')
 
+const active = computed(() => slots.value[selected.value] ?? [])
+const stepIndex = computed(() => active.value.findIndex(({ id }) => id === stepId.value))
+const step = computed(() => active.value[stepIndex.value])
+const keyStep = computed(() => {
+  const action = step.value?.action
+  return action && 'keycode' in action ? action : undefined
+})
+const unavailable = computed(() => saving.value || status.value !== 'connected')
+const incomplete = computed(() => slots.value.some(rows => rows.some(({ action }) =>
+  ('keycode' in action && !action.keycode)
+  || (action.kind === 'text' && !action.text.length)
+  || (action.kind === 'delay' && Number.isNaN(action.ms)),
+)))
 const encoded = computed(() => {
+  if (incomplete.value) return {}
   try {
     return { bytes: serializeMacros(slots.value.map(rows => rows.map(row => row.action))) }
   } catch (error) {
-    return { error: (error as Error).message }
+    return { error: error instanceof Error ? error.message : String(error) }
   }
 })
 const changed = computed(() => {
@@ -45,79 +59,123 @@ const changed = computed(() => {
 })
 const usableCapacity = computed(() => Math.max(0, capacity.value - 1))
 const tooLarge = computed(() => (encoded.value.bytes?.length ?? 0) > usableCapacity.value)
-const cannotSave = computed(() => status.value !== 'connected' || saving.value || loading.value || !baseline.value
+const cannotSave = computed(() => unavailable.value || loading.value || !baseline.value
   || !encoded.value.bytes || tooLarge.value || (!changed.value && !interrupted.value))
 
 watch(session, async (keyboard, _, onCleanup) => {
-  let current = true
-  onCleanup(() => { current = false })
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
   loading.value = !!keyboard
-  saving.value = false
+  saving.value = interrupted.value = false
   loadError.value = ''
-  interrupted.value = false
   baseline.value = null
   slots.value = []
   selected.value = 0
-  confirmOpen.value = false
-  pickerOpen.value = false
+  selectStep()
   if (!keyboard) return
-
   try {
     const count = await keyboard.via.getMacroCount()
-    if (!current) return
+    if (cancelled) return
     const size = await keyboard.via.getMacroBufferSize()
-    if (!current) return
-    // ViaClient splits the full read into 28-byte HID payloads.
+    if (cancelled) return
     const bytes = await keyboard.via.getMacroBuffer(0, size)
-    if (!current) return
+    if (cancelled) return
     const { macros, used } = parseMacroBuffer(bytes, count)
-    slots.value = macros.map(actions => actions.map(action => ({ id: nextId++, action })))
+    loadSteps(macros)
     capacity.value = size
     baseline.value = bytes.subarray(0, used)
     interrupted.value = Boolean(bytes.at(-1))
   } catch (error) {
-    if (!current) return
-    loadError.value = error instanceof Error ? error.message : String(error)
-    toast.add({ title: 'Could not read macros', description: loadError.value, color: 'error' })
+    if (cancelled) return
+    loadError.value = `Could not read macros: ${String(error)}`
+    notify.error(loadError.value)
   } finally {
-    if (current) loading.value = false
+    if (!cancelled) loading.value = false
   }
 }, { immediate: true })
 
-function add(kind: typeof addKinds[number]) {
-  const action: MacroAction = kind === 'text' ? { kind, text: '' }
-    : kind === 'delay' ? { kind, ms: 50 }
-      : { kind, keycode: 0x04 }
-  const index = active.value.findIndex(({ action }) => 'endsMacro' in action && action.endsMacro)
-  active.value.splice(index < 0 ? active.value.length : index, 0, { id: nextId++, action })
+watch(selected, () => selectStep())
+
+function loadSteps(macros: MacroAction[][]) {
+  slots.value = macros.map(actions => actions.map(action => ({ id: nextId++, action })))
+  selectStep()
 }
 
-function move(index: number, direction: -1 | 1) {
-  const rows = active.value
-  const destination = index + direction
-  const row = rows[index]
-  const neighbor = rows[destination]
-  if (!row || !neighbor) return
-  rows[index] = neighbor
-  rows[destination] = row
-}
-
-function pickKey(row: Row, event: MouseEvent) {
-  keyRow.value = row
-  keyTrigger.value = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined
+function selectStep(id?: number) {
+  stepId.value = id
   pickerError.value = ''
-  pickerOpen.value = true
+}
+
+function summary(action: MacroAction) {
+  if ('keycode' in action) return action.keycode ? keyLegend(action.keycode, language.value).label : '…'
+  if (action.kind === 'text') return action.text ? JSON.stringify(action.text) : '…'
+  if (action.kind === 'delay') return Number.isNaN(action.ms) ? '…' : `${action.ms}ms`
+  return `${action.bytes.length} B`
+}
+
+function endsMacro(action?: MacroAction) {
+  return !!(action && 'endsMacro' in action && action.endsMacro)
+}
+
+function add(kind: typeof actions[number]['kind']) {
+  const action: MacroAction = kind === 'text' ? { kind, text: '' }
+    : kind === 'delay' ? { kind, ms: NaN }
+      : { kind, keycode: 0 }
+  const row = { id: nextId++, action }
+  const last = active.value.at(-1)
+  active.value.splice(active.value.length - Number(endsMacro(last?.action)), 0, row)
+  selectStep(row.id)
+}
+
+function canMove(direction: -1 | 1) {
+  const neighbor = active.value[stepIndex.value + direction]
+  return !!(step.value && neighbor && !endsMacro(step.value.action) && !endsMacro(neighbor.action))
+}
+
+function move(direction: -1 | 1) {
+  if (!canMove(direction)) return
+  const index = stepIndex.value
+  const rows = active.value
+  const row = rows.splice(index, 1)[0]!
+  rows.splice(index + direction, 0, row)
+}
+
+function deleteStep() {
+  if (stepIndex.value < 0) return
+  const index = stepIndex.value
+  active.value.splice(index, 1)
+  selectStep((active.value[index] ?? active.value.at(-1))?.id)
+}
+
+async function clearMacro() {
+  const keyboard = session.value
+  const index = selected.value
+  if (!active.value.length) return
+  if (await confirm({
+    title: `Clear macro ${index}?`,
+    message: 'This removes all its steps. Save to update the keyboard.',
+    confirmLabel: 'Clear macro',
+    danger: true,
+  }) && session.value === keyboard && selected.value === index) {
+    slots.value[index] = []
+    selectStep()
+  }
 }
 
 function setKey(code: number) {
-  const row = keyRow.value
-  if (!row || !('keycode' in row.action)) return
-  if (code < 1 || code > 0xff) {
-    pickerError.value = `${hex(code)} cannot be used here. Choose a keycode from 0x01 to 0xFF.`
+  if (!keyStep.value || unavailable.value) return
+  if (!Number.isInteger(code) || code < 1 || code > 0xff) {
+    pickerError.value = `${hex(code)} cannot be used here. Choose an 8-bit keycode (0x01–0xFF).`
     return
   }
-  row.action = { kind: row.action.kind, keycode: code }
-  pickerOpen.value = false
+  keyStep.value.keycode = code
+  pickerError.value = ''
+}
+
+function setDelay(event: Event) {
+  const row = step.value
+  const ms = (event.target as HTMLInputElement).valueAsNumber
+  if (row?.action.kind === 'delay' && row.action.ms !== ms) row.action = { kind: 'delay', ms }
 }
 
 async function save() {
@@ -125,16 +183,16 @@ async function save() {
   const bytes = encoded.value.bytes
   if (!keyboard || !bytes || cannotSave.value) return
   saving.value = true
-  confirmOpen.value = false
   try {
     await keyboard.via.writeMacros(bytes)
     if (session.value !== keyboard) return
     interrupted.value = false
     baseline.value = bytes
-    toast.add({ title: 'Macros saved to keyboard', color: 'success' })
+    // The wire format has no boundary between adjacent text steps.
+    loadSteps(parseMacroBuffer(bytes, slots.value.length).macros)
+    notify.success('Macros saved to keyboard')
   } catch (error) {
-    if (session.value !== keyboard) return
-    toast.add({ title: 'Could not save macros', description: error instanceof Error ? error.message : String(error), color: 'error' })
+    if (session.value === keyboard) notify.error(`Could not save macros: ${String(error)}`)
   } finally {
     if (session.value === keyboard) saving.value = false
   }
@@ -142,115 +200,94 @@ async function save() {
 </script>
 
 <template>
-  <section v-if="session" class="mx-auto max-w-4xl space-y-5">
-    <header class="space-y-1">
-      <h1 class="text-2xl font-semibold text-balance">Macros</h1>
-      <p class="text-muted text-pretty">Build a sequence of actions, then save it to keyboard memory.</p>
-    </header>
-
-    <p v-if="loading" role="status" class="text-sm text-muted">Reading macro memory…</p>
-    <UAlert v-else-if="loadError" color="error" title="Could not read macro memory" :description="loadError" />
-    <p v-else-if="slots.length === 0" class="text-muted">This keyboard reports no macro slots.</p>
+  <section v-if="session" aria-labelledby="macros-title" class="min-w-0 space-y-4">
+    <p v-if="loading" role="status" class="text-sm text-base-content/75">Reading macro memory…</p>
+    <p v-else-if="loadError" class="alert alert-error" role="alert">{{ loadError }}</p>
+    <p v-else-if="!slots.length" class="text-sm text-base-content/75">This keyboard reports no macro slots.</p>
     <template v-else>
-      <UAlert
-        v-if="interrupted"
-        color="warning"
-        icon="i-lucide-triangle-alert"
-        title="A previous write was interrupted"
-        description="These macros may be incomplete and are disabled on the keyboard. Review the contents before saving again."
-      />
-      <UCard>
-        <template #header>
-          <div class="flex flex-wrap items-end gap-3">
-            <UFormField label="Macro slot">
-              <USelect v-model="selected" :items="slotOptions" :disabled="saving" class="w-36" />
-            </UFormField>
-            <p class="pb-2 text-sm text-muted">
-              Trigger: <code class="text-default">{{ trigger }}</code> ({{ hex(parseKeycode(trigger)) }})
-            </p>
-          </div>
-        </template>
-
-        <fieldset :disabled="saving" class="space-y-4">
-          <legend class="mb-2 font-medium">Actions</legend>
-          <p v-if="!active.length" class="text-sm text-muted">This macro is empty. Add an action to get started.</p>
-          <ol v-else class="divide-y divide-default">
-            <li
-              v-for="(row, index) in active"
-              :key="row.id"
-              class="grid items-start gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0 sm:grid-cols-[7rem_minmax(0,1fr)_auto]"
-            >
-              <div class="flex items-center gap-2 text-sm font-medium sm:min-h-8">
-                <span aria-hidden="true" class="text-muted tabular-nums">{{ index + 1 }}.</span>
-                {{ labels[row.action.kind] }}
-              </div>
-              <MacroActionInput
-                v-model="row.action"
-                :label="labels[row.action.kind]"
-                :position="index + 1"
-                @pick-key="pickKey(row, $event)"
-              />
-              <div class="flex gap-1">
-                <UButton
-                  icon="i-lucide-arrow-up" size="sm" color="neutral" variant="ghost"
-                  :aria-label="`Move action ${index + 1} up`" :disabled="index === 0"
-                  @click="move(index, -1)"
-                />
-                <UButton
-                  icon="i-lucide-arrow-down" size="sm" color="neutral" variant="ghost"
-                  :aria-label="`Move action ${index + 1} down`" :disabled="index === active.length - 1"
-                  @click="move(index, 1)"
-                />
-                <UButton
-                  icon="i-lucide-trash-2" size="sm" color="neutral" variant="ghost"
-                  :aria-label="`Remove action ${index + 1}`" @click="active.splice(index, 1)"
-                />
-              </div>
-            </li>
-          </ol>
-          <div class="flex flex-wrap gap-2">
-            <UButton v-for="kind in addKinds" :key="kind" color="neutral" variant="outline" size="sm" icon="i-lucide-plus" @click="add(kind)">
-              Add {{ kind === 'delay' ? 'delay' : labels[kind].toLowerCase() }}
-            </UButton>
-          </div>
-        </fieldset>
-
-        <template #footer>
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div class="space-y-1 text-sm">
-              <p class="text-muted tabular-nums" :class="tooLarge ? 'text-error' : ''">
-                {{ encoded.bytes?.length ?? '—' }} / {{ usableCapacity }} bytes across all macros
-              </p>
-              <p v-if="encoded.error" role="alert" class="text-error">{{ encoded.error }}</p>
-              <p v-else-if="tooLarge" role="alert" class="text-error">Remove actions or shorten text to fit the keyboard buffer.</p>
-              <p v-else class="text-muted">One byte is reserved for the write marker.</p>
+      <p v-if="interrupted" class="alert alert-warning" role="alert">
+        A previous write was interrupted. The keyboard won’t run these macros until you review and save them again.
+      </p>
+      <div class="card bg-base-200 shadow-sm">
+        <div class="card-body gap-2 p-5">
+          <h1 id="macros-title" class="text-balance text-lg font-bold">Macros</h1>
+          <fieldset :disabled="unavailable" class="min-w-0 space-y-4">
+            <div class="flex flex-wrap items-center gap-2">
+              <select v-model="selected" aria-label="Macro slot" class="select w-48 max-w-full border-transparent bg-base-content/10 font-semibold">
+                <option v-for="(_, index) in slots" :key="index" :value="index">Macro {{ index }}</option>
+              </select>
+              <button type="button" class="btn" :class="{ 'btn-primary': !cannotSave }" :disabled="cannotSave" @click="save">
+                {{ saving ? 'Saving…' : incomplete ? "Can't save now, editing steps!" : 'Save' }}
+              </button>
+              <button v-if="step" type="button" class="btn btn-error" @click="deleteStep">Delete step</button>
+              <button v-if="active.length" type="button" class="btn btn-error" @click="clearMacro">Clear macro</button>
+              <p class="px-1 text-sm text-base-content/75">Trigger: <code>QK_MACRO_{{ selected }}</code></p>
             </div>
-            <UModal
-              v-model:open="confirmOpen"
-              title="Save all macros to keyboard?"
-              description="This replaces the entire macro buffer in keyboard memory. Keep the keyboard connected until the write finishes."
-            >
-              <UButton icon="i-lucide-save" :disabled="cannotSave" :loading="saving">Save macros</UButton>
-              <template #footer>
-                <UButton variant="ghost" color="neutral" @click="confirmOpen = false">Cancel</UButton>
-                <UButton :disabled="cannotSave" @click="save">Replace macro buffer</UButton>
-              </template>
-            </UModal>
-          </div>
-        </template>
-      </UCard>
-    </template>
 
-    <UModal
-      v-model:open="pickerOpen"
-      title="Choose a macro keycode"
-      description="This firmware's macro actions support 8-bit keycodes only. Use separate key-down and key-up actions for modifiers."
-      :content="{ onCloseAutoFocus: event => { event.preventDefault(); keyTrigger?.focus() } }"
-    >
-      <template #body>
-        <p v-if="pickerError" role="alert" class="mb-3 text-sm text-error">{{ pickerError }}</p>
-        <KeycodePicker :model-value="keycode" :layer-count="session.info.layerCount" @update:model-value="setKey" />
-      </template>
-    </UModal>
+            <p v-if="!active.length" class="text-sm text-base-content/75">This macro is empty.</p>
+            <div v-else class="flex flex-wrap items-center gap-2">
+              <ol aria-label="Macro steps" class="flex min-w-0 flex-wrap gap-2">
+                <li v-for="(row, index) in active" :key="row.id" class="min-w-0 max-w-full">
+                  <button
+                    type="button"
+                    class="btn h-auto min-h-12 max-w-full flex-col gap-0 px-3 py-1.5 text-xs"
+                    :class="row.id === stepId ? 'btn-primary' : 'btn-soft'"
+                    :aria-label="`Step ${index + 1}: ${stepLabels[row.action.kind]} ${summary(row.action)}`"
+                    :aria-pressed="row.id === stepId"
+                    @click="selectStep(row.id)"
+                  >
+                    <span>{{ stepLabels[row.action.kind] }}</span>
+                    <span class="max-w-40 truncate tabular-nums">{{ summary(row.action) }}</span>
+                  </button>
+                </li>
+              </ol>
+              <div v-if="step && active.length > 1" class="join" role="group" aria-label="Reorder selected step">
+                <button type="button" class="btn btn-sm btn-ghost join-item" aria-label="Move step left" :disabled="!canMove(-1)" @click="move(-1)">
+                  <Icon name="lucide:arrow-left" class="size-4" aria-hidden="true" />
+                </button>
+                <button type="button" class="btn btn-sm btn-ghost join-item" aria-label="Move step right" :disabled="!canMove(1)" @click="move(1)">
+                  <Icon name="lucide:arrow-right" class="size-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+
+            <label v-if="step?.action.kind === 'text'" class="flex flex-wrap items-center gap-2 text-sm font-semibold">
+              Text to type
+              <textarea v-model="step.action.text" rows="1" class="textarea w-full sm:w-80" placeholder="Type a message" />
+            </label>
+            <label v-else-if="step?.action.kind === 'delay'" class="flex flex-wrap items-center gap-2 text-sm font-semibold">
+              Delay (ms)
+              <input
+                type="number" class="input w-40 tabular-nums" min="0" :max="MAX_MACRO_DELAY" step="1"
+                :value="Number.isNaN(step.action.ms) ? '' : step.action.ms" placeholder="50" @input="setDelay"
+              >
+            </label>
+            <p v-else-if="step?.action.kind === 'raw'" class="text-sm break-all text-base-content/75">
+              Preserved bytes: <code>{{ Array.from(step.action.bytes, byte => byte.toString(16).padStart(2, '0')).join(' ') }}</code>
+            </p>
+
+            <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Add action">
+              <span class="flex h-10 items-center rounded-field border border-base-content/15 px-4 text-sm font-semibold">Add action:</span>
+              <button v-for="{ kind, label } in actions" :key="kind" type="button" class="btn bg-base-content/10 hover:bg-base-content/20" @click="add(kind)">{{ label }}</button>
+            </div>
+            <p v-if="encoded.error" class="text-sm text-error" role="alert">{{ encoded.error }}</p>
+            <p v-else-if="tooLarge" class="text-sm text-error tabular-nums" role="alert">
+              Macros use {{ encoded.bytes?.length }} / {{ usableCapacity }} bytes. Remove steps or shorten text to fit.
+            </p>
+          </fieldset>
+        </div>
+      </div>
+
+      <div v-if="keyStep">
+        <p v-if="pickerError" class="mb-2 text-sm text-error" role="alert">{{ pickerError }}</p>
+        <KbPicker
+          :layer-count="session.info.layerCount"
+          :layer-names="layerNames"
+          :current="keyStep.keycode"
+          :disabled="unavailable"
+          @pick="setKey"
+        />
+      </div>
+    </template>
   </section>
 </template>

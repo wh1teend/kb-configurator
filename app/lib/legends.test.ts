@@ -28,4 +28,21 @@ describe('keyboard languages', () => {
     expect(keyLegend(parseKeycode('TD(1)'))).toMatchObject({ label: 'TD 1', badge: 'Tap Dance' })
     expect(keyLegend(parseKeycode('KC_TRNS')).label).toBe('▽')
   })
+
+  it.each(['MO', 'TG', 'TO', 'DF', 'PDF', 'OSL', 'TT'])('displays %s as a named layer and secondary function', fn => {
+    const code = parseKeycode(`${fn}(1)`)
+    expect(keyLegend(code, undefined, ['Base', 'Lower'])).toMatchObject({
+      label: 'Lower', secondary: `${fn} 1`, title: `Lower · ${fn}(1)`,
+    })
+    expect(keyLegend(code).label).toBe('Layer 1')
+  })
+
+  it.each([
+    ['MS_WHLU', 'Wheel ↑', 'Mouse Wheel Up'],
+    ['MS_WHLD', 'Wheel ↓', 'Mouse Wheel Down'],
+    ['KC_VOLU', 'Vol +', 'Volume Up'],
+    ['KC_VOLD', 'Vol −', 'Volume Down'],
+  ])('provides a readable short encoder legend for %s', (code, short, label) => {
+    expect(keyLegend(parseKeycode(code))).toMatchObject({ label, short })
+  })
 })

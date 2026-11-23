@@ -1,0 +1,338 @@
+import type { ArgosComboDefinition, ArgosLed, ArgosTapDance } from './protocol/argos'
+import { HidUnsupportedError } from './protocol/bytes'
+import type { PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from './protocol/pointer'
+import { charybdisProfile } from './protocol/profiles'
+import type { KeyboardSession } from './protocol/session'
+import type { ViaRgbColor, ViaClient } from './protocol/via'
+
+const VERSION = 1
+const ENCODER_SLOTS = 2 // Both EC11 builds store two slots, though only slot 0 is physical.
+const LED_LAYERS = 10 // The Argos LED store is independent of the VIA layer count.
+const MODES = 14
+const WORD = 0xffff
+const BYTE = 0xff
+
+type Encoder = { ccw: number; cw: number }
+type PointerMode = Pick<PointerModeInfo, 'dpi' | 'invertX' | 'invertY' | 'activateOnLayer' | 'customKeys'>
+type RgbSettings = ViaRgbColor & { brightness: number; effect: number; speed: number }
+type MacroBackup = { count: number; bytes: number[] }
+type TermSettings = { tapping: number; combo: number; flow: number; quick: number }
+type ArgosBackup = {
+  themeId: number
+  welcomeShown: boolean
+  terms: TermSettings
+  combos: ArgosComboDefinition[]
+  tapDances: ArgosTapDance[]
+}
+type Backup = {
+  version: typeof VERSION
+  productId: number
+  layerCount: number
+  matrix: { rows: number; cols: number }
+  layers: number[][]
+  encoders?: Encoder[][]
+  macros?: MacroBackup
+  argos?: ArgosBackup
+  pointer?: PointerDeviceInfo & { timeout: number; modes: PointerMode[] }
+  rgb?: RgbSettings
+  leds?: ArgosLed[][]
+}
+
+type ImportProgress = { completed: number; total: number; section: string }
+type ImportSummary = { written: string[]; skipped: string[] }
+
+async function readEach<T>(count: number, read: (index: number) => Promise<T>): Promise<T[]> {
+  const items: T[] = []
+  for (let i = 0; i < count; i++) items.push(await read(i))
+  return items
+}
+
+async function optional<T>(read: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await read()
+  } catch (error) {
+    if (!(error instanceof HidUnsupportedError)) throw error
+  }
+}
+
+async function readRgb(via: ViaClient): Promise<RgbSettings> {
+  return {
+    effect: await via.getRgbEffect(),
+    brightness: await via.getRgbBrightness(),
+    speed: await via.getRgbSpeed(),
+    ...await via.getRgbColor(),
+  }
+}
+
+export async function exportConfig({ info, via, argos, pointer }: KeyboardSession): Promise<string> {
+  const { productId, layerCount, matrix } = info
+  if (!matrix) throw new Error('The keyboard matrix size is unknown.')
+  const { rows, cols } = matrix
+  const data: Backup = {
+    version: VERSION, productId, layerCount, matrix,
+    layers: await readEach(layerCount, async layer => Array.from(await via.getLayer(layer, rows, cols))),
+  }
+  if (info.encoderSupported) {
+    data.encoders = await readEach(layerCount, layer => readEach(ENCODER_SLOTS, async index => ({
+      ccw: await via.getEncoder(layer, index, false), cw: await via.getEncoder(layer, index, true),
+    })))
+  }
+  const macros = await optional(async () => {
+    const count = await via.getMacroCount()
+    const size = await via.getMacroBufferSize()
+    return size ? { count, bytes: Array.from(await via.getMacroBuffer(0, size)) } : undefined
+  })
+  if (macros) {
+    if (macros.bytes.at(-1) !== 0) throw new Error('The macro buffer has an unfinished write. Save or reset macros before exporting.')
+    data.macros = macros
+  }
+  if (argos) {
+    const { themeId, welcomeShown, tappingTerm, comboTerm, comboCount, tapDanceCount } = await argos.getKbInfo()
+    data.argos = {
+      themeId, welcomeShown,
+      terms: { tapping: tappingTerm, combo: comboTerm, flow: await argos.getFlowTapTerm(), quick: await argos.getQuickTapTerm() },
+      combos: await readEach(comboCount, async index => {
+        // The enabled flag is runtime-only; the protocol can restore only the stored definition.
+        const { result, keys } = await argos.getCombo(index)
+        return { result, keys }
+      }),
+      tapDances: await readEach(tapDanceCount, index => argos.getTapDance(index)),
+    }
+    const profile = charybdisProfile(productId)
+    if (profile) data.leds = await readEach(LED_LAYERS, layer => readEach(profile.ledCount, index => argos.getLed(layer, index)))
+  }
+  if (pointer) {
+    data.pointer = {
+      ...await pointer.getDeviceInfo(),
+      timeout: await pointer.getAutoMouseTime(),
+      modes: await readEach(MODES, async mode => {
+        const { dpi, invertX, invertY, activateOnLayer, customKeys } = await pointer.getModeInfo(mode)
+        return { dpi, invertX, invertY, activateOnLayer, customKeys }
+      }),
+    }
+  }
+  const rgb = await optional(() => readRgb(via))
+  if (rgb) data.rgb = rgb
+  return JSON.stringify(data, null, 2)
+}
+
+function invalid(field: string): never {
+  throw new Error(`Invalid configuration: ${field}.`)
+}
+
+function record(value: unknown, field: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(field)
+  return value as Record<string, unknown>
+}
+
+function size(value: unknown, length: number, field: string): unknown[] {
+  if (!Array.isArray(value) || value.length !== length) invalid(`${field} must contain ${length} entries`)
+  return value
+}
+
+function int(value: unknown, max: number, field: string): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > max) invalid(field)
+  return value
+}
+
+function bool(value: unknown, field: string): boolean {
+  if (typeof value !== 'boolean') invalid(field)
+  return value
+}
+
+function numbers<K extends string>(value: unknown, keys: readonly K[], max: number, field: string): Record<K, number> {
+  const fields = record(value, field)
+  return Object.fromEntries(keys.map(key => [key, int(fields[key], max, `${field}: ${key}`)])) as Record<K, number>
+}
+
+function sameKeys(a: readonly number[], b: readonly number[]) {
+  return a.length === b.length && a.every((key, i) => key === b[i])
+}
+
+export async function importConfig(
+  { info, via, argos, pointer }: KeyboardSession,
+  json: string,
+  onProgress?: (progress: ImportProgress) => void,
+): Promise<ImportSummary> {
+  let parsed: unknown
+  try { parsed = JSON.parse(json) } catch { invalid('not valid JSON') }
+  const data = record(parsed, 'expected a JSON object')
+  if (data.version !== VERSION) invalid('unsupported backup version')
+  if (data.productId !== info.productId) invalid('product ID does not match this keyboard')
+  if (data.layerCount !== info.layerCount) invalid('layer count does not match this keyboard')
+  const matrix = record(data.matrix, 'matrix dimensions')
+  const { rows, cols } = info.matrix ?? invalid('keyboard matrix size is unknown')
+  if (matrix.rows !== rows || matrix.cols !== cols) invalid('matrix dimensions do not match this keyboard')
+  const layers = size(data.layers, info.layerCount, 'keymap layers').map((layer, index) =>
+    size(layer, rows * cols, `layer ${index}`).map(key => int(key, WORD, `layer ${index} keycode`)),
+  )
+
+  // Stage every write only after its data and the receiver's capacities have been checked.
+  const jobs: { section: string; write: () => Promise<void> }[] = []
+  const summary: ImportSummary = { written: [], skipped: [] }
+  jobs.push({ section: 'Keymap', write: async () => {
+    for (const [layer, keys] of layers.entries()) await via.setLayer(layer, rows, cols, keys)
+  } })
+
+  if (data.encoders !== undefined && info.encoderSupported) {
+    const encoders = size(data.encoders, info.layerCount, 'encoder layers').map(layer =>
+      size(layer, ENCODER_SLOTS, 'encoder slots').map(encoder => numbers(encoder, ['ccw', 'cw'], WORD, 'encoder')),
+    )
+    jobs.push({ section: 'Encoders', write: async () => {
+      for (const [layer, slots] of encoders.entries()) {
+        for (const [index, { ccw, cw }] of slots.entries()) {
+          await via.setEncoder(layer, index, false, ccw)
+          await via.setEncoder(layer, index, true, cw)
+        }
+      }
+    } })
+  } else summary.skipped.push('Encoders')
+
+  const macroSize = data.macros === undefined ? undefined : await optional(() => via.getMacroBufferSize())
+  if (macroSize) {
+    const macros = record(data.macros, 'macros')
+    if (macros.count !== await via.getMacroCount()) invalid('macro count does not match this keyboard')
+    const values = size(macros.bytes, macroSize, 'macro buffer')
+    const bytes = Uint8Array.from(values, byte => int(byte, BYTE, 'macro byte'))
+    if (bytes.at(-1) !== 0) invalid('macro buffer has an unfinished write')
+    jobs.push({ section: 'Macros', write: async () => {
+      const marker = macroSize - 1
+      // Preserve raw bytes, including unused space, while keeping the firmware's write guard set.
+      await via.setMacroBuffer(marker, Uint8Array.of(BYTE))
+      await via.setMacroBuffer(0, bytes.subarray(0, marker))
+      await via.setMacroBuffer(marker, bytes.subarray(marker))
+    } })
+  } else summary.skipped.push('Macros')
+
+  if (data.argos !== undefined && argos && info.argos) {
+    const settings = record(data.argos, 'Argos settings')
+    const { comboCount, comboKeyCount, tapDanceCount } = info.argos
+    const theme = int(settings.themeId, BYTE, 'Argos theme')
+    const welcome = bool(settings.welcomeShown, 'Argos welcome flag')
+    const terms = numbers(settings.terms, ['tapping', 'combo', 'flow', 'quick'], WORD, 'terms')
+    const combos = size(settings.combos, comboCount, 'combos').map((value, index) => {
+      const combo = record(value, `combo ${index}`)
+      const result = int(combo.result, WORD, `combo ${index} result`)
+      const keys = size(combo.keys, comboKeyCount, `combo ${index} inputs`).map(key => int(key, WORD, `combo ${index} keycode`))
+      const nonzero = keys.filter(Boolean)
+      if (new Set(nonzero).size !== nonzero.length || nonzero.some((key, i) => keys[i] !== key)) invalid(`combo ${index} keys must be unique and contiguous`)
+      return { result, keys }
+    })
+    const dances = size(settings.tapDances, tapDanceCount, 'tap dances').map(dance =>
+      numbers(dance, ['onTap', 'onHold', 'onDoubleTap', 'onTapHold', 'tappingTerm'], WORD, 'tap dance'),
+    )
+    jobs.push({ section: 'Combos', write: async () => {
+      for (const [index, combo] of combos.entries()) {
+        let current = await argos.getCombo(index)
+        if (sameKeys(current.keys, combo.keys) && current.result === combo.result) continue
+        if (!sameKeys(current.keys, combo.keys)) {
+          // The firmware rejects codes already in the slot and compacts on each zero.
+          for (let n = 0; n < comboKeyCount && current.keys.some(Boolean); n++) {
+            await argos.setCombo(index, { result: 0, keys: [] })
+            current = await argos.getCombo(index)
+          }
+          if (current.keys.some(Boolean)) throw new Error(`Could not clear combo ${index}.`)
+        }
+        await argos.setCombo(index, combo)
+        const stored = await argos.getCombo(index)
+        if (stored.result !== combo.result || !sameKeys(stored.keys, combo.keys)) throw new Error(`Combo ${index} did not read back correctly.`)
+      }
+    } })
+    jobs.push({ section: 'Tap dances', write: async () => {
+      for (const [index, dance] of dances.entries()) await argos.setTapDance(index, dance)
+    } })
+    jobs.push({ section: 'Terms and Argos preferences', write: async () => {
+      await argos.setGlobalTappingTerm(terms.tapping)
+      await argos.setGlobalComboTerm(terms.combo)
+      await argos.setFlowTapTerm(terms.flow)
+      await argos.setQuickTapTerm(terms.quick)
+      await argos.setTheme(theme)
+      await argos.setWelcomeMessageDisplayed(welcome)
+    } })
+  } else summary.skipped.push('Combos', 'Tap dances', 'Terms and Argos preferences')
+
+  if (data.pointer !== undefined && pointer) {
+    const pointing = record(data.pointer, 'pointing settings')
+    if (pointing.type !== (await pointer.getDeviceInfo()).type) invalid('pointing device type does not match this keyboard')
+    const autoMouse = bool(pointing.autoMouseLayerEnabled, 'auto mouse layer')
+    const autoPrecision = bool(pointing.autoPrecisionEnabled, 'auto precision')
+    const timeout = int(pointing.timeout, WORD, 'auto mouse timeout')
+    const modes = size(pointing.modes, MODES, 'pointing modes')
+    const validated = await readEach(MODES, async (index): Promise<PointerMode> => {
+      const mode = record(modes[index], `pointing mode ${index}`)
+      const { minDpi, maxDpi, dpiStep } = await pointer.getModeInfo(index)
+      const dpi = int(mode.dpi, maxDpi, `mode ${index} DPI`)
+      if (dpi < minDpi || !dpiStep || (dpi - minDpi) % dpiStep !== 0) invalid(`mode ${index} DPI is not supported`)
+      return {
+        dpi,
+        invertX: bool(mode.invertX, `mode ${index} invert X`),
+        invertY: bool(mode.invertY, `mode ${index} invert Y`),
+        activateOnLayer: int(mode.activateOnLayer, info.layerCount - 1, `mode ${index} layer`),
+        customKeys: index >= 9 ? numbers<keyof PointerCustomKeys>(mode.customKeys, ['left', 'right', 'up', 'down'], WORD, `mode ${index} keys`) : undefined,
+      }
+    })
+    jobs.push({ section: 'Trackball settings', write: async () => {
+      await pointer.setAutoMouseLayerEnabled(autoMouse)
+      await pointer.setAutoPrecisionOnMouseLayerEnabled(autoPrecision)
+      await pointer.setAutoMouseTime(timeout)
+      for (const [index, mode] of validated.entries()) {
+        await pointer.setDpi(index, mode.dpi)
+        await pointer.setInvert(index, 0, mode.invertX)
+        await pointer.setInvert(index, 1, mode.invertY)
+        await pointer.setActivateOnLayer(index, mode.activateOnLayer)
+        if (mode.customKeys) await pointer.setCustomMode(index, mode.customKeys)
+      }
+    } })
+  } else summary.skipped.push('Trackball settings')
+
+  const currentRgb = data.rgb === undefined ? undefined : await optional(() => readRgb(via))
+  if (currentRgb) {
+    const { effect, brightness, speed, hue, saturation } = numbers(data.rgb, ['effect', 'brightness', 'speed', 'hue', 'saturation'], BYTE, 'RGB settings')
+    if (effect > 44) invalid('RGB effect is not supported by EC11 firmware')
+    jobs.push({ section: 'Global RGB', write: async () => {
+      // VIA ignores brightness and color writes while the matrix is off.
+      if (effect) await via.setRgbEffect(effect)
+      else if (!currentRgb.effect) await via.setRgbEffect(1)
+      await via.setRgbBrightness(brightness)
+      await via.setRgbSpeed(speed)
+      await via.setRgbColor({ hue, saturation })
+      if (!effect) await via.setRgbEffect(0)
+      await via.saveRgb()
+    } })
+  } else summary.skipped.push('Global RGB')
+
+  const profile = charybdisProfile(info.productId)
+  if (data.leds !== undefined && argos && profile) {
+    const leds = size(data.leds, LED_LAYERS, 'RGB layers').map(layer =>
+      size(layer, profile.ledCount, 'layer LED colors').map((value): ArgosLed => {
+        const led = record(value, 'LED color')
+        return {
+          ...numbers(led, ['r', 'g', 'b'], BYTE, 'LED color'),
+          passthrough: bool(led.passthrough, 'LED passthrough'),
+          on: bool(led.on, 'LED on'),
+          custom: bool(led.custom, 'LED custom'),
+        }
+      }),
+    )
+    jobs.push({ section: 'Per-LED RGB', write: async () => {
+      for (const [layer, colors] of leds.entries()) {
+        for (const [index, led] of colors.entries()) {
+          const current = await argos.getLed(layer, index)
+          if (current.r !== led.r || current.g !== led.g || current.b !== led.b || current.passthrough !== led.passthrough || current.on !== led.on || current.custom !== led.custom) {
+            await argos.setLed(layer, index, led)
+          }
+        }
+      }
+    } })
+  } else summary.skipped.push('Per-LED RGB')
+
+  for (const { section, write } of jobs) {
+    onProgress?.({ completed: summary.written.length, total: jobs.length, section })
+    try { await write() } catch (error) {
+      throw new Error(`Import stopped while restoring ${section}. Earlier changes may already be on the keyboard.`, { cause: error })
+    }
+    summary.written.push(section)
+    onProgress?.({ completed: summary.written.length, total: jobs.length, section })
+  }
+  return summary
+}

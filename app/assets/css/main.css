@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "@nuxt/ui";
 @import "@fontsource-variable/dm-sans";
 
 @plugin "daisyui" {

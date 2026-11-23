@@ -23,6 +23,8 @@ export interface KeyLegend {
   icon?: string
   shift?: string
   badge?: string
+  secondary?: string
+  short?: string
 }
 
 const special: Partial<Record<number, [string, string]>> = {
@@ -33,6 +35,11 @@ const special: Partial<Record<number, [string, string]>> = {
   0xa8: ['Mute', 'volume-x'], 0xa9: ['Volume Up', 'volume-2'], 0xaa: ['Volume Down', 'volume-1'],
   0xe0: ['L Ctrl', 'ship-wheel'], 0xe1: ['L Shift', 'square-arrow-up'], 0xe2: ['L Alt', 'option'], 0xe3: ['L Gui', 'command'],
   0xe4: ['R Ctrl', 'ship-wheel'], 0xe5: ['R Shift', 'square-arrow-up'], 0xe6: ['R Alt', 'option'], 0xe7: ['R Gui', 'command'],
+}
+
+const shortLabels: Partial<Record<number, string>> = {
+  0xa9: 'Vol +', 0xaa: 'Vol −',
+  0xd9: 'Wheel ↑', 0xda: 'Wheel ↓', 0xdb: 'Wheel ←', 0xdc: 'Wheel →',
 }
 
 function modsBadge(mask: number): string {
@@ -54,6 +61,7 @@ export function keyLegend(code: number, language?: KeyboardLanguage, layerNames:
   let [label, icon] = specialLegend ?? []
   let shift = chars?.shift
   let badge: string | undefined
+  let secondary: string | undefined
   label ??= chars?.base ?? decoded.label
   if (basic === 1) label = '▽'
   if (basic === 0 && decoded.kind !== 'basic') label = ''
@@ -75,6 +83,12 @@ export function keyLegend(code: number, language?: KeyboardLanguage, layerNames:
       badge = layerNames[layer] || `Layer ${layer}`
       break
     }
+    case 'layer': {
+      const layer = code & 0x1f
+      label = layerNames[layer] || `Layer ${layer}`
+      secondary = `${decoded.text.slice(0, decoded.text.indexOf('('))} ${layer}`
+      break
+    }
     case 'layer-mod': {
       const layer = (code >> 5) & 0xf
       label = `LM ${layer}`
@@ -93,7 +107,7 @@ export function keyLegend(code: number, language?: KeyboardLanguage, layerNames:
   }
   const alternatives = [shift && `Shift: ${shift}`, chars?.altGr && `AltGr: ${chars.altGr}`, chars?.shiftAltGr && `Shift+AltGr: ${chars.shiftAltGr}`]
   const title = [label || decoded.label, badge, ...alternatives, decoded.text].filter(Boolean).join(' · ')
-  return { label, title, icon: icon && `lucide:${icon}`, shift, badge }
+  return { label, title, icon: icon && `lucide:${icon}`, shift, badge, secondary, short: shortLabels[code] }
 }
 
 export function pickerLabel(code: number, language?: KeyboardLanguage): string {

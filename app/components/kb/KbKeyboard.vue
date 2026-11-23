@@ -7,6 +7,7 @@ const props = defineProps<{
   keycodes: ReadonlyMap<string, number>
   selected?: string | null
   highlights?: ReadonlyMap<string, 'primary' | 'secondary' | 'warning' | 'error' | 'muted'>
+  keyColors?: ReadonlyMap<string, string>
   disabled?: ReadonlySet<string>
   layerNames?: readonly string[]
   encoderCodes?: ReadonlyMap<number, { ccw: number; cw: number }>
@@ -17,9 +18,6 @@ const directions = [
   { id: 'ccw', short: 'CCW', name: 'Counterclockwise', icon: 'lucide:rotate-ccw' },
   { id: 'cw', short: 'CW', name: 'Clockwise', icon: 'lucide:rotate-cw' },
 ] as const
-const shortEncoderLabels: Partial<Record<number, string>> = {
-  0xa9: 'Vol+', 0xaa: 'Vol−', 0xd9: 'Wh↑', 0xda: 'Wh↓', 0xdb: 'Wh←', 0xdc: 'Wh→',
-}
 
 function legend(code?: number) {
   return code === undefined ? undefined : keyLegend(code, language.value, props.layerNames)
@@ -28,7 +26,10 @@ function legend(code?: number) {
 const geometry = computed(() => props.layout.keys.map(key => ({
   ...key, ...layoutKeyCenter(key), id: `${key.row},${key.col}`,
 })))
-const keys = computed(() => geometry.value.map(key => ({ ...key, face: legend(props.keycodes.get(key.id)) })))
+const keys = computed(() => geometry.value.map(key => {
+  const color = props.keyColors?.get(key.id)
+  return { ...key, color, ledOff: color === '#000000', face: legend(props.keycodes.get(key.id)) }
+}))
 const encoders = computed(() => geometry.value.flatMap(key => {
   const index = key.encoder
   if (index === undefined) return []
@@ -39,19 +40,21 @@ const encoders = computed(() => geometry.value.flatMap(key => {
       const face = legend(code)
       return {
         ...direction, id: `enc:${index}:${direction.id}`, face,
-        label: (code === undefined ? undefined : shortEncoderLabels[code]) ?? (face?.label || direction.short),
+        label: face?.short ?? (face?.label || direction.short),
       }
     }),
   }]
 }))
-const height = computed(() => Math.max(props.layout.height, ...encoders.value.map(key => key.y + key.h / 2 + 0.63)))
+const encoderOffset = 0.1
+const slotHeight = 0.53
+const height = computed(() => Math.max(props.layout.height, ...encoders.value.map(key => key.y + key.h / 2 + encoderOffset + slotHeight + 0.02)))
 </script>
 
 <template>
   <div class="kb-frame" :style="{ maxWidth: `${layout.width * 62}px` }">
     <div
       class="kb-board"
-      :style="{ '--layout-width': layout.width, '--layout-height': height }"
+      :style="{ '--layout-width': layout.width, '--layout-height': height, '--slot-height': slotHeight }"
       role="group"
       aria-label="Physical keyboard"
     >
@@ -60,11 +63,12 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
         :class="{ 'kb-knob': key.encoder !== undefined }"
         :data-key-id="key.id"
         :data-highlight="highlights?.get(key.id)"
+        :data-led-off="key.ledOff ? '' : undefined"
         :aria-pressed="selected === key.id"
-        :aria-label="`${key.encoder === undefined ? 'Key' : 'Encoder press'} ${key.id}${key.face ? `: ${key.face.title}` : ''}`"
+        :aria-label="`${key.encoder === undefined ? 'Key' : 'Encoder press'} ${key.id}${key.face ? `: ${key.face.title}` : ''}${key.ledOff ? ' · LED off' : ''}`"
         :title="key.face?.title"
         :disabled="disabled?.has(key.id)"
-        :style="{ '--x': key.x, '--y': key.y, '--w': key.w, '--h': key.h, rotate: `${key.r}deg` }"
+        :style="{ '--x': key.x, '--y': key.y, '--w': key.w, '--h': key.h, '--led-color': key.color, rotate: `${key.r}deg` }"
         @click="emit('select', key.id)"
       >
         <template v-if="key.face">
@@ -72,13 +76,14 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
           <span class="kb-legend" :class="{ 'kb-small': key.face.icon || key.face.label.length > 4, 'kb-long': key.face.label.length > 8 }" aria-hidden="true">
             <Icon v-if="key.face.icon" :name="key.face.icon" />
             <span>{{ key.face.label }}</span>
+            <span v-if="key.face.secondary" class="kb-secondary">{{ key.face.secondary }}</span>
           </span>
           <span v-if="key.face.badge" class="kb-badge" :class="{ 'kb-long': key.face.badge.length > 8 }" aria-hidden="true">{{ key.face.badge }}</span>
         </template>
       </button>
       <div
         v-for="key of encoders" :key="key.id" class="kb-encoder"
-        :style="{ '--x': key.x, '--y': key.y + key.h / 2 + 0.14 }"
+        :style="{ '--x': key.x, '--y': key.y + key.h / 2 + encoderOffset }"
       >
         <button
           v-for="slot in key.slots"
@@ -86,12 +91,12 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
           :data-key-id="slot.id"
           :aria-pressed="selected === slot.id"
           :aria-label="`Encoder ${key.index} ${slot.name}${slot.face ? `: ${slot.face.title}` : ''}`"
-          :title="slot.face?.title ?? slot.name"
+          :title="slot.face ? `${slot.name}: ${slot.face.title}` : slot.name"
           :disabled="disabled?.has(slot.id)"
           @click="emit('select', slot.id)"
         >
           <Icon :name="slot.icon" aria-hidden="true" />
-          <span class="truncate" aria-hidden="true">{{ slot.label }}</span>
+          <span class="kb-slot-label" aria-hidden="true">{{ slot.label }}</span>
         </button>
       </div>
     </div>
@@ -135,8 +140,10 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
   line-height: 1.05;
   font-size: clamp(8px, calc(var(--unit) * .226), 14px);
   font-weight: 650;
+  background: color-mix(in oklab, var(--led-color, var(--color-base-300)) 34%, var(--color-base-300));
 }
 .kb-knob { border-radius: 50%; }
+.kb-cap[data-led-off] { border-style: dashed; }
 .kb-cap:is([data-highlight="primary"], [data-highlight="secondary"], [data-highlight="warning"], [data-highlight="error"]) {
   border-color: var(--highlight);
   background: color-mix(in oklab, var(--highlight) 37%, var(--color-base-300));
@@ -168,6 +175,11 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
 }
 .kb-legend .iconify { font-size: calc(var(--unit) * .28); flex: none; }
 .kb-small { font-size: clamp(7px, calc(var(--unit) * .16), 10px); }
+.kb-secondary {
+  font-size: clamp(6px, calc(var(--unit) * .15), 9px);
+  color: color-mix(in oklab, currentColor 78%, transparent);
+  white-space: nowrap;
+}
 .kb-shift {
   position: absolute;
   top: calc(var(--unit) * .07);
@@ -194,12 +206,17 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
   gap: calc(var(--unit) * .05);
 }
 .kb-slot {
-  width: calc(var(--unit) * .67);
-  padding-inline: 2px;
-  height: calc(var(--unit) * .47);
+  width: calc(var(--unit) * .75);
+  height: calc(var(--unit) * var(--slot-height));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-inline: 1px;
   border-width: clamp(1px, calc(var(--unit) * .032), 2px);
   gap: calc(var(--unit) * .025);
-  font-size: clamp(6px, calc(var(--unit) * .14), 9px);
+  font-size: clamp(5px, calc(var(--unit) * .15), 10px);
+  line-height: 1;
 }
+.kb-slot-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-slot .iconify { flex: none; font-size: clamp(7px, calc(var(--unit) * .2), 12px); }
 </style>

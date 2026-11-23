@@ -1,260 +1,235 @@
 <script setup lang="ts">
-import type { LayoutKey } from '~/lib/keyboards'
-import { decodeKeycode } from '~/lib/keycodes'
+import { keyLegend } from '~/lib/legends'
 import type { ArgosCombo, ArgosComboDefinition } from '~/lib/protocol/argos'
 
 const { session, layout, status } = useKeyboard()
-const toast = useToast()
+const { layerNames, loadLayer, layers } = useKeymap()
+const { language } = useKeyboardLanguage()
+const { notify } = useNotify()
+const { confirm } = useConfirm()
+
 const slots = ref<ArgosCombo[]>([])
-const selected = ref(0)
-const draft = ref({ result: 0, keys: [] as number[] })
+const selected = ref(-1)
+const layer = ref(0)
 const loading = ref(false)
+const loadError = ref('')
 const saving = ref(false)
-const picker = ref<number | null>(null)
-const pickerOpen = ref(false)
-const clearOpen = ref(false)
-const showKeyboard = ref(false)
-const layer = shallowRef<Uint16Array | null>(null)
-const layerLoading = ref(false)
-const capacity = computed(() => session.value?.info.argos?.comboKeyCount ?? 0)
+const warning = ref('')
+const picker = useTemplateRef<HTMLElement>('picker')
+const emptyKeycodes = new Map<string, number>()
+
+const info = computed(() => session.value?.info.argos)
 const current = computed(() => slots.value[selected.value])
 const busy = computed(() => loading.value || saving.value || status.value !== 'connected')
-const triggerCount = computed(() => draft.value.keys.filter(Boolean).length)
-const canWrite = computed(() => !busy.value && draft.value.result !== 0 && triggerCount.value >= 2)
-const canClear = computed(() => !busy.value && current.value != null && slotState(current.value) !== 'Empty')
-const keyboard = computed(() => layout.value && { ...layout.value, keys: layout.value.keys.filter(key => key.encoder === undefined) })
-const legends = computed(() => new Map(keyboard.value?.keys.map(key => [position(key), decodeKeycode(layerCode(key) ?? 0)])))
-const highlighted = computed(() => new Set(keyboard.value?.keys.flatMap(key => {
-  const code = layerCode(key)
-  return code && draft.value.keys.includes(code) ? [position(key)] : []
-})))
+const editingDisabled = computed(() => busy.value || !current.value)
+const freeSlot = computed(() => slots.value.findIndex(combo => !isDefined(combo)))
+const options = computed(() => slots.value.flatMap((combo, index) =>
+  isDefined(combo) || index === selected.value ? [{ combo, index }] : [],
+))
+const layerData = computed(() => layers.value.get(layer.value))
+const keycodes = computed(() => layerData.value?.keys ?? emptyKeycodes)
+const disabledKeys = computed(() => {
+  const ids = new Set<string>()
+  for (const key of layout.value?.keys ?? []) {
+    const id = `${key.row},${key.col}`
+    if (editingDisabled.value || !keycodes.value.get(id)) ids.add(id)
+    if (key.encoder !== undefined) {
+      ids.add(`enc:${key.encoder}:ccw`)
+      ids.add(`enc:${key.encoder}:cw`)
+    }
+  }
+  return ids
+})
+const highlights = computed(() => {
+  const keys = new Set(current.value?.keys.filter(Boolean))
+  return new Map([...keycodes.value].flatMap(([id, code]) => keys.has(code) ? [[id, 'error'] as const] : []))
+})
 
-watch(session, async (s, _, onCleanup) => {
+watch(session, async (keyboard, _, onCleanup) => {
   let cancelled = false
   onCleanup(() => { cancelled = true })
   slots.value = []
-  layer.value = null
-  layerLoading.value = false
-  showKeyboard.value = false
-  pickerOpen.value = clearOpen.value = false
+  selected.value = -1
+  layer.value = 0
+  loadError.value = warning.value = ''
+  saving.value = false
   loading.value = false
-  if (!s?.argos || !s.info.argos) return
+  const argos = keyboard?.argos
+  if (!argos || !keyboard.info.argos) return
   loading.value = true
   try {
     const entries: ArgosCombo[] = []
-    for (let i = 0; i < s.info.argos.comboCount; i++) {
-      entries.push(await s.argos.getCombo(i))
+    for (let index = 0; index < keyboard.info.argos.comboCount; index++) {
+      entries.push(await argos.getCombo(index))
       if (cancelled) return
     }
     slots.value = entries
-    selectSlot(0)
-  } catch (e) {
-    if (!cancelled) toast.add({ title: 'Could not read combos', description: String(e), color: 'error' })
+  } catch (error) {
+    if (cancelled) return
+    loadError.value = `Could not read combos: ${String(error)}`
+    notify.error(loadError.value)
   } finally {
     if (!cancelled) loading.value = false
   }
 }, { immediate: true })
 
-function slotState(combo: ArgosCombo) {
-  if (!combo.result && !combo.keys.some(Boolean)) return 'Empty'
-  if (!combo.result || !combo.keys[0] || !combo.keys[1]) return 'Incomplete'
-  return combo.enabled ? 'Enabled' : 'Disabled'
-}
-
-function selectSlot(index: number) {
-  selected.value = index
-  if (current.value) draft.value = { result: current.value.result, keys: [...current.value.keys] }
-}
-
-function editCode(trigger: number | null) {
-  picker.value = trigger
-  pickerOpen.value = true
-}
-
-function setCode(code: number) {
-  if (picker.value === null) draft.value.result = code
-  else draft.value.keys[picker.value] = code
-  pickerOpen.value = false
-}
-
-function position(key: LayoutKey) {
-  return `${key.row},${key.col}`
-}
-
-function layerCode(key: LayoutKey) {
-  const cols = session.value?.info.matrix?.cols
-  return cols && layer.value?.[key.row * cols + key.col]
-}
-
-async function toggleKeyboard() {
-  showKeyboard.value = !showKeyboard.value
-  const s = session.value
-  if (!showKeyboard.value || layer.value || layerLoading.value || !s?.info.matrix) return
-  layerLoading.value = true
+watch([session, layer], async ([keyboard, index], _, onCleanup) => {
+  if (!keyboard?.argos) return
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
   try {
-    const codes = await s.via.getLayer(0, s.info.matrix.rows, s.info.matrix.cols)
-    if (session.value === s) layer.value = codes
-  } catch (e) {
-    if (session.value === s) {
-      showKeyboard.value = false
-      toast.add({ title: 'Could not read layer 0', description: String(e), color: 'error' })
-    }
-  } finally {
-    if (session.value === s) layerLoading.value = false
+    await loadLayer(index)
+  } catch (error) {
+    if (!cancelled) notify.error(`Could not read layer ${index}: ${String(error)}`)
   }
+}, { immediate: true })
+
+watch(selected, () => { warning.value = '' })
+
+function isDefined(combo: ArgosCombo) {
+  return combo.result !== 0 || combo.keys.some(Boolean)
 }
 
-function toggleTrigger(key: LayoutKey) {
-  if (busy.value) return
-  const code = layerCode(key)
-  if (!code) return
-  const keys = draft.value.keys
-  const existing = keys.indexOf(code)
-  const target = existing >= 0 ? existing : keys.indexOf(0)
-  if (target >= 0) keys[target] = existing >= 0 ? 0 : code
-  else toast.add({ title: 'All trigger fields are filled', description: 'Remove a trigger before adding another.', color: 'warning' })
+function label(code: number) {
+  if (!code) return 'None'
+  const { label, badge } = keyLegend(code, language.value, layerNames.value)
+  return [label, badge].filter(Boolean).join(' · ')
 }
 
-async function writeCombo(clear = false) {
-  const s = session.value
+function comboLabel(index: number, combo: ArgosCombo) {
+  const keys = combo.keys.filter(Boolean).map(label).join(' + ')
+  return `#${index}: ${keys || 'No triggers'} → ${label(combo.result)}`
+}
+
+async function writeCombo(wanted: ArgosComboDefinition, packet = wanted, clear = false) {
+  const keyboard = session.value
+  const argos = keyboard?.argos
   const index = selected.value
-  const before = current.value
-  if (!s?.argos || !before || (clear ? !canClear.value : !canWrite.value)) return
-  const argos = s.argos
-  const wanted: ArgosComboDefinition = clear ? { result: 0, keys: [] } : {
-    result: draft.value.result,
-    keys: draft.value.keys.filter(Boolean),
-  }
+  if (!argos || editingDisabled.value) return
   saving.value = true
+  warning.value = ''
   try {
-    async function writeAndRead(combo: ArgosComboDefinition) {
-      await argos.setCombo(index, combo)
-      const stored = await argos.getCombo(index)
-      if (session.value === s) slots.value[index] = stored
-      return stored
+    let remaining = current.value?.keys.filter(Boolean).length ?? 0
+    let stored: ArgosCombo
+    for (;;) {
+      await argos.setCombo(index, packet)
+      stored = await argos.getCombo(index)
+      if (session.value !== keyboard) return
+      slots.value[index] = stored
+      const count = stored.keys.filter(Boolean).length
+      // Clearing can take multiple packets: firmware shifts remaining keys after each zero word.
+      if (!clear || count === 0 || count >= remaining) break
+      remaining = count
     }
-
-    let stored = before
-    const shrinks = wanted.keys.length < stored.keys.filter(Boolean).length
-    const moves = wanted.keys.some((code, i) => stored.keys.includes(code) && stored.keys[i] !== code)
-    if (shrinks || moves) {
-      // Argos compacts after each zero word and rejects a code already in another position.
-      for (let remaining = stored.keys.filter(Boolean).length; remaining > 0 && session.value === s;) {
-        stored = await writeAndRead({ result: clear ? 0 : before.result, keys: [] })
-        const count = stored.keys.filter(Boolean).length
-        if (count >= remaining) break
-        remaining = count
-      }
-    }
-    if (session.value !== s) return
-    if (!clear || stored === before) stored = await writeAndRead(wanted)
-    if (session.value !== s) return
-    selectSlot(index)
-    clearOpen.value = false
     if (stored.result !== wanted.result || stored.keys.some((code, i) => code !== (wanted.keys[i] ?? 0))) {
-      toast.add({
-        title: 'The keyboard stored a different combo',
-        description: 'The editor shows what the keyboard returned. Argos may reject duplicate trigger keycodes.',
-        color: 'warning',
-      })
-    } else {
-      toast.add({ title: clear ? `Combo ${index} cleared` : `Combo ${index} written`, color: 'success' })
+      warning.value = 'The keyboard stored a different combo. The editor shows what was read back.'
+    } else if (clear) {
+      selected.value = -1
+      notify.success(`Combo ${index} deleted`)
     }
-  } catch (e) {
-    if (session.value === s) toast.add({ title: 'Could not complete the combo write', description: String(e), color: 'error' })
+  } catch (error) {
+    if (session.value === keyboard) notify.error(`Could not write combo ${index}: ${String(error)}`)
   } finally {
-    saving.value = false
+    if (session.value === keyboard) saving.value = false
+  }
+}
+
+async function toggleTrigger(id: string) {
+  const combo = current.value
+  const code = keycodes.value.get(id)
+  if (editingDisabled.value || !combo || !code) return
+  const keys = combo.keys.filter(Boolean)
+  if (keys.includes(code)) {
+    // Zero the original position: firmware compacts it and rejects moved duplicates.
+    await writeCombo(
+      { result: combo.result, keys: keys.filter(key => key !== code) },
+      { result: combo.result, keys: combo.keys.map(key => key === code ? 0 : key) },
+    )
+  } else if (keys.length < (info.value?.comboKeyCount ?? 0)) {
+    await writeCombo({ result: combo.result, keys: [...keys, code] })
+  } else {
+    notify.info(`This combo can contain at most ${info.value?.comboKeyCount} triggers.`)
+  }
+}
+
+async function setResult(result: number) {
+  const combo = current.value
+  if (combo && result !== combo.result) await writeCombo({ result, keys: combo.keys })
+}
+
+async function deleteCombo() {
+  const keyboard = session.value
+  const index = selected.value
+  const combo = current.value
+  if (!combo || editingDisabled.value) return
+  if (!isDefined(combo)) {
+    selected.value = -1
+    return
+  }
+  if (await confirm({
+    title: `Delete combo ${index}?`,
+    message: 'This immediately removes the triggers and result from the keyboard.',
+    confirmLabel: 'Delete',
+    danger: true,
+  }) && keyboard === session.value && index === selected.value) {
+    await writeCombo({ result: 0, keys: [] }, undefined, true)
   }
 }
 </script>
 
 <template>
-  <section v-if="session" class="mx-auto max-w-6xl space-y-5">
-    <header class="space-y-1">
-      <h1 class="text-2xl font-semibold text-balance">Combos</h1>
-      <p class="text-muted text-pretty">Press two or more trigger keys together to send one keycode. Writes are saved immediately to the keyboard.</p>
-    </header>
-
-    <UAlert v-if="!session.argos" color="warning" title="Combos require Argos firmware" />
-    <p v-else-if="loading" role="status" class="text-muted">Reading combo slots…</p>
-    <div v-else-if="current" class="grid gap-4 md:grid-cols-[16rem_minmax(0,1fr)]">
-      <UCard>
-        <template #header><h2 class="font-semibold">Slots ({{ slots.length }})</h2></template>
-        <div class="max-h-60 space-y-1 overflow-y-auto md:max-h-96">
-          <UButton
-            v-for="(combo, index) in slots"
-            :key="index"
-            :variant="selected === index ? 'soft' : 'ghost'"
-            :color="selected === index ? 'primary' : 'neutral'"
-            :aria-pressed="selected === index"
-            :disabled="saving"
-            class="w-full justify-between text-left"
-            @click="selectSlot(index)"
-          >
-            <span class="min-w-0 truncate tabular-nums">
-              {{ index }}<template v-if="combo.result"> · <code>{{ decodeKeycode(combo.result).text }}</code></template>
-            </span>
-            <UBadge size="sm" variant="subtle" :color="slotState(combo) === 'Enabled' ? 'success' : 'neutral'">
-              {{ slotState(combo) }}
-            </UBadge>
-          </UButton>
+  <section v-if="session" aria-label="Combos" class="min-w-0 space-y-6">
+    <p v-if="!session.argos || !info" class="alert alert-warning">Combos require Argos firmware.</p>
+    <p v-else-if="loading" role="status" class="text-sm text-base-content/75">Reading combo slots…</p>
+    <p v-else-if="loadError" class="alert alert-error" role="alert">{{ loadError }}</p>
+    <p v-else-if="!slots.length" class="text-sm text-base-content/75">This keyboard reports no combo slots.</p>
+    <template v-else>
+      <div class="space-y-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <label for="combo-slot" class="text-sm font-semibold">Combo</label>
+          <select id="combo-slot" v-model="selected" class="select w-64 max-w-full border-transparent bg-base-content/10 font-semibold" :disabled="busy">
+            <option :value="-1">Select a combo…</option>
+            <option v-for="{ combo, index } in options" :key="index" :value="index">{{ comboLabel(index, combo) }}</option>
+          </select>
+          <template v-if="current">
+            <button type="button" class="btn bg-base-content/10 hover:bg-base-content/20" :disabled="busy" @click="picker?.focus()">Result: {{ label(current.result) }}</button>
+            <button type="button" class="btn btn-soft btn-error" :disabled="busy" @click="deleteCombo">Delete</button>
+          </template>
+          <button type="button" class="btn btn-primary" :disabled="busy || freeSlot < 0 || freeSlot === selected" @click="selected = freeSlot">
+            New combo
+          </button>
         </div>
-      </UCard>
+        <p class="text-pretty text-sm text-base-content/75">
+          {{ current
+            ? 'Click a key to add or remove it from the combo. Use the keycode list below to set the result.'
+            : 'Select a combo to edit or click New combo to create one.' }}
+        </p>
+        <p v-if="warning" role="alert" class="text-pretty text-sm text-warning">{{ warning }}</p>
+      </div>
 
-      <UCard>
-        <template #header><h2 class="font-semibold tabular-nums">Combo {{ selected }}</h2></template>
-        <fieldset :disabled="busy" class="space-y-4">
-          <div class="flex flex-wrap gap-x-4 gap-y-3">
-            <div class="space-y-1">
-              <p class="text-sm font-medium">Result</p>
-              <UButton variant="outline" color="neutral" :aria-label="`Result: ${draft.result ? decodeKeycode(draft.result).text : 'None'}`" @click="editCode(null)">
-                <code>{{ draft.result ? decodeKeycode(draft.result).text : 'None' }}</code>
-              </UButton>
-            </div>
-            <div v-for="number in capacity" :key="number" class="space-y-1">
-              <p class="text-sm font-medium">Trigger {{ number }}</p>
-              <UButton
-                variant="outline"
-                color="neutral"
-                :aria-label="`Trigger ${number}: ${draft.keys[number - 1] ? decodeKeycode(draft.keys[number - 1]!).text : 'None'}`"
-                @click="editCode(number - 1)"
-              >
-                <code>{{ draft.keys[number - 1] ? decodeKeycode(draft.keys[number - 1]!).text : 'None' }}</code>
-              </UButton>
-            </div>
-          </div>
-          <div v-if="keyboard && session.info.matrix" class="space-y-2">
-            <UButton variant="ghost" color="neutral" icon="i-lucide-keyboard" :aria-expanded="showKeyboard" @click="toggleKeyboard">
-              {{ showKeyboard ? 'Hide layer 0' : 'Pick triggers on layer 0' }}
-            </UButton>
-            <template v-if="showKeyboard">
-              <p class="text-sm text-muted">Select a key to add or remove its keycode. Positions sharing a keycode are highlighted together.</p>
-              <p v-if="layerLoading" role="status" class="text-sm text-muted">Reading layer 0…</p>
-              <div v-else-if="layer" class="overflow-x-auto p-2">
-                <KeyboardView :layout="keyboard" :legends="legends" :highlighted="highlighted" :unit="42" @select="toggleTrigger" />
-              </div>
-            </template>
-          </div>
-          <p v-if="triggerCount < 2 || !draft.result" class="text-sm text-muted">Choose a result and at least two triggers to write this combo.</p>
-          <div class="flex flex-wrap gap-2">
-            <UButton :disabled="!canWrite" :loading="saving && !clearOpen" @click="writeCombo()">Write combo to keyboard</UButton>
-            <UButton :disabled="!canClear" variant="ghost" color="error" @click="clearOpen = true">Clear combo</UButton>
-          </div>
-        </fieldset>
-      </UCard>
-    </div>
-    <p v-else class="text-muted">No combo slots were loaded.</p>
+      <div class="grid items-start gap-4 sm:grid-cols-[auto_minmax(0,1fr)]">
+        <KbLayerList v-model="layer" :names="layerNames" :disabled="busy" />
+        <KbKeyboard
+          v-if="layout"
+          :layout="layout"
+          :keycodes="keycodes"
+          :encoder-codes="layerData?.encoders"
+          :layer-names="layerNames"
+          :highlights="highlights"
+          :disabled="disabledKeys"
+          @select="toggleTrigger"
+        />
+      </div>
 
-    <UModal v-model:open="pickerOpen" :title="picker === null ? 'Choose result' : `Choose trigger ${picker + 1}`" description="Select a QMK keycode, or use KC_NO to remove it.">
-      <template #body>
-        <KeycodePicker :model-value="picker === null ? draft.result : draft.keys[picker]" :layer-count="session.info.layerCount" @update:model-value="setCode" />
-      </template>
-    </UModal>
-    <UModal v-model:open="clearOpen" :title="`Clear combo ${selected}?`" :dismissible="!saving" :close="false" description="This removes the result and all triggers from the keyboard immediately.">
-      <template #footer>
-        <UButton :disabled="saving" variant="ghost" color="neutral" @click="clearOpen = false">Cancel</UButton>
-        <UButton :loading="saving" color="error" @click="writeCombo(true)">Clear combo</UButton>
-      </template>
-    </UModal>
+      <div ref="picker" tabindex="-1" role="group" aria-label="Combo result" :class="{ 'opacity-50': selected < 0 }">
+        <KbPicker
+          :layer-count="session.info.layerCount"
+          :layer-names="layerNames"
+          :current="current?.result"
+          :disabled="editingDisabled"
+          @pick="setResult"
+        />
+      </div>
+    </template>
   </section>
 </template>

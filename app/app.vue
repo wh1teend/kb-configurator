@@ -4,9 +4,7 @@ useHead(() => ({ htmlAttrs: { 'data-theme': theme.value } }))
 </script>
 
 <template>
-  <UApp>
-    <NuxtLayout>
-      <NuxtPage />
-    </NuxtLayout>
-  </UApp>
+  <NuxtLayout>
+    <NuxtPage />
+  </NuxtLayout>
 </template>
