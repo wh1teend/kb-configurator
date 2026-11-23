@@ -1,0 +1,363 @@
+import { REPORT_SIZE, type HidDeviceLike, type HidInputReport } from '../hid/types'
+import { BASTARDKB_VENDOR_ID } from '../hid/webhid'
+import { CHARYBDIS_PROFILES, type CharybdisProductId } from '../protocol/profiles'
+
+/** Select a board and optionally omit one of its compiled protocol handlers. */
+export interface SimulatedDeviceOptions {
+  productId: CharybdisProductId
+  encoder?: boolean
+  pointer?: boolean
+  argos?: boolean
+}
+
+/** An in-memory Raw HID keyboard with controls for the next reply. */
+export interface SimulatedDevice extends HidDeviceLike {
+  dropNextReply(): void
+  delayNextReply(ms: number): void
+  emitUnsolicited(bytes: ArrayLike<number>): void
+}
+
+/** Simulate the EC11 firmware's HID packet handling without a physical keyboard. */
+export function createSimulatedDevice({ productId, encoder = true, pointer = true, argos = true }: SimulatedDeviceOptions): SimulatedDevice {
+  const { rows, cols, ledCount, name } = CHARYBDIS_PROFILES[productId]
+  const mini = productId === 0x1834
+  const compiledLayers = mini ? 4 : 7
+  const layers = argos ? 8 : compiledLayers
+  const layerBytes = rows * cols * 2
+  const keyBytes = new Uint8Array(layers * layerBytes)
+  const keys = new DataView(keyBytes.buffer)
+  const encoders = new Uint16Array(layers * 4)
+  // Non-Argos RP2040 defaults: 4096 bytes minus core/VIA, keys, and optional encoder map.
+  const macros = new Uint8Array(argos ? 8192 : 4096 - 41 - keys.byteLength - (encoder ? encoders.byteLength : 0))
+
+  // Defaults in CCW/CW order from each flashed keymap's encoder_map.
+  const wheel = [0xd9, 0xda]
+  const volume = [0xaa, 0xa9]
+  const tabs = [0x032b, 0x012b]
+  const horizontal = [0xdb, 0xdc]
+  const transparent = [1, 1]
+  const encoderDefaults = mini
+    ? [wheel, volume, tabs, horizontal]
+    : [wheel, transparent, tabs, volume, horizontal, transparent, transparent]
+
+  const resetKeymap = () => {
+    for (let i = 0; i < keys.byteLength; i += 2) keys.setUint16(i, i < layerBytes ? 4 + (i / 2) % 26 : 1)
+    for (let layer = 0; layer < layers; layer++) {
+      const [ccw, cw] = encoderDefaults[layer] ?? transparent
+      encoders.set([ccw!, cw!, Number(layer >= compiledLayers), Number(layer >= compiledLayers)], layer * 4)
+    }
+  }
+  resetKeymap()
+
+  let opened = false
+  let generation = 0
+  let nextReply: number | 'drop' | undefined
+  const listeners = new Set<(event: HidInputReport) => void>()
+  const emit = (data: DataView) => {
+    if (opened) for (const listener of listeners) listener({ data })
+  }
+
+  const rgb = { enabled: true, brightness: 64, hue: 0, sat: 255, speed: 32, effect: 13 }
+  const rgbEeprom = { ...rgb }
+  const comboCount = 24
+  const comboKeys = 4
+  const tapDanceCount = 50
+  const combos = Array.from({ length: comboCount }, () => new Uint16Array(1 + comboKeys))
+  const taps = Array.from({ length: tapDanceCount }, () => new Uint16Array(5))
+  const leds = new Uint8Array(10 * ledCount * 6)
+  for (let layer = 1; layer < 10; layer++) {
+    const color = fullSaturationRgb((layer * 36) & 255).map(value => Math.trunc(value * rgb.brightness / 255))
+    color.push(0, 1, 1)
+    for (let i = 0; i < ledCount; i++) leds.set(color, (layer * ledCount + i) * 6)
+  }
+  let theme = 16
+  let welcome = 0
+  let tappingTerm = 200
+  let comboTerm = 50
+  let flowTerm = 150
+  let quickTerm = 200
+  let autoMouse = 0
+  let autoPrecision = 0
+  let autoMouseTime = 0
+  const modes = Array.from({ length: 14 }, (_, mode) => ({
+    step: mode === 0 ? 6 : 4,
+    maxSteps: mode === 0 ? 30 : 20,
+    invert: [0, 0],
+    layer: 0,
+    customKeys: new Uint16Array(4),
+  }))
+
+  function keyAddress(layer: number, row: number, col: number) {
+    return layer < layers && row < rows && col < cols ? layer * layerBytes + 2 * (row * cols + col) : -1
+  }
+
+  function viaCommand(data: Uint8Array<ArrayBuffer>, view: DataView): boolean {
+    const cmd = data[0]
+    switch (cmd) {
+      case 0x01: view.setUint16(1, 0x000d); break
+      case 0x04:
+      case 0x05: {
+        const address = keyAddress(data[1]!, data[2]!, data[3]!)
+        if (cmd === 0x04) view.setUint16(4, address < 0 ? 0 : keys.getUint16(address))
+        else if (address >= 0) keys.setUint16(address, view.getUint16(4))
+        break
+      }
+      case 0x06: resetKeymap(); break
+      case 0x07:
+      case 0x08:
+      case 0x09:
+        if (data[1] !== 3) return false
+        if (cmd === 0x09) { Object.assign(rgbEeprom, rgb); break }
+        switch (data[2]) {
+          case 1:
+            if (cmd === 0x08) data[3] = rgb.brightness
+            else if (rgb.enabled) rgb.brightness = data[3]!
+            break
+          case 2:
+            if (cmd === 0x08) data[3] = rgb.enabled ? rgb.effect : 0
+            else {
+              rgb.enabled = data[3] !== 0
+              if (rgb.enabled) rgb.effect = Math.min(44, data[3]!)
+            }
+            break
+          case 3:
+            if (cmd === 0x08) data[3] = rgb.speed
+            else rgb.speed = data[3]!
+            break
+          case 4:
+            if (cmd === 0x08) { data[3] = rgb.hue; data[4] = rgb.sat }
+            else if (rgb.enabled) { rgb.hue = data[3]!; rgb.sat = data[4]! }
+            break
+        }
+        break
+      case 0x0c: data[1] = 16; break
+      case 0x0d: view.setUint16(1, macros.length); break
+      case 0x0e:
+      case 0x0f:
+      case 0x12:
+      case 0x13: {
+        const buffer = cmd === 0x0e || cmd === 0x0f ? macros : keyBytes
+        const offset = view.getUint16(1)
+        for (let i = 0; i < Math.min(data[3]!, 28); i++) {
+          if (cmd === 0x0e || cmd === 0x12) data[4 + i] = buffer[offset + i] ?? 0
+          else buffer[offset + i] = data[4 + i]!
+        }
+        break
+      }
+      case 0x10: macros.fill(0); break
+      case 0x11: data[1] = layers; break
+      case 0x14:
+      case 0x15: {
+        if (!encoder) return false
+        const index = data[1]! < layers && data[2]! < 2 ? data[1]! * 4 + data[2]! * 2 + Number(data[3] !== 0) : -1
+        if (cmd === 0x14) view.setUint16(4, encoders[index] ?? 0)
+        else if (index >= 0) encoders[index] = view.getUint16(4)
+        break
+      }
+      default: return false
+    }
+    return true
+  }
+
+  function pointerCommand(data: Uint8Array<ArrayBuffer>, view: DataView) {
+    const id = data[3]!
+    const mode = modes[id]
+    switch (data[2]) {
+      case 1:
+        if (!mode) break // Firmware reads out-of-bounds for invalid modes; the client never sends these.
+        view.setUint16(4, 100 + mode.step * 100, true)
+        view.setUint16(6, 100, true)
+        data[8] = 100
+        view.setUint16(9, 100 + mode.maxSteps * 100, true)
+        data[11] = mode.invert[0]!
+        data[12] = mode.invert[1]!
+        if (id >= 9) for (let i = 0; i < 4; i++) view.setUint16(13 + i * 2, mode.customKeys[i]!, true)
+        data[21] = mode.layer
+        break
+      case 2:
+        if (mode) mode.step = Math.trunc((view.getUint16(4, true) - 100) / 100) & 255
+        break
+      case 3:
+        if (mode && data[4]! < 2) mode.invert[data[4]!] = Number(data[5] !== 0)
+        break
+      case 4:
+        data[3] = 2
+        data.fill(0, 4, 18)
+        data[18] = autoMouse
+        data[19] = autoPrecision
+        break
+      case 5: autoMouse = Number(data[3] !== 0); break
+      case 6: autoPrecision = Number(data[3] !== 0); break
+      case 7:
+        if (mode && id >= 9) for (let i = 0; i < 4; i++) mode.customKeys[i] = view.getUint16(4 + i * 2, true)
+        break
+      case 8: if (mode) mode.layer = data[4]!; break
+      case 9: view.setUint16(3, autoMouseTime); break
+      case 10: autoMouseTime = view.getUint16(3); break
+    }
+  }
+
+  // undefined means unsupported (VIA FF); false means handled silently by Argos.
+  function argosCommand(data: Uint8Array<ArrayBuffer>, view: DataView): boolean | undefined {
+    const index = data[2]!
+    switch (data[1]) {
+      case 1:
+        view.setUint16(2, 7)
+        data.set([tapDanceCount, comboCount, comboKeys, theme, 0, 0, 8, welcome], 4)
+        view.setUint16(12, tappingTerm)
+        view.setUint16(14, comboTerm)
+        data[16] = 0 // Right side.
+        break
+      case 2: {
+        const combo = combos[index]
+        if (!combo) return false
+        data[3] = 1
+        view.setUint16(4, combo[0]!, true)
+        for (let i = 0; i < comboKeys; i++) view.setUint16(8 + i * 2, combo[i + 1]!, true)
+        break
+      }
+      case 3:
+      case 4:
+      case 0x0f: return false
+      case 6: theme = index; break
+      case 7:
+        for (let i = 0; i < 5; i++) view.setUint16(3 + i * 2, taps[index]?.[i] ?? 0, true)
+        break
+      case 8: {
+        const tap = taps[index]
+        if (tap) for (let i = 0; i < 5; i++) tap[i] = view.getUint16(3 + i * 2, i === 4)
+        break
+      }
+      case 0x0c:
+        if (!pointer) return undefined
+        pointerCommand(data, view)
+        break
+      case 0x0e: {
+        const combo = combos[index]
+        if (!combo) break // Invalid writes are unsafe in C; don't emulate memory corruption.
+        for (let part = 0; part <= comboKeys; part++) {
+          const burst = new Uint8Array(REPORT_SIZE)
+          burst[0] = 0x90
+          emit(new DataView(burst.buffer))
+          const value = view.getUint16(3 + part * 2)
+          if (part === 0) combo[0] = value
+          else if (!value || !combo.subarray(1).includes(value)) {
+            combo[part] = value
+            let deleted = 0
+            for (let i = 1; i < comboKeys; i++) {
+              if (combo[i] === 0) {
+                combo.copyWithin(i, i + 1)
+                combo[comboKeys - deleted++] = 0
+              }
+            }
+          }
+        }
+        break
+      }
+      case 0x10: welcome = Number(index !== 0); break
+      case 0x11: tappingTerm = view.getUint16(2); break
+      case 0x12: comboTerm = view.getUint16(2); break
+      case 0x13: {
+        const address = keyAddress(index, data[3]!, data[4]!)
+        const current = address < 0 ? 0 : keys.getUint16(address)
+        const action = data[7]!
+        const keycode = view.getUint16(5)
+        const existing = current >= 0x5700 && current < 0x5700 + tapDanceCount
+        const tapIndex = existing ? current - 0x5700 : Math.max(0, taps.findIndex(tap => !tap[0] && !tap[1] && !tap[2] && !tap[3]))
+        const tap = taps[tapIndex]!
+        let assigned = 0x5700 + tapIndex
+        if (!existing && action !== 0) tap[0] = current
+        if (action < 4) tap[action] = keycode
+        if (!keycode && !tap[1] && !tap[2] && !tap[3]) {
+          assigned = tap[0]!
+          tap[0] = 0
+        }
+        if (address >= 0) keys.setUint16(address, assigned)
+        data[2] = tapIndex
+        view.setUint16(3, assigned)
+        for (let i = 0; i < 4; i++) view.setUint16(5 + i * 2, tap[i]!)
+        break
+      }
+      case 0x14: {
+        const address = (index * ledCount + data[3]! + data[4]!) * 6
+        for (let i = 0; i < 6; i++) data[2 + i] = leds[address + i] ?? 0
+        break
+      }
+      case 0x15: {
+        const address = (index * ledCount + data[11]! + data[12]!) * 6
+        if (address < leds.length) leds.set([data[5]!, data[6]!, data[7]!, Number(data[8] !== 0), Number(data[9] !== 0), Number(data[10] !== 0)], address)
+        break
+      }
+      case 0x1a:
+        switch (index) {
+          case 1: view.setUint16(3, flowTerm); break
+          case 2: flowTerm = view.getUint16(3); break
+          case 3: view.setUint16(3, quickTerm); break
+          case 4: quickTerm = view.getUint16(3); break
+          default: return false
+        }
+        break
+      default: return undefined
+    }
+    return true
+  }
+
+  return {
+    get opened() { return opened },
+    vendorId: BASTARDKB_VENDOR_ID,
+    productId,
+    productName: `${name} · Demo`,
+    async open() {
+      if (opened) return
+      opened = true
+      generation++
+    },
+    async close() { opened = false },
+    addEventListener(_type, listener) { listeners.add(listener) },
+    removeEventListener(_type, listener) { listeners.delete(listener) },
+    dropNextReply() { nextReply = 'drop' },
+    delayNextReply(ms) {
+      if (!Number.isFinite(ms) || ms < 0) throw new RangeError('Invalid simulated delay')
+      nextReply = ms
+    },
+    emitUnsolicited(bytes) {
+      const report = new Uint8Array(REPORT_SIZE)
+      report.set(bytes)
+      emit(new DataView(report.buffer))
+    },
+    async sendReport(reportId, source) {
+      if (!opened) throw new Error('Simulated HID device is closed')
+      if (reportId !== 0 || source.byteLength !== REPORT_SIZE) throw new RangeError('Expected a 32-byte Raw HID report with ID 0')
+      const report = ArrayBuffer.isView(source)
+        ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength).slice()
+        : new Uint8Array(source).slice()
+      const view = new DataView(report.buffer)
+      const reply = argos && report[0] === 0x90 ? argosCommand(report, view) : viaCommand(report, view) || undefined
+      if (reply === false) return
+      if (reply === undefined) report[0] = 0xff
+      const fault = nextReply
+      nextReply = undefined
+      if (fault === 'drop') return
+      const sentOn = generation
+      const deliver = () => { if (generation === sentOn) emit(view) }
+      if (fault === undefined) queueMicrotask(deliver)
+      else setTimeout(deliver, fault)
+    },
+  }
+}
+
+function fullSaturationRgb(hue: number): [number, number, number] {
+  const region = Math.floor(hue * 6 / 255)
+  const remainder = ((hue * 2 - region * 85) * 3) & 255
+  const q = (255 * (255 - ((255 * remainder) >> 8))) >> 8
+  const t = (255 * (255 - ((255 * (255 - remainder)) >> 8))) >> 8
+  switch (region) {
+    case 0:
+    case 6: return [255, t, 0]
+    case 1: return [q, 255, 0]
+    case 2: return [0, 255, t]
+    case 3: return [0, q, 255]
+    case 4: return [t, 0, 255]
+    default: return [255, 0, q]
+  }
+}
