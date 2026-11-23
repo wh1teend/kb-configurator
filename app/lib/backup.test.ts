@@ -59,13 +59,19 @@ describe('keyboard configuration backup', () => {
     }
   })
 
-  it('rejects a different product ID and a malformed late section before any writes', async () => {
-    const session = await openSession(createSimulatedDevice({ productId: 0x1832 }))
+  it('rejects the wrong vendor or product ID and a malformed late section before writing', async () => {
+    const device = createSimulatedDevice({ productId: 0x1832 })
+    const session = await openSession(device)
     const layout = parseLayout(definitionFor(0x1832)!)
     try {
       const key = await session.via.getKeycode(0, 0, 0)
       const data = JSON.parse(await exportConfig(session, layout, 'builtin'))
       data.layers[0][0] = 0x002a
+      const send = vi.spyOn(device, 'sendReport')
+      data.vendorId = 0x1234
+      await expect(importConfig(session, layout, JSON.stringify(data))).rejects.toThrow('vendor ID')
+      expect(send).not.toHaveBeenCalled()
+      data.vendorId = device.vendorId
       data.productId = 0x1834
       await expect(importConfig(session, layout, JSON.stringify(data))).rejects.toThrow('product ID')
       data.productId = 0x1832
@@ -87,7 +93,7 @@ describe('keyboard configuration backup', () => {
       // Identical custom layouts do not override a known handedness mismatch.
       const layout = parseLayout(definitionFor(productId)!)
       const json = await exportConfig(source, layout, 'custom')
-      expect(JSON.parse(json)).toMatchObject({ version: 2, handedness: 'left', definitionSource: 'custom' })
+      expect(JSON.parse(json)).toMatchObject({ version: 3, handedness: 'left', definitionSource: 'custom' })
       const send = vi.spyOn(device, 'sendReport')
       await expect(importConfig(receiver, layout, json)).rejects.toThrow('handedness does not match')
       expect(send).not.toHaveBeenCalled()
@@ -157,7 +163,35 @@ describe('keyboard configuration backup', () => {
     }
   })
 
-  it('rejects a different layout and unverifiable version 1 before sending any HID report', async () => {
+  it('backs up and restores a third-party device sharing the Nano PID without a per-LED RGB stride', async () => {
+    const productId = 0x1832
+    const vendorId = 0x1234
+    const device = createSimulatedDevice({ productId })
+    Object.defineProperty(device, 'vendorId', { value: vendorId })
+    const session = await openSession(device)
+    try {
+      const definition = definitionFor(productId)!
+      const layout = parseLayout(definition)
+      session.info.matrix = definition.matrix // A matching custom VIA definition supplies the dimensions.
+      expect(session.argos).not.toBeNull()
+      expect(session.info.profile).toBeUndefined()
+      const json = await exportConfig(session, layout, 'custom')
+      const data = JSON.parse(json)
+      expect(data).toMatchObject({ vendorId, productId, definitionSource: 'custom' })
+      expect(data).not.toHaveProperty('leds')
+
+      await session.via.setKeycode(0, 0, 0, 0x002a)
+      data.leds = [] // Ignore LED data when no hardware profile supplies the stride.
+      const summary = await importConfig(session, layout, JSON.stringify(data))
+      expect(summary.skipped).toContain('Per-LED RGB (unknown hardware profile)')
+      expect(summary.written).not.toContain('Per-LED RGB')
+      expect(await exportConfig(session, layout, 'custom')).toBe(json)
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('rejects a different layout and unverifiable older versions before sending any HID report', async () => {
     const productId = 0x1832
     const device = createSimulatedDevice({ productId, argos: false })
     const session = await openSession(device)
@@ -168,6 +202,9 @@ describe('keyboard configuration backup', () => {
       const different = { ...layout, keys: layout.keys.slice(1) }
       await expect(importConfig(session, different, json)).rejects.toThrow('layout fingerprint does not match')
       const old = JSON.parse(json)
+      old.version = 2
+      delete old.vendorId
+      await expect(importConfig(session, layout, JSON.stringify(old))).rejects.toThrow('version 2 does not record the vendor ID')
       old.version = 1
       delete old.handedness
       delete old.definitionSource

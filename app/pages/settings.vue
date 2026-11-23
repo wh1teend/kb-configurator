@@ -238,11 +238,14 @@ async function download() {
     const json = await exportConfig(current, activeLayout, source)
     const date = new Date()
     const stamp = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`
-    const model = current.info.productId === 0x1834 ? 'mini' : 'nano'
+    const { vendorId, productId, profile } = current.info
+    const model = profile
+      ? `charybdis-${productId === 0x1834 ? 'mini' : 'nano'}`
+      : `via-${vendorId.toString(16)}-${productId.toString(16)}`
     const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }))
     const link = document.createElement('a')
     link.href = url
-    link.download = `charybdis-${model}-${stamp}.json`
+    link.download = `${model}-${stamp}.json`
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
     notify.success('Configuration exported.')
@@ -407,7 +410,7 @@ async function upload(event: Event) {
 
     <section class="space-y-3 rounded-box bg-base-200 p-4 sm:p-6" aria-labelledby="backup-heading">
       <h2 id="backup-heading" class="text-lg font-bold text-balance">Export / Import configuration</h2>
-      <p>Version 1 backups can’t be imported because they don’t identify the keyboard layout.</p>
+      <p>Version 1 and 2 backups lack required keyboard identification. Export a new backup from the source keyboard.</p>
       <div class="grid grid-cols-[max-content_minmax(0,15rem)] items-center justify-center gap-x-4 gap-y-2">
         <span>Export</span>
         <button type="button" class="btn" :disabled="blocked" @click="download">

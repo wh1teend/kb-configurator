@@ -4,14 +4,17 @@ import { BASTARDKB_VENDOR_ID } from '../hid/webhid'
 import { ArgosClient, type ArgosKbInfo } from './argos'
 import { HidUnsupportedError } from './bytes'
 import { PointerClient } from './pointer'
-import { charybdisProfile } from './profiles'
+import { charybdisProfile, type CharybdisProfile } from './profiles'
 import { ViaClient } from './via'
 
 /** Firmware capabilities and known physical matrix dimensions. */
 export interface KeyboardSessionInfo {
+  vendorId: number
   productId: number
   viaProtocolVersion: number
   layerCount: number
+  /** Known board wiring, selected only when both USB IDs match. */
+  profile?: CharybdisProfile
   matrix?: { rows: number; cols: number }
   encoderSupported: boolean
   /** Zero when unsupported; VIA cannot report the count when supported. */
@@ -44,13 +47,17 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
     const pointer = argosInfo ? new PointerClient(transport) : null
     const pointerInfo = pointer ? await probe(() => pointer.getDeviceInfo()) : null
     const info: KeyboardSessionInfo = {
+      vendorId: device.vendorId,
       productId: device.productId,
       viaProtocolVersion,
       layerCount,
       encoderSupported: encoder !== null,
     }
     if (encoder === null) info.encoderCount = 0
-    if (profile) info.matrix = { rows: profile.rows, cols: profile.cols }
+    if (profile) {
+      info.profile = profile
+      info.matrix = { rows: profile.rows, cols: profile.cols }
+    }
     if (argosInfo) info.argos = argosInfo
     return { transport, via, argos: argosInfo ? argos : null, pointer: pointerInfo ? pointer : null, info, close: () => transport.close() }
   } catch (error) {

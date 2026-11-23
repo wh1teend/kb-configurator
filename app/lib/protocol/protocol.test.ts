@@ -259,7 +259,15 @@ describe('Argos with simulated EC11 firmware', () => {
 
   it('probes absence of each optional feature rather than assuming by USB PID', async () => {
     const without = await openSession(createSimulatedDevice({ productId: 0x1832, argos: false, encoder: false }))
-    expect(without.info).toMatchObject({ layerCount: 7, encoderCount: 0, encoderSupported: false, matrix: { rows: 8, cols: 5 } })
+    expect(without.info).toMatchObject({
+      vendorId: 0xa8f8,
+      productId: 0x1832,
+      layerCount: 7,
+      encoderCount: 0,
+      encoderSupported: false,
+      profile: { rows: 8, cols: 5, ledCount: 36 },
+      matrix: { rows: 8, cols: 5 },
+    })
     expect(without.info.argos).toBeUndefined()
     expect(without.argos).toBeNull()
     expect(without.pointer).toBeNull()
@@ -278,7 +286,9 @@ describe('Argos with simulated EC11 firmware', () => {
     Object.defineProperty(device, 'vendorId', { value: 0x1234 })
     const session = await openSession(device)
     try {
+      expect(session.info.vendorId).toBe(0x1234)
       expect(session.info.productId).toBe(0x1834)
+      expect(session.info.profile).toBeUndefined()
       expect(session.info.matrix).toBeUndefined()
       expect(session.info.argos?.protocolVersion).toBe(7)
       await expect(session.argos!.getLed(0, 0)).rejects.toThrow('known Argos LED stride')

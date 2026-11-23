@@ -2,11 +2,10 @@ import type { Handedness, Layout } from './keyboards'
 import type { ArgosComboDefinition, ArgosLed, ArgosTapDance } from './protocol/argos'
 import { HidUnsupportedError } from './protocol/bytes'
 import type { PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from './protocol/pointer'
-import { charybdisProfile } from './protocol/profiles'
 import type { KeyboardSession } from './protocol/session'
 import type { ViaRgbColor, ViaClient } from './protocol/via'
 
-const VERSION = 2
+const VERSION = 3
 const ENCODER_SLOTS = 2 // Both EC11 builds store two slots, though only slot 0 is physical.
 const LED_LAYERS = 10 // The Argos LED store is independent of the VIA layer count.
 const MODES = 14
@@ -27,6 +26,7 @@ type ArgosBackup = {
 }
 type Backup = {
   version: typeof VERSION
+  vendorId: number
   productId: number
   handedness: Handedness | 'unknown'
   definitionSource: 'builtin' | 'custom'
@@ -77,11 +77,11 @@ export async function exportConfig(
   layout: Layout,
   definitionSource: Backup['definitionSource'],
 ): Promise<string> {
-  const { productId, layerCount, matrix } = info
+  const { vendorId, productId, layerCount, matrix, profile } = info
   if (!matrix) throw new Error('The keyboard matrix size is unknown.')
   const { rows, cols } = matrix
   const data: Backup = {
-    version: VERSION, productId, layerCount, matrix,
+    version: VERSION, vendorId, productId, layerCount, matrix,
     handedness: info.argos?.pointingSide ?? 'unknown',
     definitionSource,
     layoutFingerprint: layoutFingerprint(layout),
@@ -113,7 +113,6 @@ export async function exportConfig(
       }),
       tapDances: await readEach(tapDanceCount, index => argos.getTapDance(index)),
     }
-    const profile = charybdisProfile(productId)
     if (profile) data.leds = await readEach(LED_LAYERS, layer => readEach(profile.ledCount, index => argos.getLed(layer, index)))
   }
   if (pointer) {
@@ -174,7 +173,9 @@ export async function importConfig(
   try { parsed = JSON.parse(json) } catch { invalid('not valid JSON') }
   const data = record(parsed, 'expected a JSON object')
   if (data.version === 1) invalid('backup version 1 does not record handedness or layout; export a new backup from the source keyboard')
+  if (data.version === 2) invalid('backup version 2 does not record the vendor ID; export a new backup from the source keyboard')
   if (data.version !== VERSION) invalid('unsupported backup version')
+  if (data.vendorId !== info.vendorId) invalid('vendor ID does not match this keyboard')
   if (data.productId !== info.productId) invalid('product ID does not match this keyboard')
   if (data.layerCount !== info.layerCount) invalid('layer count does not match this keyboard')
   const matrix = record(data.matrix, 'matrix dimensions')
@@ -335,7 +336,7 @@ export async function importConfig(
     } })
   } else summary.skipped.push('Global RGB')
 
-  const profile = charybdisProfile(info.productId)
+  const { profile } = info
   if (data.leds !== undefined && argos && profile) {
     const leds = size(data.leds, LED_LAYERS, 'RGB layers').map(layer =>
       size(layer, profile.ledCount, 'layer LED colors').map((value): ArgosLed => {
@@ -358,7 +359,7 @@ export async function importConfig(
         }
       }
     } })
-  } else summary.skipped.push('Per-LED RGB')
+  } else summary.skipped.push(profile ? 'Per-LED RGB' : 'Per-LED RGB (unknown hardware profile)')
 
   for (const { section, write } of jobs) {
     onProgress?.({ completed: summary.written.length, total: jobs.length, section })
