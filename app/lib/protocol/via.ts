@@ -18,6 +18,27 @@ export class ViaClient {
     return (await this.call(1, 0x11)).getUint8(1)
   }
 
+  /** Read switch state by matrix position. An all-up matrix and a locked matrix look identical. */
+  async getMatrixState(rows: number, cols: number): Promise<boolean[][]> {
+    uint(rows, 256, 'Rows')
+    uint(cols, 32, 'Columns')
+    if (!rows || !cols) throw new RangeError('Matrix must contain at least one key')
+    const bytesPerRow = Math.ceil(cols / 8)
+    const rowsPerReport = Math.floor(28 / bytesPerRow)
+    const matrix: boolean[][] = []
+    for (let offset = 0; offset < rows; offset += rowsPerReport) {
+      const data = await this.call(3, 0x02, 0x03, offset)
+      const rowCount = Math.min(rowsPerReport, rows - offset)
+      for (let row = 0; row < rowCount; row++) {
+        const rowEnd = 3 + (row + 1) * bytesPerRow
+        matrix.push(Array.from({ length: cols }, (_, col) =>
+          (data.getUint8(rowEnd - 1 - (col >> 3)) & (1 << (col & 7))) !== 0,
+        ))
+      }
+    }
+    return matrix
+  }
+
   async getKeycode(layer: number, row: number, col: number): Promise<number> {
     return (await this.call(4, 0x04, layer, row, col)).getUint16(4)
   }

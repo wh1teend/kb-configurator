@@ -1,2 +1,11 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
+@import "@fontsource-variable/dm-sans";
+
+@plugin "daisyui" {
+  themes: all;
+}
+
+@theme {
+  --font-sans: "DM Sans Variable", ui-sans-serif, system-ui, sans-serif;
+}

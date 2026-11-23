@@ -1,0 +1,205 @@
+<script setup lang="ts">
+import { keyLegend } from '~/lib/legends'
+import { layoutKeyCenter, type Layout } from '~/lib/keyboards'
+
+const props = defineProps<{
+  layout: Layout
+  keycodes: ReadonlyMap<string, number>
+  selected?: string | null
+  highlights?: ReadonlyMap<string, 'primary' | 'secondary' | 'warning' | 'error' | 'muted'>
+  disabled?: ReadonlySet<string>
+  layerNames?: readonly string[]
+  encoderCodes?: ReadonlyMap<number, { ccw: number; cw: number }>
+}>()
+const emit = defineEmits<{ select: [id: string] }>()
+const { language } = useKeyboardLanguage()
+const directions = [
+  { id: 'ccw', short: 'CCW', name: 'Counterclockwise', icon: 'lucide:rotate-ccw' },
+  { id: 'cw', short: 'CW', name: 'Clockwise', icon: 'lucide:rotate-cw' },
+] as const
+const shortEncoderLabels: Partial<Record<number, string>> = {
+  0xa9: 'Vol+', 0xaa: 'Vol−', 0xd9: 'Wh↑', 0xda: 'Wh↓', 0xdb: 'Wh←', 0xdc: 'Wh→',
+}
+
+function legend(code?: number) {
+  return code === undefined ? undefined : keyLegend(code, language.value, props.layerNames)
+}
+
+const geometry = computed(() => props.layout.keys.map(key => ({
+  ...key, ...layoutKeyCenter(key), id: `${key.row},${key.col}`,
+})))
+const keys = computed(() => geometry.value.map(key => ({ ...key, face: legend(props.keycodes.get(key.id)) })))
+const encoders = computed(() => geometry.value.flatMap(key => {
+  const index = key.encoder
+  if (index === undefined) return []
+  const codes = props.encoderCodes?.get(index)
+  return [{
+    ...key, index, slots: directions.map(direction => {
+      const code = codes?.[direction.id]
+      const face = legend(code)
+      return {
+        ...direction, id: `enc:${index}:${direction.id}`, face,
+        label: (code === undefined ? undefined : shortEncoderLabels[code]) ?? (face?.label || direction.short),
+      }
+    }),
+  }]
+}))
+const height = computed(() => Math.max(props.layout.height, ...encoders.value.map(key => key.y + key.h / 2 + 0.63)))
+</script>
+
+<template>
+  <div class="kb-frame" :style="{ maxWidth: `${layout.width * 62}px` }">
+    <div
+      class="kb-board"
+      :style="{ '--layout-width': layout.width, '--layout-height': height }"
+      role="group"
+      aria-label="Physical keyboard"
+    >
+      <button
+        v-for="key of keys" :key="key.id" type="button" class="btn btn-primary btn-soft kb-cap"
+        :class="{ 'kb-knob': key.encoder !== undefined }"
+        :data-key-id="key.id"
+        :data-highlight="highlights?.get(key.id)"
+        :aria-pressed="selected === key.id"
+        :aria-label="`${key.encoder === undefined ? 'Key' : 'Encoder press'} ${key.id}${key.face ? `: ${key.face.title}` : ''}`"
+        :title="key.face?.title"
+        :disabled="disabled?.has(key.id)"
+        :style="{ '--x': key.x, '--y': key.y, '--w': key.w, '--h': key.h, rotate: `${key.r}deg` }"
+        @click="emit('select', key.id)"
+      >
+        <template v-if="key.face">
+          <span v-if="key.face.shift" class="kb-shift" aria-hidden="true">{{ key.face.shift }}</span>
+          <span class="kb-legend" :class="{ 'kb-small': key.face.icon || key.face.label.length > 4, 'kb-long': key.face.label.length > 8 }" aria-hidden="true">
+            <Icon v-if="key.face.icon" :name="key.face.icon" />
+            <span>{{ key.face.label }}</span>
+          </span>
+          <span v-if="key.face.badge" class="kb-badge" :class="{ 'kb-long': key.face.badge.length > 8 }" aria-hidden="true">{{ key.face.badge }}</span>
+        </template>
+      </button>
+      <div
+        v-for="key of encoders" :key="key.id" class="kb-encoder"
+        :style="{ '--x': key.x, '--y': key.y + key.h / 2 + 0.14 }"
+      >
+        <button
+          v-for="slot in key.slots"
+          :key="slot.id" type="button" class="btn btn-soft kb-slot"
+          :data-key-id="slot.id"
+          :aria-pressed="selected === slot.id"
+          :aria-label="`Encoder ${key.index} ${slot.name}${slot.face ? `: ${slot.face.title}` : ''}`"
+          :title="slot.face?.title ?? slot.name"
+          :disabled="disabled?.has(slot.id)"
+          @click="emit('select', slot.id)"
+        >
+          <Icon :name="slot.icon" aria-hidden="true" />
+          <span class="truncate" aria-hidden="true">{{ slot.label }}</span>
+        </button>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.kb-frame {
+  container-type: inline-size;
+  width: 100%;
+  margin-inline: auto;
+}
+.kb-board {
+  --unit: calc(100cqi / var(--layout-width));
+  height: calc(var(--layout-height) * var(--unit));
+  position: relative;
+}
+.kb-cap, .kb-slot {
+  --rim: color-mix(in oklab, var(--color-base-content) 13%, var(--color-base-300));
+  border: clamp(1px, calc(var(--unit) * .0484), 3px) solid var(--rim);
+  border-radius: clamp(2px, calc(var(--unit) * .097), 6px);
+  background: var(--color-base-300);
+  color: var(--color-base-content);
+  box-shadow: none;
+  min-height: 0;
+  padding: 0;
+}
+.kb-cap {
+  position: absolute;
+  left: calc(var(--x) * var(--unit));
+  top: calc(var(--y) * var(--unit));
+  translate: -50% -50%;
+  width: calc((var(--w) - .097) * var(--unit));
+  height: calc((var(--h) - .097) * var(--unit));
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+  gap: 0;
+  overflow: hidden;
+  line-height: 1.05;
+  font-size: clamp(8px, calc(var(--unit) * .226), 14px);
+  font-weight: 650;
+}
+.kb-knob { border-radius: 50%; }
+.kb-cap:is([data-highlight="primary"], [data-highlight="secondary"], [data-highlight="warning"], [data-highlight="error"]) {
+  border-color: var(--highlight);
+  background: color-mix(in oklab, var(--highlight) 37%, var(--color-base-300));
+}
+.kb-cap[data-highlight="primary"] { --highlight: var(--color-primary); }
+.kb-cap[data-highlight="secondary"] { --highlight: var(--color-secondary); }
+.kb-cap[data-highlight="warning"] { --highlight: var(--color-warning); }
+.kb-cap[data-highlight="error"] { --highlight: var(--color-error); }
+.kb-cap[data-highlight="muted"], .kb-cap:disabled, .kb-slot:disabled { opacity: .5; }
+.kb-cap:not(:disabled):hover, .kb-slot:not(:disabled):hover { border-color: var(--color-primary); }
+.kb-cap[aria-pressed="true"], .kb-slot[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  z-index: 1;
+  outline: 1px solid var(--color-primary);
+}
+.kb-cap:focus-visible, .kb-slot:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; z-index: 2; }
+.kb-legend {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  gap: calc(var(--unit) * .035);
+  padding-inline: 1px;
+}
+.kb-legend .iconify { font-size: calc(var(--unit) * .28); flex: none; }
+.kb-small { font-size: clamp(7px, calc(var(--unit) * .16), 10px); }
+.kb-shift {
+  position: absolute;
+  top: calc(var(--unit) * .07);
+  right: calc(var(--unit) * .08);
+  font-size: .85em;
+}
+.kb-badge {
+  background: var(--color-primary);
+  color: var(--color-primary-content);
+  width: 100%;
+  padding: calc(var(--unit) * .05) 1px;
+  font-size: clamp(6px, calc(var(--unit) * .18), 11px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kb-long { font-size: clamp(5px, calc(var(--unit) * .14), 9px); }
+.kb-encoder {
+  position: absolute;
+  left: calc(var(--x) * var(--unit));
+  top: calc(var(--y) * var(--unit));
+  translate: -50% 0;
+  display: flex;
+  gap: calc(var(--unit) * .05);
+}
+.kb-slot {
+  width: calc(var(--unit) * .67);
+  padding-inline: 2px;
+  height: calc(var(--unit) * .47);
+  border-width: clamp(1px, calc(var(--unit) * .032), 2px);
+  gap: calc(var(--unit) * .025);
+  font-size: clamp(6px, calc(var(--unit) * .14), 9px);
+}
+.kb-slot .iconify { flex: none; font-size: clamp(7px, calc(var(--unit) * .2), 12px); }
+</style>

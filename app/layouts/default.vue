@@ -1,59 +1,63 @@
 <script setup lang="ts">
-import type { NavigationMenuItem } from '@nuxt/ui'
+import AppConfirm from '~/components/app/AppConfirm.vue'
+import AppSidebar from '~/components/app/AppSidebar.vue'
+import AppThemeSelect from '~/components/app/AppThemeSelect.vue'
+import AppToasts from '~/components/app/AppToasts.vue'
 
-const { session, definition, status, demo, disconnect, recover } = useKeyboard()
+const { session, status, recover } = useKeyboard()
 const route = useRoute()
+const router = useRouter()
+const recovering = ref(false)
+const onConnectPage = computed(() => route.path === '/')
 
-// Pages only make sense with a keyboard attached.
-watchEffect(() => {
-  if (status.value === 'disconnected' && route.path !== '/') navigateTo('/')
-})
+function returnToConnect() {
+  if (!onConnectPage.value) void router.replace('/')
+}
 
-const nav = computed<NavigationMenuItem[]>(() => {
-  const s = session.value
-  const items: NavigationMenuItem[] = [
-    { label: 'Keymap', icon: 'i-lucide-keyboard', to: '/keymap' },
-    { label: 'Macros', icon: 'i-lucide-list-video', to: '/macros' },
-    { label: 'Lighting', icon: 'i-lucide-sun', to: '/lighting' },
-  ]
-  if (s?.argos) {
-    items.push(
-      { label: 'Combos', icon: 'i-lucide-combine', to: '/combos' },
-      { label: 'Tap dance', icon: 'i-lucide-hand', to: '/tap-dance' },
-      { label: 'Timing', icon: 'i-lucide-timer', to: '/timing' },
-    )
+watch([status, onConnectPage], () => {
+  if (!recovering.value && (status.value === 'disconnected' || status.value === 'error')) returnToConnect()
+}, { immediate: true })
+
+async function reconnectKeyboard() {
+  if (recovering.value) return
+  recovering.value = true
+  try {
+    await recover()
+  } finally {
+    recovering.value = false
+    if (status.value !== 'connected') returnToConnect()
   }
-  if (s?.pointer) items.push({ label: 'Trackball', icon: 'i-lucide-mouse-pointer-2', to: '/trackball' })
-  return items
-})
+}
 </script>
 
 <template>
-  <div class="min-h-screen flex flex-col">
-    <header class="flex items-center gap-4 border-b border-default px-4 py-2">
-      <NuxtLink to="/" class="font-semibold">Charybdis Configurator</NuxtLink>
-      <UNavigationMenu v-if="status !== 'disconnected'" :items="nav" class="flex-1" />
-      <div v-else class="flex-1" />
-      <template v-if="definition">
-        <UBadge :color="demo ? 'warning' : 'success'" variant="subtle">
-          {{ definition.name }}{{ demo ? ' · demo' : '' }}
-        </UBadge>
-        <UButton size="sm" variant="ghost" icon="i-lucide-unplug" @click="disconnect()">Disconnect</UButton>
-      </template>
-    </header>
+  <div class="flex min-h-dvh bg-base-100 font-sans text-base-content">
+    <AppSidebar v-if="session || recovering" :recovering="recovering" />
 
-    <UAlert
-      v-if="status === 'desynced'"
-      color="error"
-      icon="i-lucide-triangle-alert"
-      title="Lost sync with the keyboard"
-      description="A reply did not arrive in time, so no further commands are sent until the keyboard is reopened."
-      :actions="[{ label: 'Reconnect', onClick: () => recover() }]"
-      class="rounded-none"
-    />
+    <main class="relative flex min-w-0 flex-1 flex-col">
+      <header
+        class="flex items-start justify-end gap-3 px-4 pt-3"
+        :class="onConnectPage ? 'absolute inset-x-0 top-0 z-10' : 'pb-1'"
+      >
+        <div v-if="status === 'desynced' || recovering" class="alert alert-error mr-auto flex flex-wrap gap-3 self-stretch">
+          <Icon name="lucide:triangle-alert" class="size-5 shrink-0" aria-hidden="true" />
+          <div role="alert" class="min-w-0 flex-1">
+            <p class="font-semibold">Lost sync with the keyboard</p>
+            <p class="text-sm text-pretty">Reconnect to resume sending commands.</p>
+          </div>
+          <button type="button" class="btn btn-sm" :disabled="recovering" @click="reconnectKeyboard">
+            {{ recovering ? 'Reconnecting…' : 'Reconnect' }}
+          </button>
+        </div>
+        <AppThemeSelect class="shrink-0" />
+      </header>
 
-    <main class="flex-1 p-4">
-      <slot />
+      <div class="flex-1" :class="{ 'px-4 pb-4': !onConnectPage }">
+        <slot />
+      </div>
     </main>
+
+    <AppToasts />
+    <AppConfirm />
   </div>
 </template>

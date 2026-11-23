@@ -25,36 +25,36 @@ interface SpecEntry {
 const BKB_POINTER: ReadonlyArray<[string, string]> = [
   ['DPI_MOD', 'Default DPI +'],
   ['DPI_RMOD', 'Default DPI −'],
-  ['S_D_MOD', 'Sniping DPI +'],
-  ['S_D_RMOD', 'Sniping DPI −'],
-  ['SNIPING', 'Sniping (hold)'],
-  ['SNP_TOG', 'Sniping toggle'],
-  ['DRGSCRL', 'Drag-scroll (hold)'],
-  ['DRG_TOG', 'Drag-scroll toggle'],
-  ['CURSOR', 'Cursor mode (hold)'],
-  ['CUR_TOG', 'Cursor mode toggle'],
-  ['PBRIGHT', 'Brightness mode (hold)'],
-  ['PBRIGHT_TOG', 'Brightness mode toggle'],
-  ['PZOOM', 'Zoom mode (hold)'],
-  ['PZOOM_TOG', 'Zoom mode toggle'],
-  ['PVOLUME', 'Volume mode (hold)'],
-  ['PVOLUME_TOG', 'Volume mode toggle'],
-  ['PTABS', 'Tab mode (hold)'],
-  ['PTABS_TOG', 'Tab mode toggle'],
-  ['PHIST', 'History mode (hold)'],
-  ['PHIST_TOG', 'History mode toggle'],
-  ['PCUSTOM1', 'Custom mode 1 (hold)'],
-  ['PCUSTOM1_TOG', 'Custom mode 1 toggle'],
-  ['PCUSTOM2', 'Custom mode 2 (hold)'],
-  ['PCUSTOM2_TOG', 'Custom mode 2 toggle'],
-  ['PCUSTOM3', 'Custom mode 3 (hold)'],
-  ['PCUSTOM3_TOG', 'Custom mode 3 toggle'],
-  ['PCUSTOM4', 'Custom mode 4 (hold)'],
-  ['PCUSTOM4_TOG', 'Custom mode 4 toggle'],
-  ['PCUSTOM5', 'Custom mode 5 (hold)'],
-  ['PCUSTOM5_TOG', 'Custom mode 5 toggle'],
-  ['INVX', 'Invert X'],
-  ['INVY', 'Invert Y'],
+  ['S_D_MOD', 'Precision Mode DPI +'],
+  ['S_D_RMOD', 'Precision Mode DPI −'],
+  ['SNIPING', 'Precision Mode'],
+  ['SNP_TOG', 'Precision Mode Toggle'],
+  ['DRGSCRL', 'Dragscroll'],
+  ['DRG_TOG', 'Dragscroll Toggle'],
+  ['CURSOR', 'Mode: Cursor'],
+  ['CUR_TOG', 'Mode: Cursor Toggle'],
+  ['PBRIGHT', 'Mode: Brightness'],
+  ['PBRIGHT_TOG', 'Mode: Brightness Toggle'],
+  ['PZOOM', 'Mode: Zoom'],
+  ['PZOOM_TOG', 'Mode: Zoom Toggle'],
+  ['PVOLUME', 'Mode: Volume'],
+  ['PVOLUME_TOG', 'Mode: Volume Toggle'],
+  ['PTABS', 'Mode: Tabs'],
+  ['PTABS_TOG', 'Mode: Tabs Toggle'],
+  ['PHIST', 'Mode: History'],
+  ['PHIST_TOG', 'Mode: History Toggle'],
+  ['PCUSTOM1', 'Mode: Custom 1'],
+  ['PCUSTOM1_TOG', 'Mode: Custom 1 Toggle'],
+  ['PCUSTOM2', 'Mode: Custom 2'],
+  ['PCUSTOM2_TOG', 'Mode: Custom 2 Toggle'],
+  ['PCUSTOM3', 'Mode: Custom 3'],
+  ['PCUSTOM3_TOG', 'Mode: Custom 3 Toggle'],
+  ['PCUSTOM4', 'Mode: Custom 4'],
+  ['PCUSTOM4_TOG', 'Mode: Custom 4 Toggle'],
+  ['PCUSTOM5', 'Mode: Custom 5'],
+  ['PCUSTOM5_TOG', 'Mode: Custom 5 Toggle'],
+  ['INVX', 'Mode: Invert X'],
+  ['INVY', 'Mode: Invert Y'],
 ]
 export const QK_KB = 0x7e00
 
@@ -133,6 +133,22 @@ const QK_LAYER_MOD = 0x5000
 const QK_ONE_SHOT_MOD = 0x52a0
 const QK_TAP_DANCE = 0x5700
 const QK_MACRO = 0x7700
+
+/** Underlying basic key, if this is a plain key or includes a basic-key action. */
+export function basicKeycode(code: number | undefined): number | undefined {
+  if (code === undefined) return undefined
+  if (code >= 0 && code < QK_MODS) return code
+  if (code >= QK_MODS && code < QK_LAYER_MOD) return code & 0xff
+  return undefined
+}
+
+export function withModTap(mods: number, current?: number): number {
+  return QK_MOD_TAP | (mods << 8) | (basicKeycode(current) ?? 0)
+}
+
+export function withLayerTap(layer: number, current?: number): number {
+  return QK_LAYER_TAP | (layer << 8) | (basicKeycode(current) ?? 0)
+}
 
 export interface DecodedKeycode {
   code: number
@@ -326,11 +342,11 @@ function applyFn(fn: string, args: string[]): number {
   switch (fn) {
     case 'LT': {
       const [l, kc] = two()
-      return QK_LAYER_TAP | (int(l, 15) << 8) | basicArg(kc)
+      return withLayerTap(int(l, 15), basicArg(kc))
     }
     case 'MT': {
       const [m, kc] = two()
-      return QK_MOD_TAP | (modMask(m) << 8) | basicArg(kc)
+      return withModTap(modMask(m), basicArg(kc))
     }
     case 'LM': {
       const [l, m] = two()

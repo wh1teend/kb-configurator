@@ -58,6 +58,20 @@ interface KleProps {
   d?: boolean
 }
 
+export function layoutKeyCenter(k: LayoutKey): { x: number; y: number } {
+  const x = k.x + k.w / 2
+  const y = k.y + k.h / 2
+  if (!k.r) return { x, y }
+
+  const a = k.r * Math.PI / 180
+  const c = Math.cos(a)
+  const s = Math.sin(a)
+  return {
+    x: k.rx + (x - k.rx) * c - (y - k.ry) * s,
+    y: k.ry + (x - k.rx) * s + (y - k.ry) * c,
+  }
+}
+
 export function parseLayout(def: KeyboardDefinition): Layout {
   const keys: LayoutKey[] = []
   // KLE cursor state; rotation origin resets x/y as KLE does.
@@ -102,7 +116,31 @@ export function parseLayout(def: KeyboardDefinition): Layout {
     }
     y += 1
   }
-  const width = Math.max(...keys.map(k => k.x + k.w))
-  const height = Math.max(...keys.map(k => k.y + k.h))
-  return { keys, width, height }
+  // KLE coordinates are unrotated. In particular, the Mini's thumbs
+  // extend past their nominal rows once projected around the KLE origin.
+  let left = 0
+  let top = 0
+  let right = 0
+  let bottom = 0
+  for (const k of keys) {
+    const { x, y } = layoutKeyCenter(k)
+    const a = k.r * Math.PI / 180
+    const c = Math.abs(Math.cos(a))
+    const s = Math.abs(Math.sin(a))
+    const hw = (k.w * c + k.h * s) / 2
+    const hh = (k.w * s + k.h * c) / 2
+    left = Math.min(left, x - hw)
+    top = Math.min(top, y - hh)
+    right = Math.max(right, x + hw)
+    bottom = Math.max(bottom, y + hh)
+  }
+  if (left || top) {
+    for (const k of keys) {
+      k.x -= left
+      k.rx -= left
+      k.y -= top
+      k.ry -= top
+    }
+  }
+  return { keys, width: right - left, height: bottom - top }
 }

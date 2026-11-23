@@ -1,6 +1,9 @@
 import { REPORT_SIZE, type HidDeviceLike, type HidInputReport } from '../hid/types'
 import { BASTARDKB_VENDOR_ID } from '../hid/webhid'
 import { CHARYBDIS_PROFILES, type CharybdisProductId } from '../protocol/profiles'
+import { uint } from '../protocol/bytes'
+import miniKeymap from './defaults/charybdis_3x6.json'
+import nanoKeymap from './defaults/charybdis_3x5.json'
 
 /** Select a board and optionally omit one of its compiled protocol handlers. */
 export interface SimulatedDeviceOptions {
@@ -8,6 +11,8 @@ export interface SimulatedDeviceOptions {
   encoder?: boolean
   pointer?: boolean
   argos?: boolean
+  /** Initial simulated secure state; locked by default. */
+  secureUnlocked?: boolean
 }
 
 /** An in-memory Raw HID keyboard with controls for the next reply. */
@@ -15,13 +20,23 @@ export interface SimulatedDevice extends HidDeviceLike {
   dropNextReply(): void
   delayNextReply(ms: number): void
   emitUnsolicited(bytes: ArrayLike<number>): void
+  /** Whether the simulated firmware currently exposes switch state. */
+  readonly secureUnlocked: boolean
+  /** Update a simulated physical key's pressed state. */
+  pressKey(row: number, col: number, down: boolean): void
+  /** Switch the simulated firmware between locked and unlocked. */
+  setSecureUnlocked(unlocked: boolean): void
 }
 
 /** Simulate the EC11 firmware's HID packet handling without a physical keyboard. */
-export function createSimulatedDevice({ productId, encoder = true, pointer = true, argos = true }: SimulatedDeviceOptions): SimulatedDevice {
+export function createSimulatedDevice(options: SimulatedDeviceOptions): SimulatedDevice {
+  const { productId, encoder = true, pointer = true, argos = true } = options
+  let secureUnlocked = options.secureUnlocked ?? false
   const { rows, cols, ledCount, name } = CHARYBDIS_PROFILES[productId]
+  const matrix = new Uint8Array(rows) // Both EC11 targets fit one byte per row.
   const mini = productId === 0x1834
-  const compiledLayers = mini ? 4 : 7
+  const compiledKeymap = mini ? miniKeymap : nanoKeymap
+  const compiledLayers = compiledKeymap.length
   const layers = argos ? 8 : compiledLayers
   const layerBytes = rows * cols * 2
   const keyBytes = new Uint8Array(layers * layerBytes)
@@ -41,7 +56,15 @@ export function createSimulatedDevice({ productId, encoder = true, pointer = tru
     : [wheel, transparent, tabs, volume, horizontal, transparent, transparent]
 
   const resetKeymap = () => {
-    for (let i = 0; i < keys.byteLength; i += 2) keys.setUint16(i, i < layerBytes ? 4 + (i / 2) % 26 : 1)
+    let offset = 0
+    for (let layer = 0; layer < layers; layer++) {
+      for (let row = 0; row < rows; row++) {
+        const defaults = compiledKeymap[layer]?.[row]
+        for (let col = 0; col < cols; col++, offset += 2) {
+          keys.setUint16(offset, defaults ? defaults[col]! : 1) // KC_TRNS above the compiled layers.
+        }
+      }
+    }
     for (let layer = 0; layer < layers; layer++) {
       const [ccw, cw] = encoderDefaults[layer] ?? transparent
       encoders.set([ccw!, cw!, Number(layer >= compiledLayers), Number(layer >= compiledLayers)], layer * 4)
@@ -95,6 +118,13 @@ export function createSimulatedDevice({ productId, encoder = true, pointer = tru
     const cmd = data[0]
     switch (cmd) {
       case 0x01: view.setUint16(1, 0x000d); break
+      case 0x02: {
+        if (data[1] !== 0x03) return false
+        const offset = data[2]!
+        const count = Math.min(28, matrix.length - offset)
+        for (let i = 0; i < count; i++) data[3 + i] = secureUnlocked ? matrix[offset + i]! : 0
+        break
+      }
       case 0x04:
       case 0x05: {
         const address = keyAddress(data[1]!, data[2]!, data[3]!)
@@ -313,6 +343,13 @@ export function createSimulatedDevice({ productId, encoder = true, pointer = tru
       generation++
     },
     async close() { opened = false },
+    get secureUnlocked() { return secureUnlocked },
+    pressKey(row, col, down) {
+      uint(row, rows - 1, 'Row')
+      const mask = 1 << uint(col, cols - 1, 'Column')
+      matrix[row] = down ? matrix[row]! | mask : matrix[row]! & ~mask
+    },
+    setSecureUnlocked(unlocked) { secureUnlocked = unlocked },
     addEventListener(_type, listener) { listeners.add(listener) },
     removeEventListener(_type, listener) { listeners.delete(listener) },
     dropNextReply() { nextReply = 'drop' },

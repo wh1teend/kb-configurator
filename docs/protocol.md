@@ -17,6 +17,7 @@ Command IDs: `quantum/via.h:42,54–77,88–114`. VIA replies to all commands be
 | Operation | Request bytes | Reply bytes | Header | Effect / firmware source |
 |---|---|---|---:|---|
 | Get protocol version | `01` | `01 version:BE` | 1 | `quantum/via.c:301–305` |
+| Get switch matrix state | `02 03 rowOffset` | `02 03 rowOffset rowBits[]` | 3 | Read-only snapshot starting at `rowOffset` (`quantum/via.h:56,82`, `quantum/via.c:324–350`); paging and secure behavior below |
 | Get layer count | `11` | `11 layers` | 1 | `quantum/via.c:451–454`; `quantum/dynamic_keymap.c:35–37`; Argos overrides to 8 (`argos/post_config.h:28–32`) |
 | Get keycode | `04 layer row col` | `04 layer row col keycode:BE` | 4 | Invalid coordinate returns `KC_NO`; `quantum/via.c:398–403`, `quantum/nvm/eeprom/nvm_dynamic_keymap.c:81–92` |
 | Set keycode | `05 layer row col keycode:BE` | echo | 4 | Updates 2 EEPROM bytes; invalid coordinates ignored; `quantum/via.c:404–407`, `quantum/nvm/eeprom/nvm_dynamic_keymap.c:94–100` |
@@ -34,6 +35,8 @@ Command IDs: `quantum/via.h:42,54–77,88–114`. VIA replies to all commands be
 | Set RGB value | `07 03 valueId value` | echo | 3 | Runtime only, then core RGB split sync if compiled; `quantum/via.c:716–743`, `quantum/split_common/transactions.c:575–597` |
 | Save RGB | `09 03` | echo | 2 | Flushes RGB matrix configuration to EEPROM; `quantum/via.c:679–682,745–747` |
 | Reset VIA EEPROM | `0A` | echo or `FF` | 1 | Only compiled with `VIA_EEPROM_ALLOW_RESET` (not defined by these keymaps). Invalidates and rewrites VIA magic/options, keymap/encoders and macros; EEPROM `nvm_via_erase` is a no-op, not an Argos/factory erase. `quantum/via.c:120–133,418–424`, `quantum/nvm/eeprom/nvm_via.c:11–13` |
+
+The switch matrix uses `ceil(cols / 8)` bytes per row, most significant byte first; column 0 is bit 0 of the last byte in each row. Each reply carries up to `floor(28 / ceil(cols / 8))` rows starting at `rowOffset`. Bytes after the last returned row are unchanged; the board definition supplies the dimensions. Both EC11 targets fit in one reply. Firmware reports zero bits unless `VIA_INSECURE` was compiled in or QMK Secure is currently unlocked. There is no lock-state indicator in this reply: a locked matrix and an unlocked matrix with every key released look identical.
 
 Keymap offset is `layer*rows*cols*2 + row*cols*2 + col*2`; bulk bytes are row-major, including vacant matrix positions, with BE keycodes. Counts are not encoded in the buffer. Encoder storage immediately follows all keys; layer stride `NUM_ENCODERS*4`, index stride `4`, CW byte offset `0`, CCW `2`. Macro storage follows encoders (or keys if no encoder map). The keymap buffer commands never reach either adjacent region (`quantum/nvm/eeprom/nvm_dynamic_keymap.c:34–69,81–151`).
 

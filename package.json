@@ -12,7 +12,11 @@
     "typecheck": "nuxt typecheck"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.0",
+    "@iconify-json/lucide": "^1.2.158",
+    "@nuxt/icon": "^2.6.3",
     "@nuxt/ui": "^4.13.0",
+    "daisyui": "^5.8.2",
     "nuxt": "^4.6.4",
     "tailwindcss": "^4.3.5",
     "vue": "^3.5.45",

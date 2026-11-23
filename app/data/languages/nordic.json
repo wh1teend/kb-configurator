@@ -1,0 +1,6 @@
+{
+  "name": "Nordic",
+  "keys": {
+    "48": {"base":"this is the \"umlaut\" char on Nordic keyboards, Apple layout"}
+  }
+}

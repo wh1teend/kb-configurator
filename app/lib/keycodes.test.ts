@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeKeycode, parseKeycode, KeycodeParseError } from './keycodes'
+import { decodeKeycode, parseKeycode, KeycodeParseError, MOD, withLayerTap, withModTap } from './keycodes'
 
 describe('keycodes', () => {
   // Values checked against the QMK macros in quantum_keycodes.h.
@@ -30,6 +30,15 @@ describe('keycodes', () => {
     for (const code of [0x0004, 0x032b, 0x1104, 0x0f04, 0x432c, 0x2304, 0x3428, 0x5048, 0x5221, 0x52a2, 0x5707, 0x7703, 0x7e05]) {
       expect(parseKeycode(decodeKeycode(code).text)).toBe(code)
     }
+  })
+
+  it('wraps the selected code’s underlying basic key for Mod-Tap and Layer-Tap', () => {
+    expect(withModTap(MOD.SFT, parseKeycode('KC_Q'))).toBe(0x2214)
+    expect(withModTap(MOD.RIGHT | MOD.ALT, parseKeycode('LT(2, KC_W)'))).toBe(0x341a)
+    expect(withLayerTap(2, parseKeycode('MT(MOD_LSFT, KC_W)'))).toBe(0x421a)
+    expect(withLayerTap(3, parseKeycode('S(KC_1)'))).toBe(0x431e)
+    expect(withLayerTap(1, parseKeycode('TD(3)'))).toBe(0x4100)
+    expect(withModTap(MOD.CTL)).toBe(0x2100)
   })
 
   it('rejects malformed input instead of guessing', () => {

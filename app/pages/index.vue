@@ -1,55 +1,82 @@
 <script setup lang="ts">
 const { status, error, webHidAvailable, connect, reconnect, connectDemo } = useKeyboard()
-const hidBlocked = !webHidAvailable
+const opening = ref(false)
+const actionError = ref<string>()
+const connectionError = computed(() => actionError.value ?? error.value)
 
-watch(status, (s) => {
-  if (s === 'connected') navigateTo('/keymap')
-})
+watch(status, (value) => {
+  if (value === 'connected') void navigateTo('/keymap', { replace: true })
+}, { immediate: true })
 
-async function run(action: () => Promise<void>) {
+async function run(action: () => Promise<void>, noKeyboardMessage?: string) {
+  if (opening.value) return
+  opening.value = true
+  actionError.value = undefined
   try {
     await action()
-  } catch (e) {
-    // requestDevice rejects when the picker is dismissed; nothing to report.
-    if (!(e instanceof DOMException && e.name === 'NotFoundError')) throw e
+    if (noKeyboardMessage && status.value === 'disconnected') actionError.value = noKeyboardMessage
+  } catch (cause) {
+    // Closing the device chooser is not a failed connection.
+    if (cause instanceof DOMException && cause.name === 'NotFoundError') return
+    actionError.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    opening.value = false
   }
 }
 </script>
 
 <template>
-  <div class="mx-auto max-w-xl space-y-6 pt-16">
-    <h1 class="text-2xl font-semibold">Connect your keyboard</h1>
-    <p class="text-muted">
-      Charybdis Mini (3x6) or Nano (3x5) with the VIA/Argos firmware. Chrome or Edge is required for WebHID.
-    </p>
+  <section class="grid min-h-dvh place-items-center px-4 py-20" aria-labelledby="connect-title">
+    <div class="grid w-full max-w-sm gap-6">
+      <div class="card bg-base-300">
+        <div class="card-body p-6">
+          <h1 id="connect-title" class="card-title text-lg text-balance">Let's connect to your keyboard</h1>
+          <p class="text-pretty">
+            Connect a Charybdis Mini or Nano with VIA/Argos firmware, or try an example keymap.
+          </p>
 
-    <UAlert
-      v-if="!webHidAvailable"
-      color="warning"
-      title="WebHID is not available"
-      description="Open this page in Chrome or Edge, over http://localhost or HTTPS."
-    />
-    <UAlert v-if="error" color="error" title="Could not open the keyboard" :description="error" />
+          <div v-if="!webHidAvailable" class="alert alert-warning alert-soft flex items-start gap-2">
+            <Icon name="lucide:triangle-alert" class="size-5 shrink-0" aria-hidden="true" />
+            <div>
+              <p class="font-semibold">WebHID is not available</p>
+              <p>Open this page in Chrome or Edge over HTTPS or on localhost.</p>
+            </div>
+          </div>
+          <div v-if="connectionError" class="alert alert-error alert-soft flex items-start gap-2" role="alert">
+            <Icon name="lucide:circle-x" class="size-5 shrink-0" aria-hidden="true" />
+            <div class="min-w-0">
+              <p class="font-semibold">Could not open the keyboard</p>
+              <p class="wrap-anywhere">{{ connectionError }}</p>
+            </div>
+          </div>
 
-    <div class="flex flex-wrap gap-3">
-      <UButton
-        size="lg"
-        icon="i-lucide-usb"
-        :loading="status === 'connecting'"
-        :disabled="hidBlocked"
-        @click="run(connect)"
-      >
-        Connect
-      </UButton>
-      <UButton size="lg" variant="outline" :disabled="hidBlocked" @click="run(reconnect)">
-        Reopen last keyboard
-      </UButton>
+          <div class="mt-4 flex flex-wrap gap-3">
+            <button type="button" class="btn btn-primary" :disabled="!webHidAvailable || opening" @click="run(connect)">
+              Connect
+            </button>
+            <button
+              type="button"
+              class="btn btn-ghost"
+              :disabled="!webHidAvailable || opening"
+              @click="run(reconnect, 'No previously granted keyboard was found. Use Connect to choose a keyboard.')"
+            >
+              Reopen last keyboard
+            </button>
+          </div>
+          <div class="mt-1 grid items-start justify-items-start gap-2">
+            <button type="button" class="btn btn-outline h-auto min-h-10 px-3 py-2 leading-tight whitespace-normal" :disabled="opening" @click="run(() => connectDemo(0x1834))">
+              Load example keymap — Charybdis Mini (3x6)
+            </button>
+            <button type="button" class="btn btn-outline h-auto min-h-10 px-3 py-2 leading-tight whitespace-normal" :disabled="opening" @click="run(() => connectDemo(0x1832))">
+              Load example keymap — Charybdis Nano (3x5)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <p class="rounded-box bg-base-300 p-6 text-center text-sm" role="status">
+        {{ opening ? 'Status: Opening keyboard…' : 'Status: No keyboard connected.' }}
+      </p>
     </div>
-
-    <USeparator label="or try it without a keyboard" />
-    <div class="flex flex-wrap gap-3">
-      <UButton variant="soft" color="neutral" @click="connectDemo(0x1834)">Demo: Charybdis Mini (3x6)</UButton>
-      <UButton variant="soft" color="neutral" @click="connectDemo(0x1832)">Demo: Charybdis Nano (3x5)</UButton>
-    </div>
-  </div>
+  </section>
 </template>
