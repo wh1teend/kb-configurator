@@ -9,6 +9,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
 pub const NO_LAYER: u8 = 0xFF;
@@ -80,11 +81,18 @@ pub struct Status<'a> {
     keyboards: Vec<&'a Keyboard>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppsSnapshot {
+    apps: Vec<App>,
+    #[serde(with = "time::serde::rfc3339")]
+    refreshed_at: OffsetDateTime,
+}
+
 struct State {
     paused: bool,
     enabled: bool,
     foreground: Option<App>,
-    apps: Vec<App>,
     rules: Vec<Rule>,
     keyboards: BTreeMap<CString, KeyboardConnection>,
     trace: Option<Sender<LayerChange>>,
@@ -121,6 +129,7 @@ impl State {
 
 pub struct Layers {
     state: Mutex<State>,
+    apps: Mutex<AppsSnapshot>,
     save_guard: Mutex<()>,
     config_path: PathBuf,
 }
@@ -129,9 +138,10 @@ impl Layers {
     pub fn new(config_path: PathBuf, rules: Vec<Rule>) -> Self {
         Self {
             state: Mutex::new(State {
-                paused: false, enabled: true, foreground: None, apps: Vec::new(), rules,
+                paused: false, enabled: true, foreground: None, rules,
                 keyboards: BTreeMap::new(), trace: None, foreground_at: None, desired: NO_LAYER,
             }),
+            apps: Mutex::new(AppsSnapshot { apps: Vec::new(), refreshed_at: OffsetDateTime::UNIX_EPOCH }),
             save_guard: Mutex::new(()),
             config_path,
         }
@@ -153,7 +163,9 @@ impl Layers {
     }
 
     pub fn set_apps(&self, apps: Vec<App>) {
-        self.state.lock().unwrap_or_else(|err| err.into_inner()).apps = apps;
+        *self.apps.lock().unwrap_or_else(|err| err.into_inner()) = AppsSnapshot {
+            apps, refreshed_at: OffsetDateTime::now_utc(),
+        };
     }
 
     pub fn pause(&self, paused: bool) {
@@ -210,7 +222,7 @@ impl Layers {
     }
 
     pub fn apps_json(&self) -> serde_json::Result<Vec<u8>> {
-        serde_json::to_vec(&self.state.lock().unwrap_or_else(|err| err.into_inner()).apps)
+        serde_json::to_vec(&*self.apps.lock().unwrap_or_else(|err| err.into_inner()))
     }
 
     pub fn rules_json(&self) -> serde_json::Result<Vec<u8>> {
@@ -268,6 +280,21 @@ mod tests {
 
     fn app(id: &str) -> Option<App> {
         Some(App { id: id.into(), name: id.into(), path: None })
+    }
+
+    #[test]
+    fn app_snapshot_changes_only_when_explicitly_replaced() {
+        let layers = Layers::new(PathBuf::new(), Vec::new());
+        layers.set_apps(vec![app("first").unwrap()]);
+        let snapshot = layers.apps_json().unwrap();
+        layers.set_foreground(app("second"), Instant::now(), "notification");
+        assert_eq!(layers.apps_json().unwrap(), snapshot);
+        let snapshot: serde_json::Value = serde_json::from_slice(&snapshot).unwrap();
+        assert_eq!(snapshot["apps"][0]["id"], "first");
+        assert!(OffsetDateTime::parse(snapshot["refreshedAt"].as_str().unwrap(), &time::format_description::well_known::Rfc3339).is_ok());
+        layers.set_apps(vec![app("second").unwrap()]);
+        let updated: serde_json::Value = serde_json::from_slice(&layers.apps_json().unwrap()).unwrap();
+        assert_eq!(updated["apps"][0]["id"], "second");
     }
 
     #[test]

@@ -19,8 +19,8 @@ use tracing::{debug, info, warn};
 
 use crate::{
     Event, api,
-    host_layers::{self, Command, Reply},
-    layers::{self, Keyboard, Layers, NO_LAYER, Rule},
+    host_layers::{self, Command, LayerSync, Reply},
+    layers::{self, Keyboard, LayerChange, Layers, NO_LAYER, Rule},
     report::{REPORT_SIZE, Reports},
 };
 
@@ -287,21 +287,38 @@ fn start_reader(
                 rx
             });
             let mut queued = None;
-            let mut last_layer = None;
-            let mut pending: Option<(u8, Instant)> = None;
+            let mut layer_sync = LayerSync::default();
+            let mut pending_set: Option<(u8, Instant)> = None;
+            let mut pending_get = None;
+            let mut observed = None;
+            let mut next_probe = Instant::now() + RESCAN;
             let mut failed = false;
             while !reader_stop.load(Relaxed) {
-                if let Some(change) = queued.take().or_else(|| changes.as_ref()?.try_recv().ok()) {
-                    let layer = max.map_or(change.layer, |max| host_layers::for_keyboard(change.layer, max));
-                    if last_layer != Some(layer) {
-                        last_layer = Some(layer);
-                        if let Err(err) = host_layers::dispatch(change, layer, Some(&device), trace) {
-                            warn!(%err, "sending app layer failed");
-                            failed = true;
-                            break;
-                        }
-                        pending = Some((layer, Instant::now() + host_layers::ACK_WAIT));
+                let change = queued.take().or_else(|| changes.as_ref()?.try_recv().ok());
+                let requested = change.zip(max).map(|(change, max)| host_layers::for_keyboard(change.layer, max));
+                if let Some(layer) = layer_sync.next(requested, observed.take()) {
+                    let change = change.unwrap_or_else(|| LayerChange {
+                        layer, started: Instant::now(), source: "reconcile",
+                    });
+                    if let Err(err) = host_layers::dispatch(change, layer, Some(&device), trace) {
+                        warn!(%err, "sending app layer failed");
+                        failed = true;
+                        break;
                     }
+                    pending_set = Some((layer, Instant::now() + host_layers::ACK_WAIT));
+                    // An earlier GET cannot describe the state after this SET.
+                    pending_get = None;
+                } else if max.is_some() && Instant::now() >= next_probe {
+                    next_probe = Instant::now() + RESCAN;
+                    // Don't wait for a GET reply: new foreground SETs keep their normal priority.
+                    pending_get = match Command::Get.write(&device) {
+                        Ok(()) => Some(Instant::now() + host_layers::ACK_WAIT),
+                        Err(err) => {
+                            // A suspended keyboard may keep its HID handle but reject I/O until resume.
+                            debug!(%err, "app layer probe failed; retrying on next poll");
+                            None
+                        }
+                    };
                 }
                 let size = match read(&mut bytes, if changes.is_some() { 0 } else { 100 }) {
                     Ok(size) => size,
@@ -311,20 +328,29 @@ fn start_reader(
                         break;
                     }
                 };
-                if let Some((layer, deadline)) = pending {
+                if let Some((layer, deadline)) = pending_set {
                     if let Some(reply) = Command::Set(layer).reply(&bytes[..size]) {
-                        pending = None;
+                        pending_set = None;
                         if reply == Reply::Rejected && layer != NO_LAYER {
                             debug!(layer, "keyboard rejected app layer; clearing its previous app layer");
+                            pending_get = None;
                             if let Err(err) = Command::Set(NO_LAYER).write(&device) {
                                 warn!(%err, "clearing rejected app layer failed");
                             } else {
-                                last_layer = Some(NO_LAYER);
+                                layer_sync.cleared();
                             }
                         }
                     } else if Instant::now() >= deadline {
                         warn!(layer, "keyboard did not acknowledge app layer");
-                        pending = None;
+                        pending_set = None;
+                    }
+                }
+                if let Some(deadline) = pending_get {
+                    if Instant::now() >= deadline {
+                        pending_get = None;
+                    } else if let Some(Reply::HostLayer(layer)) = Command::Get.reply(&bytes[..size]) {
+                        pending_get = None;
+                        observed = Some(layer);
                     }
                 }
                 // Wait on the command channel, never on a USB read, when a device handles app layers.

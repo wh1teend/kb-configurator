@@ -41,6 +41,7 @@ type Notify = Arc<dyn Fn(Event) + Send + Sync>;
 enum Event {
     Input,
     ForegroundChanged,
+    RefreshApps(tokio::sync::oneshot::Sender<()>),
     Connected(usize),
     Menu(tray_icon::menu::MenuEvent),
     Quit,
@@ -144,11 +145,6 @@ fn run(mode: Mode) -> Result<()> {
         }).context("starting the mock layer writer")?;
         layers.trace(tx);
     }
-    let _api = if let Some(layers) = &layers {
-        Some(api::Server::start(config.api_port, std::mem::take(&mut config.allowed_origins), Arc::clone(layers))?)
-    } else {
-        None
-    };
     let (text_tx, text_rx) = sync_channel(64);
     match (mode, layers) {
         (Mode::Tray, Some(layers)) => tray::run(config, layers, log_dir, text_tx, text_rx),
@@ -164,6 +160,7 @@ fn run(mode: Mode) -> Result<()> {
 }
 
 struct Headless {
+    _api: api::Server,
     _watch: Watch,
     apps: apps::Watcher,
     input: TextInput,
@@ -171,11 +168,12 @@ struct Headless {
 }
 
 impl Headless {
-    fn new(config: Config, layers: Arc<Layers>, text_tx: SyncSender<String>, texts: Receiver<String>, notify: Notify) -> Result<Self> {
-        let input = TextInput::new(&config);
+    fn new(mut config: Config, layers: Arc<Layers>, text_tx: SyncSender<String>, texts: Receiver<String>, notify: Notify) -> Result<Self> {
         let apps = apps::Watcher::new(Arc::clone(&layers), Arc::clone(&notify));
+        let api = api::Server::start(config.api_port, std::mem::take(&mut config.allowed_origins), Arc::clone(&layers), Arc::clone(&notify))?;
+        let input = TextInput::new(&config);
         let watch = Watch::start(config, Some(layers), text_tx, move |event| notify(event))?;
-        Ok(Self { _watch: watch, apps, input, texts })
+        Ok(Self { _api: api, _watch: watch, apps, input, texts })
     }
 }
 
@@ -185,8 +183,17 @@ impl event_loop::App for Headless {
     }
 
     fn event(&mut self, event: Event) -> bool {
-        if matches!(event, Event::Input) && let Ok(text) = self.texts.try_recv() {
-            self.input.type_text(&text);
+        match event {
+            Event::Input => {
+                if let Ok(text) = self.texts.try_recv() {
+                    self.input.type_text(&text);
+                }
+            }
+            Event::RefreshApps(done) => {
+                self.apps.refresh_apps();
+                let _ = done.send(());
+            }
+            _ => {}
         }
         true
     }

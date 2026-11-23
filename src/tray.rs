@@ -12,7 +12,7 @@ use tray_icon::{
 };
 
 use crate::{
-    APP_NAME, Event, Notify, apps,
+    APP_NAME, Event, Notify, api, apps,
     devices::{Config, Watch},
     event_loop,
     input::TextInput,
@@ -23,11 +23,13 @@ use crate::{
 const TITLE: &str = "Text Slots";
 
 struct Tray {
+    _api: api::Server,
     _watch: Watch,
     icon: TrayIcon,
     connected: MenuItem,
     foreground: MenuItem,
     app_layers: CheckMenuItem,
+    refresh_apps: MenuItem,
     pause: MenuItem,
     login_item: CheckMenuItem,
     open_log: MenuItem,
@@ -44,7 +46,7 @@ struct Tray {
 
 impl Tray {
     fn new(
-        config: Config,
+        mut config: Config,
         log_dir: PathBuf,
         layers: Arc<Layers>,
         text_tx: SyncSender<String>,
@@ -56,6 +58,7 @@ impl Tray {
         let connected = MenuItem::new("0 keyboards connected", false, None);
         let foreground = MenuItem::new("No foreground app", false, None);
         let app_layers = CheckMenuItem::new("Per-app layers", true, true, None);
+        let refresh_apps = MenuItem::new("Refresh app list", true, None);
         let pause = MenuItem::new("Pause", true, None);
         let login_item = CheckMenuItem::new(
             "Start at login", login.is_some(), login.as_ref().is_some_and(|(enabled, _)| *enabled), None,
@@ -63,7 +66,7 @@ impl Tray {
         let open_log = MenuItem::new("Open log folder", true, None);
         let quit = MenuItem::new("Quit", true, None);
         let menu = Menu::with_items(&[
-            &connected, &foreground, &app_layers, &pause, &login_item, &open_log, &quit,
+            &connected, &foreground, &app_layers, &refresh_apps, &pause, &login_item, &open_log, &quit,
         ])?;
         let builder = TrayIconBuilder::new()
             .with_id(APP_NAME)
@@ -79,12 +82,13 @@ impl Tray {
             .context("creating the system tray (use --headless if no tray is available)")?;
         let menu = Arc::clone(&notify);
         MenuEvent::set_event_handler(Some(move |event| menu(Event::Menu(event))));
-        let input = TextInput::new(&config);
         let apps = apps::Watcher::new(Arc::clone(&layers), Arc::clone(&notify));
+        let api = api::Server::start(config.api_port, std::mem::take(&mut config.allowed_origins), Arc::clone(&layers), Arc::clone(&notify))?;
+        let input = TextInput::new(&config);
         let watch = Watch::start(config, Some(Arc::clone(&layers)), text_tx, move |event| notify(event))?;
         Ok(Self {
-            _watch: watch, icon,
-            connected, foreground, app_layers, pause, login_item, open_log, quit,
+            _api: api, _watch: watch, icon,
+            connected, foreground, app_layers, refresh_apps, pause, login_item, open_log, quit,
             login: login.map(|(_, login)| login), log_dir, paused: false, texts, input,
             layers, apps, summary: None,
         })
@@ -112,6 +116,10 @@ impl event_loop::App for Tray {
         match event {
             Event::Quit => return false,
             Event::ForegroundChanged => self.refresh_menu(),
+            Event::RefreshApps(done) => {
+                self.apps.refresh_apps();
+                let _ = done.send(());
+            }
             Event::Input => {
                 match self.texts.try_recv() {
                     Ok(text) if !self.paused => self.input.type_text(&text),
@@ -128,6 +136,7 @@ impl event_loop::App for Tray {
                 }
             }
             Event::Menu(menu) if menu.id == *self.quit.id() => return false,
+            Event::Menu(menu) if menu.id == *self.refresh_apps.id() => self.apps.refresh_apps(),
             Event::Menu(menu) if menu.id == *self.pause.id() => {
                 self.paused = !self.paused;
                 self.layers.pause(self.paused);

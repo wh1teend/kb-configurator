@@ -72,7 +72,9 @@ On Linux, add `input_backend = "x11"` or `input_backend = "wayland"` at the top 
 
 ## Per-app layers
 
-Run the helper normally or with `--headless`, connect a keyboard with layer metadata protocol v2 or newer, then open **Apps** in the Charybdis Configurator. The helper responds to foreground-change events on macOS, Windows and X11. It also resynchronizes the foreground app and refreshes the running app list every two seconds. Each app can overlay one layer until it loses focus. Apps without a rule leave no overlay. Rules use macOS bundle IDs or lowercase executable filenames (including `.exe` on Windows); the optional `name` is a label.
+Run the helper normally or with `--headless`, connect a keyboard with layer metadata protocol v2 or newer, then open **Apps** in the Charybdis Configurator. Foreground changes apply immediately on macOS, Windows and X11. Each app can overlay one layer until it loses focus. Apps without a rule leave no overlay. Rules use macOS bundle IDs or lowercase executable filenames (including `.exe` on Windows); the optional `name` is a label.
+
+The running-app list is a snapshot taken when the helper starts. Use **Refresh app list** in the tray or **Refresh apps** in the configurator to find apps you opened since then. Refreshing the list is not needed for existing rules to apply. Every two seconds the helper checks the foreground app and verifies the overlay on connected v2 keyboards, restoring it if USB suspend cleared it. It also reapplies the desired overlay at reconnect.
 
 You can also edit the configuration directly. Put `api_port` and `allowed_origins` before any `[[app_layers]]` or `[[devices]]` table. Restart the helper after editing the file.
 
@@ -92,7 +94,9 @@ To measure the host-side dispatch path without a v2 keyboard, launch with `TEXT_
 
 ### Local API
 
-The helper listens on `127.0.0.1:47613` by default. Keep the default port when using the configurator. `GET /v1/status` returns the foreground app, pause state, and connected keyboards with their `hostLayers` support flag. `GET /v1/apps` and `GET /v1/rules` return arrays. `PUT /v1/rules` accepts a JSON array of `{ "app": "id", "name": "Label", "layer": 3 }` entries and replaces the full list in `config.toml`; use `[]` to clear it. The limit is 256 rules and 64 KiB per request. A keyboard only applies valid visible layers; a rule outside its layer range leaves no overlay.
+The helper listens on `127.0.0.1:47613` by default. Keep the default port when using the configurator. `GET /v1/status` returns the foreground app, pause state, and connected keyboards with their `hostLayers` support flag. `GET /v1/apps` returns the cached `{ "apps": [...], "refreshedAt": "UTC RFC 3339 timestamp" }` snapshot. Send `POST /v1/apps/refresh` with no body to update it and get the new snapshot.
+
+`GET /v1/rules` returns an array. `PUT /v1/rules` accepts a JSON array of `{ "app": "id", "name": "Label", "layer": 3 }` entries and replaces the full list in `config.toml`; use `[]` to clear it. The limit is 256 rules and 64 KiB per request. A keyboard only applies valid visible layers; a rule outside its layer range leaves no overlay.
 
 Requests with an `Origin` must match `allowed_origins` exactly, including scheme and port, with no trailing slash. Configuring this list replaces the defaults; only add web origins you trust to see your running apps and change keyboard rules. Local commands such as `curl` may call the API without an `Origin`.
 

@@ -28,20 +28,25 @@ impl Watcher {
     pub fn new(layers: Arc<Layers>, notify: Notify) -> Self {
         let focus = Focus { layers, notify };
         let platform = platform::Apps::new(focus.clone());
-        Self { platform, focus, next_poll: Instant::now() }
+        let watcher = Self { platform, focus, next_poll: Instant::now() };
+        watcher.refresh_apps();
+        watcher
     }
 
     pub fn tick(&mut self) -> Instant {
         let now = Instant::now();
         if now >= self.next_poll {
             self.focus.record(self.platform.foreground(), now, "resync");
-            let mut apps = self.platform.running();
-            apps.sort_unstable_by(|a, b| a.id.cmp(&b.id).then_with(|| a.path.cmp(&b.path)));
-            apps.dedup_by(|a, b| a.id == b.id);
-            self.focus.layers.set_apps(apps);
             self.next_poll = Instant::now() + RESYNC;
         }
         self.next_poll
+    }
+
+    pub fn refresh_apps(&self) {
+        let mut apps = self.platform.running();
+        apps.sort_unstable_by(|a, b| a.id.cmp(&b.id).then_with(|| a.path.cmp(&b.path)));
+        apps.dedup_by(|a, b| a.id == b.id);
+        self.focus.layers.set_apps(apps);
     }
 }
 

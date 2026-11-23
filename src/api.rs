@@ -18,6 +18,7 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tracing::{info, warn};
 
+use crate::{Event, Notify};
 use crate::layers::{self, Layers, Rule};
 
 pub const DEFAULT_PORT: u16 = 47613;
@@ -40,6 +41,7 @@ fn valid_origin(origin: &str) -> bool {
 #[derive(Clone)]
 struct Api {
     layers: Arc<Layers>,
+    notify: Notify,
     origins: Vec<String>,
     hosts: [String; 2],
 }
@@ -50,7 +52,7 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(port: u16, origins: Vec<String>, layers: Arc<Layers>) -> Result<Self> {
+    pub fn start(port: u16, origins: Vec<String>, layers: Arc<Layers>, notify: Notify) -> Result<Self> {
         ensure!(port != 0, "api_port must be nonzero");
         ensure!(origins.iter().all(|origin| valid_origin(origin)), "allowed_origins must be exact HTTP(S) origins (no path, wildcard, or trailing slash)");
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
@@ -58,7 +60,7 @@ impl Server {
         listener.set_nonblocking(true)?;
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let (stop, stopped) = oneshot::channel();
-        let state = Api { layers, origins, hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")] };
+        let state = Api { layers, notify, origins, hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")] };
         let thread = thread::Builder::new().name("app-layer-api".into()).spawn(move || {
             runtime.block_on(async move {
                 let task = tokio::spawn(async move {
@@ -131,22 +133,33 @@ async fn request(State(state): State<Api>, request: Request) -> Response {
 
 async fn route(state: &Api, request: Request, has_origin: bool) -> Response {
     let path = request.uri().path();
-    if !matches!(path, "/v1/status" | "/v1/apps" | "/v1/rules") {
-        return failure(StatusCode::NOT_FOUND, "unknown API endpoint");
-    }
+    let allowed_methods = match path {
+        "/v1/status" | "/v1/apps" => "GET",
+        "/v1/apps/refresh" => "POST",
+        "/v1/rules" => "GET, PUT",
+        _ => return failure(StatusCode::NOT_FOUND, "unknown API endpoint"),
+    };
     match (request.method().as_str(), path) {
         ("GET", "/v1/status") => serialized(state.layers.status_json()),
         ("GET", "/v1/apps") => serialized(state.layers.apps_json()),
+        ("POST", "/v1/apps/refresh") => {
+            let (done, refreshed) = oneshot::channel();
+            (state.notify)(Event::RefreshApps(done));
+            match refreshed.await {
+                Ok(()) => serialized(state.layers.apps_json()),
+                Err(_) => failure(StatusCode::SERVICE_UNAVAILABLE, "app tracker unavailable"),
+            }
+        }
         ("GET", "/v1/rules") => serialized(state.layers.rules_json()),
         ("PUT", "/v1/rules") => put(state, request).await,
-        ("OPTIONS", _) if has_origin => preflight(request.headers(), path == "/v1/rules"),
+        ("OPTIONS", _) if has_origin => preflight(request.headers(), allowed_methods),
         _ => failure(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
     }
 }
 
-fn preflight(headers: &HeaderMap, rules: bool) -> Response {
+fn preflight(headers: &HeaderMap, allowed_methods: &'static str) -> Response {
     let method = one_header(headers, header::ACCESS_CONTROL_REQUEST_METHOD).ok().flatten();
-    let valid_method = method.is_some_and(|m| m == "GET" || (rules && m == "PUT"));
+    let valid_method = method.is_some_and(|m| allowed_methods.split(", ").any(|allowed| m == allowed));
     let valid_headers = one_header(headers, header::ACCESS_CONTROL_REQUEST_HEADERS).is_ok_and(|value| {
         value.is_none_or(|value| value.to_str().is_ok_and(|value| value.split(',').all(|s| s.trim().eq_ignore_ascii_case("content-type"))))
     });
@@ -155,7 +168,7 @@ fn preflight(headers: &HeaderMap, rules: bool) -> Response {
     }
     let mut response = StatusCode::NO_CONTENT.into_response();
     let headers = response.headers_mut();
-    headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static(if rules { "GET, PUT" } else { "GET" }));
+    headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static(allowed_methods));
     headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("Content-Type"));
     response
 }

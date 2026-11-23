@@ -30,6 +30,7 @@ const HOST_LAYER: u8 = 0x77;
 #[derive(Clone, Copy)]
 pub enum Command {
     Info,
+    Get,
     Set(u8),
 }
 
@@ -39,6 +40,7 @@ impl Command {
         // HIDAPI writes include an initial report ID (zero for this unnumbered QMK interface).
         match self {
             Self::Info => packet[1..4].copy_from_slice(&[GET, 0, INFO]),
+            Self::Get => packet[1..4].copy_from_slice(&[GET, 0, HOST_LAYER]),
             Self::Set(layer) => packet[1..5].copy_from_slice(&[SET, 0, HOST_LAYER, layer]),
         }
         packet
@@ -56,6 +58,7 @@ impl Command {
                 GET | 0xFF => Some(Reply::Unsupported),
                 _ => None,
             },
+            Self::Get if report[0] == GET && report[2] == HOST_LAYER => Some(Reply::HostLayer(report[3])),
             Self::Set(layer) if report[2] == HOST_LAYER && report[3] == layer => match report[0] {
                 SET => Some(Reply::Applied),
                 0xFF => Some(Reply::Rejected),
@@ -100,12 +103,42 @@ fn write_packet(device: &HidDevice, packet: &[u8]) -> HidResult<()> {
 pub enum Reply {
     Supported { max: u8 },
     Unsupported,
+    HostLayer(u8),
     Applied,
     Rejected,
 }
 
 pub fn for_keyboard(request: u8, max: u8) -> u8 {
     if request < max { request } else { NO_LAYER }
+}
+
+#[derive(Default)]
+pub struct LayerSync {
+    desired: Option<u8>,
+    last_layer: Option<u8>,
+}
+
+impl LayerSync {
+    pub fn next(&mut self, request: Option<u8>, observed: Option<u8>) -> Option<u8> {
+        if let Some(layer) = request {
+            self.desired = Some(layer);
+        }
+        if let Some(layer) = observed {
+            self.last_layer = Some(layer);
+        } else if request.is_none() {
+            return None;
+        }
+        let desired = self.desired?;
+        if self.last_layer == Some(desired) {
+            return None;
+        }
+        self.last_layer = Some(desired);
+        Some(desired)
+    }
+
+    pub fn cleared(&mut self) {
+        self.last_layer = Some(NO_LAYER);
+    }
 }
 
 #[cfg(test)]
@@ -115,6 +148,7 @@ mod tests {
     #[test]
     fn host_layer_requests_use_the_via_channel_and_zero_report_id() {
         assert_eq!(&Command::Info.packet()[..5], &[0, 8, 0, 0x74, 0]);
+        assert_eq!(&Command::Get.packet()[..5], &[0, 8, 0, 0x77, 0]);
         assert_eq!(&Command::Set(3).packet()[..5], &[0, 7, 0, 0x77, 3]);
         assert_eq!(&Command::Set(NO_LAYER).packet()[..5], &[0, 7, 0, 0x77, 0xFF]);
         assert!(Command::Set(3).packet()[5..].iter().all(|&b| b == 0));
@@ -131,6 +165,40 @@ mod tests {
         assert_eq!(Command::Info.reply(&info), Some(Reply::Unsupported));
         info[0] = 0xA7;
         assert_eq!(Command::Info.reply(&info), None);
+    }
+
+    #[test]
+    fn get_reads_the_device_layer_and_ignores_other_reports() {
+        let mut report = [0; REPORT_SIZE];
+        report[..4].copy_from_slice(&[GET, 0, HOST_LAYER, NO_LAYER]);
+        assert_eq!(Command::Get.reply(&report), Some(Reply::HostLayer(NO_LAYER)));
+        report[3] = 3;
+        assert_eq!(Command::Get.reply(&report), Some(Reply::HostLayer(3)));
+        for command in [SET, 0xFF, 0xA7] {
+            report[0] = command;
+            assert_eq!(Command::Get.reply(&report), None);
+        }
+    }
+
+    #[test]
+    fn restores_a_layer_lost_to_suspend_without_rewriting_a_matching_layer() {
+        let mut sync = LayerSync::default();
+        assert_eq!(sync.next(Some(3), None), Some(3));
+        assert_eq!(sync.next(Some(3), None), None);
+        assert_eq!(sync.next(None, Some(3)), None);
+        assert_eq!(sync.next(None, None), None);
+        assert_eq!(sync.next(None, Some(NO_LAYER)), Some(3));
+        assert_eq!(sync.next(None, Some(3)), None);
+        assert_eq!(LayerSync::default().next(Some(3), None), Some(3));
+    }
+
+    #[test]
+    fn reconciliation_clears_unwanted_overlays_and_prefers_fresh_focus() {
+        let mut sync = LayerSync::default();
+        assert_eq!(sync.next(Some(NO_LAYER), None), Some(NO_LAYER));
+        assert_eq!(sync.next(None, Some(2)), Some(NO_LAYER));
+        assert_eq!(sync.next(Some(4), None), Some(4));
+        assert_eq!(sync.next(Some(5), Some(NO_LAYER)), Some(5));
     }
 
     #[test]
