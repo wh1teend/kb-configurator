@@ -4,11 +4,16 @@ import type { AppLayerRule, HelperApp } from '~/composables/useHelper'
 const { session } = useKeyboard()
 const { layerNames } = useKeymap()
 const { notify } = useNotify()
-const { status: helper, checking, statusError, getApps, getRules, putRules } = useHelper()
+const { status: helper, checking, statusError, getApps, refreshApps, getRules, putRules } = useHelper()
 const connected = computed(() => helper.value !== null)
 const supportsLayers = computed(() => helper.value?.keyboards.some(keyboard => keyboard.hostLayers) ?? false)
 const names = computed(() => layerNames.value.length ? layerNames.value : Array.from({ length: 8 }, (_, index) => `Layer ${index}`))
 const apps = shallowRef<HelperApp[]>([])
+const refreshedAt = ref('')
+const refreshedLabel = computed(() => {
+  const time = Date.parse(refreshedAt.value)
+  return Number.isFinite(time) ? new Date(time).toLocaleTimeString() : ''
+})
 const saved = shallowRef<AppLayerRule[] | null>(null)
 const draft = shallowRef(new Map<string, AppLayerRule>())
 const search = ref('')
@@ -50,12 +55,14 @@ function errorMessage(error: unknown) {
   return error instanceof Error ? error.message : String(error)
 }
 
-async function refreshApps() {
+async function loadApps(refresh = false) {
   if (!connected.value || loadingApps.value) return
   loadingApps.value = true
   appsError.value = ''
   try {
-    apps.value = await getApps()
+    const result = await (refresh ? refreshApps() : getApps())
+    apps.value = result.apps
+    refreshedAt.value = result.refreshedAt
   } catch (error) {
     if (!leaving) appsError.value = errorMessage(error)
   } finally {
@@ -83,7 +90,7 @@ async function loadRules() {
 
 watch(connected, online => {
   if (!online) return
-  void refreshApps()
+  void loadApps()
   if (!dirty.value) void loadRules()
 })
 onBeforeUnmount(() => { leaving = true })
@@ -183,7 +190,10 @@ async function saveRules() {
             <Icon name="lucide:search" class="size-4" aria-hidden="true" />
             <input v-model="search" type="search" placeholder="Search apps by name or ID" aria-label="Search apps by name or ID">
           </label>
-          <button type="button" class="btn btn-ghost btn-sm" :disabled="loadingApps" @click="refreshApps">Refresh apps</button>
+          <button type="button" class="btn btn-ghost btn-sm" :disabled="loadingApps" @click="loadApps(true)">Refresh apps</button>
+          <span v-if="refreshedLabel" class="text-xs text-base-content/75">
+            Last refreshed: <time :datetime="refreshedAt">{{ refreshedLabel }}</time>
+          </span>
         </div>
         <p v-if="loadingApps || loadingRules" class="text-sm text-base-content/75" role="status">Loading apps and rules…</p>
         <p v-if="appsError" class="text-sm text-error" role="alert">Could not load running apps: {{ appsError }}</p>

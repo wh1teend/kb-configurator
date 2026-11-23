@@ -8,6 +8,11 @@ export interface HelperApp {
   path?: string
 }
 
+interface HelperAppsSnapshot {
+  apps: HelperApp[]
+  refreshedAt: string
+}
+
 export interface AppLayerRule {
   app: string
   name: string
@@ -33,13 +38,11 @@ export function useHelper() {
     lifetime.abort()
   }
 
-  async function request<T>(endpoint: 'status' | 'apps' | 'rules', rules?: readonly AppLayerRule[]): Promise<T> {
+  async function request<T>(endpoint: 'status' | 'apps' | 'apps/refresh' | 'rules', options?: RequestInit): Promise<T> {
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(REQUEST_TIMEOUT)])
     const response = await fetch(`${HELPER_URL}/v1/${endpoint}`, {
       signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
-      ...(rules === undefined ? {} : {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rules),
-      }),
+      ...options,
     })
     if (!response.ok) {
       const body = await response.json().catch(() => null) as { error?: unknown } | null
@@ -73,8 +76,11 @@ export function useHelper() {
 
   return {
     status: readonly(status), checking: readonly(checking), statusError: readonly(statusError),
-    getApps: () => request<HelperApp[]>('apps'),
+    getApps: () => request<HelperAppsSnapshot>('apps'),
+    refreshApps: () => request<HelperAppsSnapshot>('apps/refresh', { method: 'POST' }),
     getRules: () => request<AppLayerRule[]>('rules'),
-    putRules: (rules: readonly AppLayerRule[]) => request<AppLayerRule[]>('rules', rules),
+    putRules: (rules: readonly AppLayerRule[]) => request<AppLayerRule[]>('rules', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rules),
+    }),
   }
 }
