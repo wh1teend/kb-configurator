@@ -43,7 +43,7 @@ watch(layer, index => { if (index !== editing.value) editing.value = undefined }
     <h2 class="mb-2 text-sm font-semibold text-base-content/75">Layers</h2>
     <div class="join join-vertical rounded-box bg-base-content/10">
       <template v-for="(name, index) in names" :key="index">
-        <form v-if="manage && editing === index" class="join-item flex flex-col gap-1 p-1" @submit.prevent="finishRename(index)">
+        <form v-if="manage && editing === index" class="join-item flex flex-col gap-1 border-0 p-1" @submit.prevent="finishRename(index)">
           <input
             ref="nameInput" v-model="draft" type="text" class="input input-xs w-full"
             :aria-label="`Rename layer ${index}`" :aria-describedby="counterId"
