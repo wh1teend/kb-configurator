@@ -4,10 +4,15 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-// Compile the selected QMK target with `qmk compile -kb bastardkb/<target> -km vendor` first.
+// Compile the two right-handed Mini/Nano targets with `-km default` and the rest with `-km vendor`.
 // From configurator: node scripts/gen-vendor-defaults.mjs > app/lib/sim/defaults/vendor.json
 // Set QMK_HOME or OBJCOPY to override the sibling checkout or arm-none-eabi-objcopy.
+const stockTargets = [
+  'charybdis/3x5/splinktegrated_rev1',
+  'charybdis/3x6/splinktegrated_rev1',
+]
 const targets = [
+  ...stockTargets,
   'charybdis/3x5_left/splinktegrated_rev1',
   'charybdis/3x6_left/splinktegrated_rev1',
   'charybdis/4x6/splinktegrated_rev1',
@@ -25,7 +30,8 @@ const temp = mkdtempSync(join(tmpdir(), 'vendor-defaults-'))
 try {
   const variants = []
   for (const target of targets) {
-    const build = resolve(qmkRoot, '.build', `obj_bastardkb_${target.replaceAll('/', '_')}_vendor`)
+    const stock = stockTargets.includes(target)
+    const build = resolve(qmkRoot, '.build', `obj_bastardkb_${target.replaceAll('/', '_')}_${stock ? 'default' : 'vendor'}`)
     const config = readFileSync(join(build, 'src', 'info_config.h'), 'utf8')
     const rows = Number(config.match(/^#\s*define MATRIX_ROWS (\d+)/m)?.[1])
     const cols = Number(config.match(/^#\s*define MATRIX_COLS (\d+)/m)?.[1])

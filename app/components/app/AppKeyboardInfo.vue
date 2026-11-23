@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { variantLabel } from '~/lib/keyboards'
+
 defineProps<{ collapsed: boolean }>()
 const {
   session, modelName, demo, status, handedness, handednessKnown, definitionSource,
@@ -75,7 +77,7 @@ const handednessName = computed(() => handedness.value === 'left' ? 'Left-handed
           @change="setVariant(($event.target as HTMLSelectElement).value)"
         >
           <option v-if="variantNeedsConfirmation" value="" disabled>Select the keyboard’s variant</option>
-          <option v-for="item in variantOptions" :key="item.id" :value="item.id">{{ item.label }}</option>
+          <option v-for="item in variantOptions" :key="item.id" :value="item.id">{{ variantLabel(item) }}</option>
         </select>
         <span class="text-xs font-normal text-base-content/75">
           {{ variantNeedsConfirmation ? 'Confirm the physical variant to enable per-key RGB.' : 'Saved for this USB model.' }}

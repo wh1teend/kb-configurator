@@ -10,7 +10,7 @@ import vendorDefaults from './defaults/vendor.json'
 import { simulateLayerMeta } from './layerMeta'
 import { simulateTextSlots } from './textSlots'
 
-/** Choose the demo by variant, or by product ID for the right-handed default. */
+/** Choose the demo by variant, or by product ID for the original simulator defaults. */
 export type SimulatedDeviceOptions = (
   | { variant: string; productId?: never }
   | { productId: BastardKbProductId; variant?: never }
@@ -43,11 +43,11 @@ export interface SimulatedDevice extends HidDeviceLike {
 }
 
 const ec11Defaults = {
-  'charybdis-3x6': {
+  'charybdis-3x6-ec11': {
     keymap: miniKeymap.map(layer => layer.flat()),
     encoders: [[0xda, 0xd9, 0, 0], [0xa9, 0xaa, 0, 0], [0x012b, 0x032b, 0, 0], [0xdc, 0xdb, 0, 0]],
   },
-  'charybdis-3x5': {
+  'charybdis-3x5-ec11': {
     keymap: nanoKeymap.map(layer => layer.flat()),
     encoders: [[0xda, 0xd9, 0, 0], [1, 1, 0, 0], [0x012b, 0x032b, 0, 0], [0xa9, 0xaa, 0, 0], [0xdc, 0xdb, 0, 0], [1, 1, 0, 0], [1, 1, 0, 0]],
   },
@@ -58,9 +58,10 @@ const pointingTypes = { none: 0, procyon: 1, trackball: 2, cirque: 3 } as const
 /** Simulate an EC11 or vendor firmware's HID handling without a physical keyboard. */
 export function createSimulatedDevice(options: SimulatedDeviceOptions): SimulatedDevice {
   const { pointer = true, argos = true, textSlots: hasTextSlots = argos, layerMeta: hasLayerMeta = argos } = options
+  const legacyEc11 = options.productId === 0x1832 || options.productId === 0x1834
   const variant = options.variant !== undefined
     ? KEYBOARD_VARIANTS.find(board => board.id === options.variant)
-    : KEYBOARD_VARIANTS.find(board => board.productId === options.productId && board.handedness === 'right')
+    : KEYBOARD_VARIANTS.find(board => board.productId === options.productId && board.handedness === 'right' && board.ec11 === legacyEc11)
   if (!variant) throw new Error(`Unknown demo keyboard: ${options.variant ?? options.productId}`)
   const { id, productId, handedness } = variant
   const pointingType = pointingTypes[variant.pointing]
@@ -68,11 +69,10 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const compiled = defaults[id]
   if (!profile || profile.ledCount === undefined || !compiled) throw new Error(`Missing demo firmware data for ${id}`)
   const { rows, cols, ledCount } = profile
-  const encoderCount = (options.encoders ?? (variant.family === 'Dilemma' || argos))
-    ? (compiled.encoders[0]?.length ?? 0) / 2
-    : 0
+  const encodersEnabled = options.encoders ?? !(legacyEc11 && !argos)
+  const encoderCount = encodersEnabled ? (compiled.encoders[0]?.length ?? 0) / 2 : 0
   const encoderStride = encoderCount * 2
-  const layers = argos || productId === 0x1836 || productId === 0x1837 ? 8 : compiled.keymap.length
+  const layers = argos || productId === 0x1836 || productId === 0x1837 ? 8 : Math.max(4, compiled.keymap.length)
   let secureUnlocked = options.secureUnlocked ?? false
   const matrix = new Uint8Array(rows) // All built-in targets fit one byte per row.
   const layerSize = rows * cols

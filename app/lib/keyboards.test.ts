@@ -15,7 +15,7 @@ describe('keyboards', () => {
       rightThumbs: ['3,2', '3,3', '3,0', '7,0', '7,2'],
       leftThumbs: ['3,2', '3,0', '7,0', '7,3', '7,2'],
     },
-  ])('maps all $model matrix keys and the encoder on both handednesses', ({ pid, cols, rightThumbs, leftThumbs }) => {
+  ])('maps all $model switches for both handednesses and the optional EC11', ({ pid, cols, rightThumbs, leftThumbs }) => {
     const fingers = [0, 1, 2].flatMap(row => [
       ...Array.from({ length: cols }, (_, col) => `${row},${col}`),
       ...Array.from({ length: cols }, (_, col) => `${row + 4},${cols - 1 - col}`),
@@ -31,10 +31,12 @@ describe('keyboards', () => {
       expect(thumbKeys(layout).map(k => `${k.row},${k.col}`)).toEqual(thumbs)
       // The left variants preserve the firmware's LAYOUT argument order.
       if (handedness === 'left') expect(positions).toEqual([...fingers, ...thumbs])
-      const enc = layout.keys.filter(k => k.encoder !== undefined)
-      expect(enc.map(k => `${k.row},${k.col}:${k.encoder}`))
-        .toEqual(handedness === 'left' ? [] : [`${rightThumbs[1]}:0`])
+      expect(layout.keys.some(k => k.encoder !== undefined)).toBe(false)
     }
+    const retrofit = variantsFor(pid).find(variant => variant.ec11)!
+    const ec11 = parseLayout(definitionForVariant(retrofit.id))
+    expect(ec11.keys.filter(k => k.encoder !== undefined).map(k => `${k.row},${k.col}:${k.encoder}`))
+      .toEqual([`${rightThumbs[1]}:0`])
   })
 
   it.each([

@@ -5,9 +5,9 @@ import { openSession } from './protocol/session'
 import { createSimulatedDevice } from './sim/device'
 
 describe('keyboard configuration backup', () => {
-  it('restores every writable section on the simulated Mini', async () => {
-    const session = await openSession(createSimulatedDevice({ productId: 0x1834 }))
-    const layout = parseLayout(definitionFor(0x1834)!)
+  it('restores every writable section on an EC11 Mini even with a legacy variant ID', async () => {
+    const session = await openSession(createSimulatedDevice({ variant: 'charybdis-3x6-ec11' }))
+    const layout = parseLayout(definitionForVariant('charybdis-3x6-ec11'))
     const { via, argos, pointer, textSlots, layerMeta } = session
     const text = 'こんにちは 🌍'.repeat(3)
     try {
@@ -23,7 +23,7 @@ describe('keyboard configuration backup', () => {
       await layerMeta!.setName(hiddenLayer, '隠し🔑')
       await layerMeta!.setVisibleCount(3)
       await textSlots!.write(0, text)
-      const original = await exportConfig(session, layout, 'builtin')
+      const original = await exportConfig(session, layout, 'builtin', 'charybdis-3x6')
       const { slotCount, maxLen } = await textSlots!.info()
       const saved = JSON.parse(original).textSlots
       expect(saved).toMatchObject({ slotCount, maxLen })
@@ -82,7 +82,7 @@ describe('keyboard configuration backup', () => {
       expect((await layerMeta!.info()).visibleCount).toBe(3)
       expect(progress[0]).toBe(0)
       expect(progress.at(-1)).toBe(summary.written.length)
-      expect(await exportConfig(session, layout, 'builtin')).toBe(original)
+      expect(await exportConfig(session, layout, 'builtin', 'charybdis-3x6')).toBe(original)
     } finally {
       await session.close()
     }

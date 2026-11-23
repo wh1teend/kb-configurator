@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest'
-import { definitionForVariant, KEYBOARD_VARIANTS } from '../keyboards'
+import { definitionForVariant, KEYBOARD_VARIANTS, parseLayout, resolveConnectedVariant, variantsFor } from '../keyboards'
 import { HidUnsupportedError } from '../protocol/bytes'
 import { openSession } from '../protocol/session'
 import { createSimulatedDevice } from './device'
@@ -7,9 +7,11 @@ import { createSimulatedDevice } from './device'
 // Counts correspond to QMK keyboard.json, vendor config.h, and encoder_map.
 // Argos's LED table stride may be smaller than QMK's RGB Matrix count.
 const variants = [
-  ['charybdis-3x5', 0x1832, 8, 5, 36, 36, 2, 2, 0x14, 0xda],
+  ['charybdis-3x5', 0x1832, 8, 5, 36, 36, 0, 2, 0x14, 0],
+  ['charybdis-3x5-ec11', 0x1832, 8, 5, 36, 36, 2, 2, 0x14, 0xda],
   ['charybdis-3x5-left', 0x1832, 8, 5, 36, 36, 0, 2, 0x14, 0],
-  ['charybdis-3x6', 0x1834, 8, 6, 42, 41, 2, 2, 0xe3, 0xda],
+  ['charybdis-3x6', 0x1834, 8, 6, 42, 41, 0, 2, 0xe3, 0],
+  ['charybdis-3x6-ec11', 0x1834, 8, 6, 42, 41, 2, 2, 0xe3, 0xda],
   ['charybdis-3x6-left', 0x1834, 8, 6, 42, 41, 0, 2, 0xe3, 0],
   ['charybdis-4x6', 0x1833, 10, 6, 58, 56, 0, 2, 0x29, 0],
   ['charybdis-4x6-left', 0x1833, 10, 6, 58, 56, 0, 2, 0x29, 0],
@@ -57,6 +59,42 @@ it.each(variants)('opens and probes %s', async (variant, productId, rows, cols, 
     }
   } finally {
     await close()
+  }
+})
+
+it.each([
+  ['charybdis-3x5', 1, 0, 0x0004, 0x2804],
+  ['charybdis-3x6', 2, 1, 0x001d, 0x431d],
+] as const)('uses the VIA probe to resolve %s and legacy right-handed preferences', async (id, row, col, stockKey, ec11Key) => {
+  const ec11Id = `${id}-ec11`
+  const stock = await openSession(createSimulatedDevice({ variant: id, argos: false }))
+  const retrofit = await openSession(createSimulatedDevice({ variant: ec11Id, argos: false }))
+  try {
+    expect(stock.argos).toBeNull()
+    expect(retrofit.argos).toBeNull()
+    expect(stock.info.encoders).toBe(false)
+    expect(retrofit.info.encoders).toBe(true)
+    expect(await stock.via.getKeycode(0, row, col)).toBe(stockKey)
+    expect(await retrofit.via.getKeycode(0, row, col)).toBe(ec11Key)
+
+    const supported = variantsFor(stock.info.productId)
+    const vanilla = resolveConnectedVariant(supported, stock.info, id)
+    expect(vanilla.candidates.map(variant => variant.id)).toEqual([id, `${id}-left`])
+    expect(vanilla.preferred?.id).toBe(id)
+    expect(resolveConnectedVariant(supported, stock.info, `${id}-left`).preferred?.id).toBe(`${id}-left`)
+    expect(resolveConnectedVariant(supported, stock.info, ec11Id).preferred).toBeUndefined()
+    const detected = resolveConnectedVariant(supported, retrofit.info, id)
+    expect(detected.candidates.map(variant => variant.id)).toEqual([ec11Id])
+    expect(detected.preferred?.id).toBe(ec11Id)
+
+    const standard = parseLayout(definitionForVariant(id))
+    const ec11 = parseLayout(definitionForVariant(ec11Id))
+    expect(standard.keys.some(key => key.encoder !== undefined)).toBe(false)
+    expect(ec11.keys.filter(key => key.encoder !== undefined).map(key => key.encoder)).toEqual([0])
+    expect(standard.keys.map(({ row, col }) => [row, col])).toEqual(ec11.keys.map(({ row, col }) => [row, col]))
+  } finally {
+    await stock.close()
+    await retrofit.close()
   }
 })
 

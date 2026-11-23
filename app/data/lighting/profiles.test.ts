@@ -6,8 +6,10 @@ import { ledIndexAt, rgbEffects } from './profiles'
 
 const keyLedCounts: Record<string, number> = {
   'charybdis-3x5': 35,
+  'charybdis-3x5-ec11': 35,
   'charybdis-3x5-left': 34,
   'charybdis-3x6': 40,
+  'charybdis-3x6-ec11': 40,
   'charybdis-3x6-left': 40,
   'charybdis-4x6': 55,
   'charybdis-4x6-left': 54,

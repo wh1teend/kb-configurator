@@ -30,6 +30,8 @@ export interface KeyboardVariant {
   productId: number
   handedness: Handedness
   pointing: 'trackball' | 'cirque' | 'procyon' | 'none'
+  /** Right-handed Mini/Nano with the EC11 encoder retrofit. */
+  ec11: boolean
 }
 
 interface PointingDevice {
@@ -76,12 +78,25 @@ export interface Layout {
   height: number
 }
 
+function withoutEc11({ ec11Thumbs: _, pointing, ...definition }: typeof mini | typeof nano): KeyboardDefinition {
+  return {
+    ...definition,
+    pointing: { ...pointing, kind: 'trackball' },
+    // The EC11 click is an ordinary matrix key on the standard board.
+    layouts: { keymap: definition.layouts.keymap.map(row =>
+      row.map(item => typeof item === 'string' && item.endsWith('\ne0') ? item.split('\n')[0] : item),
+    ) },
+  }
+}
+
 const definitions = {
   'charybdis-4x6': charybdis,
   'charybdis-4x6-left': charybdisLeft,
-  'charybdis-3x6': mini,
+  'charybdis-3x6': withoutEc11(mini),
+  'charybdis-3x6-ec11': mini,
   'charybdis-3x6-left': miniLeft,
-  'charybdis-3x5': nano,
+  'charybdis-3x5': withoutEc11(nano),
+  'charybdis-3x5-ec11': nano,
   'charybdis-3x5-left': nanoLeft,
   'dilemma-3x5-2': dilemma2,
   'dilemma-3x5-3': dilemma3,
@@ -98,10 +113,35 @@ export const KEYBOARD_VARIANTS: readonly KeyboardVariant[] = Object.entries(defi
   productId: Number(def.productId),
   handedness: id.endsWith('-left') ? 'left' : 'right',
   pointing: def.pointing?.kind ?? 'none',
+  ec11: def.ec11Thumbs !== undefined,
 }))
 
 export function variantsFor(productId: number): KeyboardVariant[] {
   return KEYBOARD_VARIANTS.filter(variant => variant.productId === productId)
+}
+
+/** Display a physical variant within the selected keyboard model. */
+export function variantLabel(variant: KeyboardVariant): string {
+  if (variant.family === 'Charybdis') return `Trackball ${variant.handedness}`
+  return { none: 'Standard', trackball: 'Trackball', cirque: 'Cirque trackpad', procyon: 'Procyon trackpad' }[variant.pointing]
+}
+
+/** Filter manual choices by the firmware probes and resolve any saved preference. */
+export function resolveConnectedVariant(
+  supported: readonly KeyboardVariant[],
+  { encoders, handedness, pointing }: { encoders: boolean; handedness?: Handedness; pointing?: KeyboardVariant['pointing'] },
+  preferredId?: string | null,
+) {
+  const hasEc11 = supported.some(variant => variant.ec11)
+  const candidates = supported.filter(variant =>
+    (!handedness || variant.handedness === handedness) && (!pointing || variant.pointing === pointing)
+    && (!hasEc11 || handedness === 'left' || variant.ec11 === encoders),
+  )
+  // Before the variants split, the unsuffixed ID represented either right-handed layout.
+  const preferred = preferredId ? candidates.find(variant =>
+    variant.id === preferredId || (variant.ec11 && variant.id === `${preferredId}-ec11`),
+  ) : undefined
+  return { candidates, preferred }
 }
 
 export function definitionForVariant(id: string): KeyboardDefinition {

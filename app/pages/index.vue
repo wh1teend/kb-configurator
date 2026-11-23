@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { KEYBOARD_VARIANTS, definitionForVariant, variantsFor } from '~/lib/keyboards'
+import { KEYBOARD_VARIANTS, definitionForVariant, variantLabel, variantsFor } from '~/lib/keyboards'
 
 const { status, error, needsCustomDefinition, webHidAvailable, connect, reconnect, connectDemo } = useKeyboard()
 const opening = ref(false)
@@ -16,18 +16,17 @@ const families = (['Charybdis', 'Dilemma'] as const).map((label) => {
 })
 const variantId = ref('charybdis-3x6')
 const argos = ref(true)
+const ec11 = ref(false)
 const model = computed({
   get: () => KEYBOARD_VARIANTS.find(variant => variant.id === variantId.value)!.productId,
   set: (productId: number) => { variantId.value = variantsFor(productId)[0]!.id },
 })
-const variants = computed(() => variantsFor(model.value))
-const pointingLabels = {
-  none: 'Standard',
-  trackball: 'Trackball',
-  cirque: 'Cirque trackpad',
-  procyon: 'Procyon trackpad',
-}
-const sideLabels = { left: 'Left-handed', right: 'Right-handed' }
+const modelVariants = computed(() => variantsFor(model.value))
+const variants = computed(() => modelVariants.value.filter(variant => !variant.ec11))
+const ec11Variant = computed(() => modelVariants.value.find(variant => variant.ec11 && variant.id === `${variantId.value}-ec11`))
+const demoVariantId = computed(() => (ec11.value && ec11Variant.value ? ec11Variant.value.id : variantId.value))
+
+watch(variantId, () => { ec11.value = false })
 
 watch(status, (value) => {
   if (value === 'connected') void navigateTo('/keymap', { replace: true })
@@ -91,7 +90,7 @@ async function run(action: () => Promise<void>, noKeyboardMessage?: string) {
               Reopen last keyboard
             </button>
           </div>
-          <form class="mt-2 grid gap-2" @submit.prevent="run(() => connectDemo(variantId, { argos }))">
+          <form class="mt-2 grid gap-2" @submit.prevent="run(() => connectDemo(demoVariantId, { argos }))">
             <p class="text-center text-sm text-base-content/75">Or try an example keymap:</p>
             <div class="grid gap-1">
               <label for="example-model" class="text-sm font-semibold">Model</label>
@@ -105,10 +104,14 @@ async function run(action: () => Promise<void>, noKeyboardMessage?: string) {
               <label for="example-variant" class="text-sm font-semibold">Variant</label>
               <select id="example-variant" v-model="variantId" class="select select-sm w-full" :disabled="opening">
                 <option v-for="item in variants" :key="item.id" :value="item.id">
-                  {{ item.family === 'Charybdis' ? sideLabels[item.handedness] : pointingLabels[item.pointing] }}
+                  {{ variantLabel(item) }}
                 </option>
               </select>
             </div>
+            <label v-if="ec11Variant" class="flex min-h-9 cursor-pointer items-center gap-2 text-sm font-semibold">
+              <input v-model="ec11" type="checkbox" class="checkbox checkbox-primary checkbox-sm" :disabled="opening">
+              EC11 encoder
+            </label>
             <label class="flex min-h-9 cursor-pointer items-center gap-2 text-sm font-semibold">
               <input v-model="argos" type="checkbox" class="checkbox checkbox-primary checkbox-sm" :disabled="opening">
               Argos firmware

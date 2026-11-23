@@ -3,7 +3,7 @@ import { BASTARDKB_VENDOR_ID, getGrantedKeyboards, requestKeyboard } from '~/lib
 import { openSession, type KeyboardSession } from '~/lib/protocol/session'
 import { createSimulatedDevice, type SimulatedDevice } from '~/lib/sim/device'
 import { definitionKey } from '~/lib/customDefinitions'
-import { definitionForVariant, parseLayout, variantsFor, type Handedness, type KeyboardDefinition, type KeyboardVariant, type Layout } from '~/lib/keyboards'
+import { definitionForVariant, parseLayout, resolveConnectedVariant, variantsFor, type Handedness, type KeyboardDefinition, type KeyboardVariant, type Layout } from '~/lib/keyboards'
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'desynced' | 'error'
 
@@ -20,8 +20,7 @@ const variantOptions = shallowRef<readonly KeyboardVariant[]>([])
 const modelName = computed(() => {
   const selected = variant.value
   if (!selected || definitionSource.value === 'custom') return definition.value?.name
-  const ec11 = selected.family === 'Charybdis' && (selected.productId === 0x1832 || selected.productId === 0x1834)
-  return ec11 && session.value?.info.encoders ? `${selected.label} · EC11` : selected.label
+  return selected.ec11 ? `${selected.label} · EC11` : selected.label
 })
 const handednessKnown = computed(() => session.value?.info.argos !== undefined)
 const handedness = computed<Handedness>(() => session.value?.info.argos?.pointingSide ?? variant.value?.handedness ?? 'right')
@@ -84,13 +83,14 @@ async function attach(dev: HidDeviceLike, custom?: KeyboardDefinition, demoVaria
     const detectedSide = s.info.argos?.pointingSide
     const unresolvedMax = dev.productId === 0x1837 && s.info.profile?.ledCount === undefined
     const pointer = unresolvedMax ? undefined : pointingTypes[s.info.pointerType ?? 0]
-    const candidates = supported.filter(item =>
-      (!detectedSide || item.handedness === detectedSide) && (!pointer || item.pointing === pointer),
+    const { candidates, preferred } = resolveConnectedVariant(
+      supported,
+      { encoders: s.info.encoders, handedness: detectedSide, pointing: pointer },
+      demoVariantId ? null : preferredVariant(dev),
     )
-    const preferredId = !demoVariantId && candidates.length > 1 ? preferredVariant(dev) : null
     const explicit = demoVariantId
       ? supported.find(item => item.id === demoVariantId)
-      : candidates.find(item => item.id === preferredId)
+      : preferred
     const selected = explicit ?? candidates[0]
     const def = custom ?? (selected && definitionForVariant(selected.id))
     if (!def) {

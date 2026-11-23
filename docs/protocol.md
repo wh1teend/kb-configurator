@@ -12,14 +12,14 @@ This describes the local QMK and community-module sources used for BastardKB Cha
 
 | BastardKB model | PID | Matrix | QMK LEDs | Argos stride | VIA encoder slots in the demo |
 |---|---|---|---:|---:|---:|
-| Charybdis Nano | `1832` | 8×5 | 36 | 36 | 2 EC11 / 0 left |
+| Charybdis Nano | `1832` | 8×5 | 36 | 36 | 2 EC11 / 0 standard |
 | Charybdis | `1833` | 10×6 | 58 | 56 | 0 |
-| Charybdis Mini | `1834` | 8×6 | 42 | 41 | 2 EC11 / 0 left |
+| Charybdis Mini | `1834` | 8×6 | 42 | 41 | 2 EC11 / 0 standard |
 | Dilemma 3x5+2 | `1835` | 8×5 | 0 | no lighting | 0 |
 | Dilemma 3x5+3, Cirque / Procyon / trackball | `1836` | 8×5 | 72 | 72 | 2 |
 | Dilemma Max, Cirque / Procyon | `1837` | 10×6 | 104 | 102 / 104 | 2 |
 
-Matrix dimensions and QMK LED counts come from the corresponding `keyboards/bastardkb` `keyboard.json`/`info.json`; the Argos stride comes from `RGBLIGHT_LED_COUNT` in the userspace `vendor` or `ec11` keymap. The Dilemma 3x5+2 reserves RGB storage but has neither RGB driver enabled. The Dilemma Max builds share a PID: Argos device type `01` identifies the Procyon stride and `03` the Cirque stride. If neither is reported, the app blocks per-LED reads and writes until the user explicitly chooses a variant. VIA does not identify variants or count encoders; the app probes encoder mapping support and chooses physical geometry separately. The simulator uses the real compiled vendor default maps for the expanded variants and preserves the right-handed Mini/Nano EC11 defaults. Regenerate vendor fixtures using `scripts/gen-vendor-defaults.mjs`.
+Matrix dimensions and QMK LED counts come from the corresponding `keyboards/bastardkb` `keyboard.json`/`info.json`; the Argos stride comes from `RGBLIGHT_LED_COUNT` in the userspace `vendor` or `ec11` keymap. The Dilemma 3x5+2 reserves RGB storage but has neither RGB driver enabled. The Dilemma Max builds share a PID: Argos device type `01` identifies the Procyon stride and `03` the Cirque stride. If neither is reported, the app blocks per-LED reads and writes until the user explicitly chooses a variant. VIA does not identify variants or count encoders; the app probes encoder mapping support to distinguish a connected EC11 Mini/Nano from the standard versions. The simulator uses compiled stock QMK maps for the standard right-handed Mini/Nano, vendor defaults for the other models, and the EC11 firmware maps when the demo's EC11 checkbox is checked. Regenerate the stock and vendor fixtures using `scripts/gen-vendor-defaults.mjs`.
 
 ## VIA (protocol 000D)
 
