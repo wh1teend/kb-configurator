@@ -15,23 +15,44 @@ use std::{
 use anyhow::{Context, Result};
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 use serde::Deserialize;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 
-use crate::{Event, report::{REPORT_SIZE, Reports}};
+use crate::{
+    Event, api,
+    host_layers::{self, Command, Reply},
+    layers::{self, Keyboard, Layers, NO_LAYER, Rule},
+    report::{REPORT_SIZE, Reports},
+};
 
 const DEFAULT_VENDOR: u16 = 0xA8F8;
 const USAGE_PAGE: u16 = 0xFF60;
 const USAGE: u16 = 0x61;
 const RESCAN: Duration = Duration::from_secs(2);
 
-#[derive(Default, Deserialize)]
+#[derive(Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     devices: Vec<ExtraDevice>,
+    pub api_port: u16,
+    pub allowed_origins: Vec<String>,
+    pub app_layers: Vec<Rule>,
     #[cfg(target_os = "linux")]
     pub input_backend: crate::input::Backend,
 }
 
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            devices: Vec::new(),
+            api_port: api::DEFAULT_PORT,
+            allowed_origins: api::default_origins(),
+            app_layers: Vec::new(),
+            #[cfg(target_os = "linux")]
+            input_backend: Default::default(),
+        }
+    }
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ExtraDevice {
@@ -46,7 +67,11 @@ impl Config {
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             Err(err) => return Err(err).with_context(|| format!("reading {}", path.display())),
         };
-        toml::from_str(&contents).with_context(|| format!("parsing {}", path.display()))
+        let mut config: Self = toml::from_str(&contents)
+            .with_context(|| format!("parsing {}", path.display()))?;
+        layers::validate(&mut config.app_layers)
+            .with_context(|| format!("validating app_layers in {}", path.display()))?;
+        Ok(config)
     }
 
     fn accepts(&self, device: &DeviceInfo) -> bool {
@@ -67,6 +92,7 @@ pub struct Watch {
 impl Watch {
     pub fn start(
         config: Config,
+        layers: Option<Arc<Layers>>,
         texts: SyncSender<String>,
         notify: impl Fn(Event) + Send + Sync + 'static,
     ) -> Result<Self> {
@@ -75,7 +101,7 @@ impl Watch {
         let watch_stop = Arc::clone(&stop);
         let thread = thread::Builder::new()
             .name("hid-discovery".into())
-            .spawn(move || watch(api, &config, &watch_stop, texts, Arc::new(notify)))
+            .spawn(move || watch(api, &config, &watch_stop, texts, layers.as_ref(), Arc::new(notify)))
             .context("starting HID discovery thread")?;
         Ok(Self { stop, thread: Some(thread) })
     }
@@ -103,6 +129,7 @@ fn watch(
     config: &Config,
     stop: &AtomicBool,
     texts: SyncSender<String>,
+    layers: Option<&Arc<Layers>>,
     notify: Arc<impl Fn(Event) + Send + Sync + 'static>,
 ) {
     let mut readers: HashMap<CString, Reader> = HashMap::new();
@@ -140,7 +167,22 @@ fn watch(
                 let new_reader = device
                     .open_device(&api)
                     .context("opening shared HID interface")
-                    .and_then(|handle| start_reader(handle, texts.clone(), Arc::clone(&notify)));
+                    .and_then(|handle| {
+                        let app_layers = layers.map(|layers| {
+                            let name = device.product_string().map_or_else(
+                                || format!("Keyboard {:04x}:{:04x}", device.vendor_id(), device.product_id()),
+                                str::to_owned,
+                            );
+                            KeyboardRegistration {
+                                layers: Arc::clone(layers),
+                                path: device.path().to_owned(),
+                                keyboard: Keyboard {
+                                    vid: device.vendor_id(), pid: device.product_id(), name, host_layers: false,
+                                },
+                            }
+                        });
+                        start_reader(handle, texts.clone(), app_layers, Arc::clone(&notify))
+                    });
                 match new_reader {
                     Ok(reader) => {
                         failed.remove(device.path());
@@ -173,9 +215,27 @@ fn watch(
     }
 }
 
+struct KeyboardRegistration {
+    layers: Arc<Layers>,
+    path: CString,
+    keyboard: Keyboard,
+}
+
+struct ConnectedKeyboard {
+    layers: Arc<Layers>,
+    path: CString,
+}
+
+impl Drop for ConnectedKeyboard {
+    fn drop(&mut self) {
+        self.layers.remove_keyboard(&self.path);
+    }
+}
+
 fn start_reader(
     device: HidDevice,
     texts: SyncSender<String>,
+    app_layers: Option<KeyboardRegistration>,
     notify: Arc<impl Fn(Event) + Send + Sync + 'static>,
 ) -> Result<Reader> {
     let stop = Arc::new(AtomicBool::new(false));
@@ -186,31 +246,78 @@ fn start_reader(
             let mut reports = Reports::default();
             let mut bytes = [0; REPORT_SIZE + 1];
             let mut full = false;
+            let keyboard = app_layers.map(|registration| {
+                registration.layers.keyboard(registration.path.clone(), registration.keyboard);
+                ConnectedKeyboard { layers: registration.layers, path: registration.path }
+            });
+            let mut read = |bytes: &mut [u8], timeout| {
+                let size = device.read_timeout(bytes, timeout)?;
+                if let Some(text) = reports.push(&bytes[..size], Instant::now()) {
+                    match texts.try_send(text.to_owned()) {
+                        Ok(()) => {
+                            full = false;
+                            notify(Event::Input);
+                        }
+                        Err(TrySendError::Full(_)) => {
+                            if !full {
+                                warn!("input queue full; dropping HID text");
+                                full = true;
+                            }
+                        }
+                        Err(TrySendError::Disconnected(_)) => {}
+                    }
+                }
+                Ok(size)
+            };
+            let max = match keyboard.as_ref() {
+                Some(keyboard) => match Command::Info.exchange(&device, &mut read) {
+                    Ok(Some(Reply::Supported { max })) => {
+                        keyboard.layers.set_supported(&keyboard.path);
+                        Some(max)
+                    }
+                    Ok(_) => None,
+                    Err(err) => {
+                        debug!(%err, "could not probe keyboard for app layers");
+                        None
+                    }
+                },
+                None => None,
+            };
+            let mut last_request = None;
+            let mut failed = false;
             while !reader_stop.load(Relaxed) {
-                match device.read_timeout(&mut bytes, 100) {
-                    Ok(0) => {}
-                    Ok(size) => {
-                        if let Some(text) = reports.push(&bytes[..size], Instant::now()) {
-                            match texts.try_send(text.to_owned()) {
-                                Ok(()) => {
-                                    full = false;
-                                    notify(Event::Input);
+                if let (Some(keyboard), Some(max)) = (&keyboard, max) {
+                    let desired = keyboard.layers.requested();
+                    if last_request != Some(desired) {
+                        last_request = Some(desired);
+                        let layer = host_layers::for_keyboard(desired as u8, max);
+                        match Command::Set(layer).exchange(&device, &mut read) {
+                            Ok(Some(Reply::Applied)) => {}
+                            Ok(Some(Reply::Rejected)) if layer != NO_LAYER => {
+                                debug!(layer, "keyboard rejected app layer; clearing its previous app layer");
+                                if let Err(err) = Command::Set(NO_LAYER).write(&device) {
+                                    warn!(%err, "clearing rejected app layer failed");
                                 }
-                                Err(TrySendError::Full(_)) => {
-                                    if !full {
-                                        warn!("input queue full; dropping HID text");
-                                        full = true;
-                                    }
-                                }
-                                Err(TrySendError::Disconnected(_)) => break,
+                            }
+                            Ok(_) => warn!(layer, "keyboard did not acknowledge app layer"),
+                            Err(err) => {
+                                warn!(%err, "sending app layer failed");
+                                failed = true;
+                                break;
                             }
                         }
                     }
-                    Err(err) => {
-                        info!(%err, "HID read ended; discovery will reopen the keyboard if present");
-                        break;
-                    }
                 }
+                if let Err(err) = read(&mut bytes, 50) {
+                    info!(%err, "HID read ended; discovery will reopen the keyboard if present");
+                    failed = true;
+                    break;
+                }
+            }
+            if max.is_some() && !failed
+                && let Err(err) = Command::Set(NO_LAYER).write(&device)
+            {
+                debug!(%err, "could not clear app layer on keyboard close");
             }
         })
         .context("starting HID reader thread")?;

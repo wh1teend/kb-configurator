@@ -1,0 +1,127 @@
+use std::time::{Duration, Instant};
+
+use hidapi::{HidDevice, HidError, HidResult};
+
+use crate::{layers::NO_LAYER, report::REPORT_SIZE};
+
+const WAIT: Duration = Duration::from_millis(200);
+const GET: u8 = 0x08;
+const SET: u8 = 0x07;
+const INFO: u8 = 0x74;
+const HOST_LAYER: u8 = 0x77;
+
+#[derive(Clone, Copy)]
+pub enum Command {
+    Info,
+    Set(u8),
+}
+
+impl Command {
+    fn packet(self) -> [u8; REPORT_SIZE + 1] {
+        let mut packet = [0; REPORT_SIZE + 1];
+        // HIDAPI writes include an initial report ID (zero for this unnumbered QMK interface).
+        match self {
+            Self::Info => packet[1..4].copy_from_slice(&[GET, 0, INFO]),
+            Self::Set(layer) => packet[1..5].copy_from_slice(&[SET, 0, HOST_LAYER, layer]),
+        }
+        packet
+    }
+
+    fn reply(self, report: &[u8]) -> Option<Reply> {
+        if report.len() != REPORT_SIZE || report[1] != 0 {
+            return None;
+        }
+        match self {
+            Self::Info if report[2] == INFO => match report[0] {
+                GET if report[3] >= 2 && report[4] >= 1 && (1..=report[4]).contains(&report[5]) => {
+                    Some(Reply::Supported { max: report[4] })
+                }
+                GET | 0xFF => Some(Reply::Unsupported),
+                _ => None,
+            },
+            Self::Set(layer) if report[2] == HOST_LAYER && report[3] == layer => match report[0] {
+                SET => Some(Reply::Applied),
+                0xFF => Some(Reply::Rejected),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn write(self, device: &HidDevice) -> HidResult<()> {
+        let packet = self.packet();
+        let written = device.write(&packet)?;
+        // windows-native reports zero when overlapped I/O completes synchronously.
+        if written == packet.len() || (cfg!(windows) && written == 0) {
+            Ok(())
+        } else {
+            Err(HidError::HidApiError { message: format!("short HID write: {written} bytes") })
+        }
+    }
+
+    pub fn exchange(
+        self,
+        device: &HidDevice,
+        read: &mut impl FnMut(&mut [u8], i32) -> HidResult<usize>,
+    ) -> HidResult<Option<Reply>> {
+        self.write(device)?;
+        let deadline = Instant::now() + WAIT;
+        let mut report = [0; REPORT_SIZE + 1];
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() { return Ok(None); }
+            let size = read(&mut report, remaining.as_millis().max(1) as i32)?;
+            if let Some(reply) = self.reply(&report[..size]) { return Ok(Some(reply)); }
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reply {
+    Supported { max: u8 },
+    Unsupported,
+    Applied,
+    Rejected,
+}
+
+pub fn for_keyboard(request: u8, max: u8) -> u8 {
+    if request < max { request } else { NO_LAYER }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_layer_requests_use_the_via_channel_and_zero_report_id() {
+        assert_eq!(&Command::Info.packet()[..5], &[0, 8, 0, 0x74, 0]);
+        assert_eq!(&Command::Set(3).packet()[..5], &[0, 7, 0, 0x77, 3]);
+        assert_eq!(&Command::Set(NO_LAYER).packet()[..5], &[0, 7, 0, 0x77, 0xFF]);
+        assert!(Command::Set(3).packet()[5..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn requires_a_valid_v2_info_and_ignores_unrelated_reports() {
+        let mut info = [0; REPORT_SIZE];
+        info[..7].copy_from_slice(&[8, 0, 0x74, 1, 8, 6, 16]);
+        assert_eq!(Command::Info.reply(&info), Some(Reply::Unsupported));
+        info[3] = 2;
+        assert_eq!(Command::Info.reply(&info), Some(Reply::Supported { max: 8 }));
+        info[5] = 9;
+        assert_eq!(Command::Info.reply(&info), Some(Reply::Unsupported));
+        info[0] = 0xA7;
+        assert_eq!(Command::Info.reply(&info), None);
+    }
+
+    #[test]
+    fn set_matches_layer_byte_and_handles_rejection() {
+        let mut echo = [0; REPORT_SIZE];
+        echo[..4].copy_from_slice(&[7, 0, 0x77, 3]);
+        assert_eq!(Command::Set(3).reply(&echo), Some(Reply::Applied));
+        assert_eq!(Command::Set(4).reply(&echo), None);
+        echo[0] = 0xFF;
+        assert_eq!(Command::Set(3).reply(&echo), Some(Reply::Rejected));
+        assert_eq!(for_keyboard(8, 8), NO_LAYER);
+        assert_eq!(for_keyboard(7, 8), 7);
+    }
+}

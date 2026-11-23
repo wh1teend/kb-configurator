@@ -1,7 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod api;
+mod apps;
 mod devices;
+mod host_layers;
 mod input;
+mod layers;
 mod login;
 mod report;
 mod tray;
@@ -13,8 +17,9 @@ use std::{
     io::{self, Write},
     path::PathBuf,
     process::ExitCode,
-    sync::mpsc::{channel, sync_channel},
+    sync::{Arc, mpsc::{RecvTimeoutError, channel, sync_channel}},
 };
+use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use directories::BaseDirs;
@@ -117,24 +122,50 @@ fn run(mode: Mode) -> Result<()> {
             .context("installing the log subscriber")?;
     }
 
-    let config = devices::Config::read(&config_path)?;
+    let mut config = devices::Config::read(&config_path)?;
+    let layers = (mode != Mode::Print).then(|| {
+        Arc::new(layers::Layers::new(config_path, std::mem::take(&mut config.app_layers)))
+    });
+    let _api = if let Some(layers) = &layers {
+        Some(api::Server::start(config.api_port, std::mem::take(&mut config.allowed_origins), Arc::clone(layers))?)
+    } else {
+        None
+    };
     let (text_tx, text_rx) = sync_channel(64);
-    if mode == Mode::Tray {
-        return tray::run(config, log_dir, text_tx, text_rx);
+    if let (Mode::Tray, Some(layers)) = (mode, &layers) {
+        return tray::run(config, Arc::clone(layers), log_dir, text_tx, text_rx);
     }
 
     let mut input = (mode == Mode::Headless).then(|| input::TextInput::new(&config));
+    let mut apps = layers.as_ref().map(|_| apps::Poller::new());
+    let mut next_poll = Instant::now();
     let (tx, rx) = channel();
     let quit = tx.clone();
     ctrlc::set_handler(move || {
         let _ = quit.send(Event::Quit);
     })
     .context("installing the shutdown handler")?;
-    let _watcher = devices::Watch::start(config, text_tx, move |event| {
+    let _watcher = devices::Watch::start(config, layers.clone(), text_tx, move |event| {
         let _ = tx.send(event);
     })?;
 
-    for event in rx {
+    loop {
+        let event = if let Some((apps, layers)) = apps.as_mut().zip(layers.as_ref()) {
+            let now = Instant::now();
+            if now >= next_poll {
+                #[cfg(target_os = "macos")]
+                apps::pump_headless_run_loop();
+                apps.poll(layers);
+                next_poll = Instant::now() + apps::POLL;
+            }
+            match rx.recv_timeout(next_poll.saturating_duration_since(Instant::now())) {
+                Ok(event) => event,
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => bail!("HID event channel closed"),
+            }
+        } else {
+            rx.recv().context("HID event channel closed")?
+        };
         match event {
             Event::Input => {
                 let text = text_rx.try_recv().context("missing queued HID text")?;
@@ -154,5 +185,4 @@ fn run(mode: Mode) -> Result<()> {
             Event::Connected(_) | Event::Menu(_) => {}
         }
     }
-    bail!("HID event channel closed")
 }

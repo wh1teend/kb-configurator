@@ -43,11 +43,11 @@ If you configure other VID/PID pairs, add one rule per pair with both `ATTRS{idV
 
 ## Tray and CLI
 
-The tray displays the connected keyboard count, **Pause / Resume**, **Start at login**, **Open log folder**, and **Quit**. Pausing discards slot presses rather than queueing them for later. The helper rescans about every two seconds and shares the raw HID device with VIA and the Configurator rather than claiming exclusive access.
+The tray displays the connected keyboard count, foreground app and its matching layer rule, **Per-app layers**, **Pause / Resume**, **Start at login**, **Open log folder**, and **Quit**. Pausing discards slot presses and clears the keyboard's active app layer. Disabling **Per-app layers** also clears the app layer but leaves text typing enabled. The helper rescans about every two seconds and shares the raw HID device with VIA and the Configurator rather than claiming exclusive access.
 
 ```sh
-text-slots-helper --headless  # type without a tray; needs a desktop session to type
-text-slots-helper --print     # print slot text to stdout; no typing, tray, or Accessibility prompt
+text-slots-helper --headless  # type and switch app layers without a tray; run in a desktop session
+text-slots-helper --print     # print slot text; no typing, HID writes, app tracking, API, or tray
 ```
 
 Diagnostics go to stderr in these modes as well as to rotating log files. `--print` is useful without a graphical session. Press Ctrl+C to stop either command. On Windows, run the release GUI-subsystem executable from a console with `Start-Process -Wait -NoNewWindow .\text-slots-helper.exe -ArgumentList '--print'` in PowerShell, so it can attach to the existing console. Treat connected keyboards as trusted: any matching raw HID interface can send text to the focused application. Test in a text editor before using a new slot in a terminal or a form. Some applications or protected fields reject simulated input. The typing backend does not support NUL characters.
@@ -69,5 +69,29 @@ pid = 0x1234
 ```
 
 On Linux, add `input_backend = "x11"` or `input_backend = "wayland"` at the top of the file (before `[[devices]]`) to force one backend. The default `"auto"` chooses based on the desktop session and enables the Wayland-to-XWayland fallback.
+
+## Per-app layers
+
+Run the helper normally or with `--headless`, connect a keyboard with layer metadata protocol v2 or newer, then open **Apps** in the Charybdis Configurator. The helper checks the foreground app about four times a second and refreshes the running app list every two seconds. Each app can overlay one layer until it loses focus. Apps without a rule leave no overlay. Rules use macOS bundle IDs or lowercase executable filenames (including `.exe` on Windows); the optional `name` is a label.
+
+You can also edit the configuration directly. Put `api_port` and `allowed_origins` before any `[[app_layers]]` or `[[devices]]` table. Restart the helper after editing the file.
+
+```toml
+api_port = 47613
+allowed_origins = ["http://localhost:3017", "http://127.0.0.1:3017"]
+
+[[app_layers]]
+app = "com.apple.TextEdit"
+name = "TextEdit"
+layer = 3
+```
+
+On Linux the app tracker requires an X11 session and a window manager with EWMH active-window and client-list support. App tracking is unavailable on Wayland, even if text typing works there.
+
+### Local API
+
+The helper listens on `127.0.0.1:47613` by default. Keep the default port when using the configurator. `GET /v1/status` returns the foreground app, pause state, and connected keyboards with their `hostLayers` support flag. `GET /v1/apps` and `GET /v1/rules` return arrays. `PUT /v1/rules` accepts a JSON array of `{ "app": "id", "name": "Label", "layer": 3 }` entries and replaces the full list in `config.toml`; use `[]` to clear it. The limit is 256 rules and 64 KiB per request. A keyboard only applies valid visible layers; a rule outside its layer range leaves no overlay.
+
+Requests with an `Origin` must match `allowed_origins` exactly, including scheme and port, with no trailing slash. Configuring this list replaces the defaults; only add web origins you trust to see your running apps and change keyboard rules. Local commands such as `curl` may call the API without an `Origin`.
 
 VIA and Argos may take an unsolicited Text Slots report as a command reply if you press a slot key during a request. Avoid slot presses while those apps are reading or saving settings. The Charybdis Configurator recognizes and routes these reports separately.

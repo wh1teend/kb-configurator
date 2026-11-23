@@ -6,11 +6,16 @@ description = "Type Unicode text sent by QMK Text Slots keyboards"
 
 [dependencies]
 anyhow = "=1.0.105"
+axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 ctrlc = { version = "=3.5.3", features = ["termination"] }
 directories = "=6.0.0"
 open = "=5.4.5"
 serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tempfile = "=3.27.0"
+tokio = { version = "=1.54.1", features = ["net", "rt", "sync", "time"] }
 toml = { version = "=1.2.2", default-features = false, features = ["parse", "serde"] }
+toml_edit = { version = "=0.25.20", default-features = false, features = ["parse", "display"] }
 tracing = "=0.1.44"
 tracing-appender = "=0.2.5"
 tracing-subscriber = "=0.3.23"
@@ -18,11 +23,14 @@ tracing-subscriber = "=0.3.23"
 [target.'cfg(target_os = "macos")'.dependencies]
 hidapi = { version = "=2.6.7", default-features = false, features = ["macos-shared-device"] }
 macos-accessibility-client = "=0.0.2"
+objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["NSRunningApplication", "NSWorkspace"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["NSArray", "NSDate", "NSObjCRuntime", "NSRunLoop", "NSString", "NSURL"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 auto-launch = "=0.6.0"
 hidapi = { version = "=2.6.7", default-features = false, features = ["windows-native"] }
-windows-sys = { version = "=0.61.2", features = ["Win32_System_Console"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Console", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 enigo = { version = "=0.6.1", default-features = false }
