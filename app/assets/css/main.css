@@ -2,7 +2,7 @@
 @import "@fontsource-variable/dm-sans";
 
 @plugin "daisyui" {
-  themes: all;
+  themes: dim --default;
 }
 
 @theme {

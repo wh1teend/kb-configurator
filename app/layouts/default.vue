@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import AppConfirm from '~/components/app/AppConfirm.vue'
 import AppSidebar from '~/components/app/AppSidebar.vue'
-import AppThemeSelect from '~/components/app/AppThemeSelect.vue'
 import AppToasts from '~/components/app/AppToasts.vue'
 
 const { session, status, recover, handednessKnown } = useKeyboard()
@@ -37,12 +36,9 @@ async function reconnectKeyboard() {
     <AppSidebar v-if="session || recovering" :recovering="recovering" />
 
     <main class="relative flex min-w-0 flex-1 flex-col">
-      <div v-if="!session && !recovering" class="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-center justify-end gap-3 px-4 pt-3">
-        <div v-if="onConnectPage" class="mr-auto">
-          <p class="text-lg leading-tight font-bold">Charybdis</p>
-          <p class="mt-0.5 text-xs text-base-content/75">Configurator</p>
-        </div>
-        <AppThemeSelect class="pointer-events-auto shrink-0" />
+      <div v-if="!session && !recovering && onConnectPage" class="absolute inset-x-0 top-0 z-10 px-4 pt-3">
+        <p class="text-lg leading-tight font-bold">Charybdis</p>
+        <p class="mt-0.5 text-xs text-base-content/75">Configurator</p>
       </div>
 
       <div class="flex-1" :class="{ 'px-4 pt-3 pb-4': !onConnectPage }">

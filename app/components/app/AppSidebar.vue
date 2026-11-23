@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import AppKeyboardInfo from './AppKeyboardInfo.vue'
-import AppThemeSelect from './AppThemeSelect.vue'
 
 const props = defineProps<{ recovering: boolean }>()
 const { session, definition, disconnect } = useKeyboard()
@@ -90,19 +89,7 @@ async function disconnectKeyboard() {
       </template>
     </nav>
 
-    <footer
-      class="grid shrink-0 items-center gap-1 border-t border-base-content/10 p-2"
-      :class="collapsed ? 'justify-items-center' : 'grid-cols-[minmax(0,1fr)_auto]'"
-    >
-      <template v-if="collapsed">
-        <button type="button" class="btn btn-ghost btn-sm btn-square" popovertarget="sidebar-theme" aria-label="Theme" title="Theme">
-          <Icon name="lucide:palette" class="size-4" aria-hidden="true" />
-        </button>
-        <div id="sidebar-theme" popover class="fixed inset-auto bottom-9 left-16 m-0 w-40 rounded-box border border-base-content/10 bg-base-200 p-2 text-base-content shadow-md">
-          <AppThemeSelect compact />
-        </div>
-      </template>
-      <AppThemeSelect v-else compact />
+    <footer class="flex shrink-0 border-t border-base-content/10 p-2" :class="{ 'justify-center': collapsed }">
       <button
         type="button"
         class="btn btn-ghost btn-sm px-2"

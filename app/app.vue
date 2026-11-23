@@ -1,6 +1,5 @@
 <script setup lang="ts">
-const { theme } = useTheme()
-useHead(() => ({ htmlAttrs: { 'data-theme': theme.value } }))
+useHead({ htmlAttrs: { 'data-theme': 'dim' } })
 </script>
 
 <template>

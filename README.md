@@ -4,7 +4,7 @@ Local web configurator for BastardKB Charybdis Mini (3x6) and Nano (3x5) running
 the `ec11` QMK keymaps from `../qmk_userspace` (VIA + BastardKB `argos` and
 `bk_pointing_device` modules, EC11 encoder on the left half). It talks to the
 keyboard over WebHID, so it needs Chrome or Edge. The UI follows BastardKB's
-Argos (daisyUI themes, DM Sans).
+Argos (daisyUI `dim` theme, DM Sans).
 
 Pages: Keymap (layers, keycode picker with keyboard languages, encoder
 press/CCW/CW per layer), Combos, Macros, Keyboard settings (trackball modes,
