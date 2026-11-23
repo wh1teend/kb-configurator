@@ -1,8 +1,9 @@
 import { LAYER_NAME_MAX_BYTES } from '../protocol/layerMeta'
 
-/** Model the firmware's immediately persisted layer count and name records. */
+/** Model the firmware's persisted layer count and names plus the RAM-only host layer (version 2). */
 export function simulateLayerMeta(maxLayers: number): (report: Uint8Array<ArrayBuffer>) => boolean {
   let visibleCount = maxLayers
+  let hostLayer = 0xFF
   const names = Array.from({ length: maxLayers }, () => new Uint8Array(0))
 
   return (report) => {
@@ -10,7 +11,7 @@ export function simulateLayerMeta(maxLayers: number): (report: Uint8Array<ArrayB
     switch (value) {
       case 0x74:
         if (command !== 0x08) return false
-        report.set([1, maxLayers, visibleCount, LAYER_NAME_MAX_BYTES], 3)
+        report.set([2, maxLayers, visibleCount, LAYER_NAME_MAX_BYTES], 3)
         return true
       case 0x75:
         if (index >= maxLayers) return false
@@ -26,6 +27,11 @@ export function simulateLayerMeta(maxLayers: number): (report: Uint8Array<ArrayB
       case 0x76:
         if (command !== 0x07 || index < 1 || index > maxLayers) return false
         visibleCount = index
+        return true
+      case 0x77:
+        if (command === 0x08) report[3] = hostLayer
+        else if (command === 0x07 && (index === 0xFF || index < visibleCount)) hostLayer = index
+        else return false
         return true
       default:
         return false

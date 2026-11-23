@@ -16,6 +16,7 @@ const links = computed(() => {
     { label: 'Combos', to: '/combos', icon: 'lucide:combine', unavailable: argosRequired },
     { label: 'Macros', to: '/macros', icon: 'lucide:align-left' },
     { label: 'Text slots', to: '/text-slots', icon: 'lucide:type', unavailable: textSlotsRequired },
+    { label: 'Apps', to: '/apps', icon: 'lucide:app-window' },
     { label: 'Keyboard settings', to: '/settings', icon: 'lucide:settings' },
     { label: 'RGB configuration', to: '/rgb', icon: 'lucide:palette', unavailable: noRgb },
     { label: 'Key actions', to: '/key-actions', icon: 'lucide:toy-brick', unavailable: argosRequired },

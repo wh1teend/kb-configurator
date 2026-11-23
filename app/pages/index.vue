@@ -105,6 +105,9 @@ async function run(action: () => Promise<void>, noKeyboardMessage?: string) {
       <p class="rounded-box bg-base-300 p-6 text-center text-sm" role="status">
         {{ opening ? 'Status: Opening keyboard…' : 'Status: No keyboard connected.' }}
       </p>
+      <footer class="text-center text-sm text-base-content/75">
+        <NuxtLink to="/apps" class="link link-hover font-semibold">Per-app layers</NuxtLink>
+      </footer>
     </div>
   </section>
 </template>

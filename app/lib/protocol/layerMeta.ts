@@ -1,7 +1,7 @@
 import type { HidTransport } from '../hid/transport'
 import { exchange, uint } from './bytes'
 
-/** Maximum UTF-8 byte length of a layer name in protocol version 1. */
+/** Maximum UTF-8 byte length of a layer name (protocol versions 1 and 2). */
 export const LAYER_NAME_MAX_BYTES = 16
 
 const encoder = new TextEncoder()
@@ -27,7 +27,8 @@ export class LayerMetaClient {
     const maxLayers = data.getUint8(4)
     const visibleCount = data.getUint8(5)
     const nameMax = data.getUint8(6)
-    if (version !== 1 || visibleCount < 1 || visibleCount > maxLayers || nameMax < 1 || nameMax > LAYER_NAME_MAX_BYTES) {
+    // Version 2 only adds the host-layer command; names and count are unchanged.
+    if (version < 1 || visibleCount < 1 || visibleCount > maxLayers || nameMax < 1 || nameMax > LAYER_NAME_MAX_BYTES) {
       throw new Error('Unsupported Layer Metadata protocol or invalid capabilities')
     }
     this.limits = { maxLayers, nameMax }

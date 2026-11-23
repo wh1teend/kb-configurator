@@ -11,7 +11,7 @@ describe('VIA layer metadata', () => {
     const session = await openSession(device)
     const meta = session.layerMeta!
     try {
-      expect(await meta.info()).toEqual({ version: 1, maxLayers: 8, visibleCount: 8, nameMax: 16 })
+      expect(await meta.info()).toEqual({ version: 2, maxLayers: 8, visibleCount: 8, nameMax: 16 })
       expect(await meta.getName(7)).toBe('')
       await session.via.setKeycode(7, 0, 0, 0x1234)
       await session.via.setEncoder(7, 0, false, 0x002b)
