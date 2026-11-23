@@ -3,6 +3,7 @@
 // Encodings follow bastardkb-qmk/quantum/quantum_keycodes.h and keycodes.h.
 
 import spec from '~/data/keycodes_0.0.8.json'
+import { TEXT_SLOT_COUNT, TEXT_SLOT_KEYCODE_BASE } from './protocol/textSlots'
 
 export interface KeycodeEntry {
   code: number
@@ -72,6 +73,12 @@ BKB_POINTER.forEach(([name, label], i) => {
   byCode.set(QK_KB + i, { code: QK_KB + i, name, short: name, label, group: 'pointer' })
   byName.set(name, QK_KB + i)
 })
+for (let slot = 0; slot < TEXT_SLOT_COUNT; slot++) {
+  const code = TEXT_SLOT_KEYCODE_BASE + slot
+  const name = `TS_${slot}`
+  byCode.set(code, { code, name, short: name, label: `Text slot ${slot}`, group: 'text-slots' })
+  byName.set(name, code)
+}
 
 /** Every named keycode (basic, media, mouse, lighting, pointer, …). */
 export const keycodeTable: readonly KeycodeEntry[] = [...byCode.values()].sort((a, b) => a.code - b.code)

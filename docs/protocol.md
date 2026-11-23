@@ -75,7 +75,7 @@ LED lookup is `layer * RGBLIGHT_LED_COUNT + index + offset`, with **no** firmwar
 
 `custom=false` lets the base effect render, `custom=true/on=false` forces black, `custom=true/on=true/passthrough=true` leaves the base effect untouched, otherwise the stored color is rendered with firmware brightness scaling (`argos/argos_rgb.c:94–124`).
 
-Legacy captures/deletion (`90 03`, `90 04`, `90 0F`) are consumed with **no** reply or action in this firmware; no client calls them. Enumerated but unimplemented IDs (`05`, `09`, `0A`, `0B`, `0D`, `16`–`19`) fall through to VIA `FF`. No unsupported term subcommands are sent. VIA `0B` (bootloader jump) is declared but absent from dispatch; no client action. Unrelated VIA keyboard-value commands and non-RGB-matrix channels aren't used.
+Legacy captures/deletion (`90 03`, `90 04`, `90 0F`) are consumed with **no** reply or action in this firmware; no client calls them. Enumerated but unimplemented IDs (`05`, `09`, `0A`, `0B`, `0D`, `16`–`19`) fall through to VIA `FF`. No unsupported term subcommands are sent. VIA `0B` (bootloader jump) is declared but absent from dispatch; no client action. Other VIA commands and channels not listed in this document aren't used.
 
 ## BastardKB pointing device (Argos `90 0C`)
 
@@ -95,3 +95,19 @@ Optional `BK_HAS_POINTING_DEVICE` routes `90 0C` to the pointing module; without
 | Set auto mouse timeout | `90 0C 0A timeout:BE` | echo | 3 |
 
 Mode IDs `0`–`13`: normal, sniping, dragscroll, cursor, brightness, zoom, volume, tab switch, history, custom 1–5. Only custom IDs `9`–`13` fill the directional words or accept custom keys. Do not query other modes: the mode getter indexes `activate_on_layer` without a validity check. DPI step is one byte; other DPI values are LE. Set stores a truncated unsigned step `(dpi - min) / step`, without validating the range; active applied DPI is clamped only later. Use the bounds and step from `getModeInfo`. Device `type`: `0` unknown (no other fields populated), `1` Procyon, `2` trackball, `3` Cirque. Auto mouse writes also apply to the current runtime; EEPROM timeout may read zero before the first set even when QMK currently uses its compile-time timeout. Sources: `bk_pointing_device/bk_pointing_modes.h:27–45`, `bk_pointing_device/bk_pointing_modes.c:88–113,305–339,356–394,414–434`, `bk_pointing_device/bk_pointing_device.c:122–155,165–242,374–395`.
+
+## Text Slots (protocol 1)
+
+The optional `wh1teend/text_slots` module uses VIA custom channel `00` via `via_custom_value_command_kb()` (`quantum/via.c:218–281,412–417`). It is independent of Argos. `FF` from INFO means the session exposes no Text Slots client. All listed fields are bytes.
+
+| Operation | Request bytes | Reply bytes | Header |
+|---|---|---|---:|
+| Get capabilities | `08 00 70` | `08 00 70 version slotCount maxLen` (`01 20 7E`) | 3 |
+| Read slot | `08 00 71 slot offset` | `08 00 71 slot offset totalLen chunk[26]` | 5 |
+| Write slot | `07 00 72 slot offset totalLen chunk[26]` | echo | 5 |
+
+Slots are indexed `0`–`31`, with up to 126 UTF-8 bytes each. READ accepts offsets through the stored length, writes the length in every reply, and zero-pads unused payload bytes. WRITE starts/restarts staging with offset 0; nonzero offsets must refer to the staged slot and length and advance by 26 bytes. The slot continues to expose its old value until the final chunk completes, at which point firmware writes the record once. `offset=0,totalLen=0` clears the slot. Unsupported commands, bad bounds, and out-of-order writes echo with byte 0 replaced by `FF`. The client assembles raw bytes before decoding UTF-8, so a character may span reports. Storage is a 4096-byte QMK user datablock: `54 53 01 20` header followed by 32 records of `[length, utf8[126]]`.
+
+Assign `TS_0`–`TS_31` (`7E40`–`7E5F`) to send slot text on key-down; holding or releasing a key does not send text. Empty slots emit nothing. Each input report is `A7 54 eventId slot totalLen offset chunk[26]`; offsets increase in 26-byte increments, and an 8-bit event ID advances once per nonempty activation. These reports are unsolicited, not replies. A host should reassemble chunks by event ID and discard incomplete events after 500 ms. HID clients that treat the next input report as a reply can be confused if a slot key is pressed while awaiting a command.
+
+The demo supports Text Slots and encoders by default, except in its VIA-only (`argos:false`) configuration. `textSlots` and `encoders` can be overridden independently. Its `pressTextSlot(slot)` hook triggers a slot directly, while `pressKey` recognizes slot assignments on the simulated base layer.

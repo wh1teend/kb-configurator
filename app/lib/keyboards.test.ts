@@ -63,11 +63,14 @@ describe('keyboards', () => {
     }
   })
 
-  it.each([0x1834, 0x1832])('mirrors the thumb arc for left-handed %i', (pid) => {
+  it.each([0x1834, 0x1832])('mirrors the thumb arc and trackball for left-handed %i', (pid) => {
     const right = parseLayout(definitionFor(pid)!)
     const left = parseLayout(definitionFor(pid, 'left')!)
     expect(left.width).toBe(right.width)
     expect(left.height).toBeCloseTo(right.height, 6)
+    expect(right.trackball!.x).toBeGreaterThan(right.width / 2)
+    expect(left.trackball!.x).toBeCloseTo(right.width - right.trackball!.x, 6)
+    expect(left.trackball!.y).toBe(right.trackball!.y)
     const rightThumbs = thumbKeys(right).reverse()
     for (const [index, key] of thumbKeys(left).entries()) {
       const rightKey = rightThumbs[index]!

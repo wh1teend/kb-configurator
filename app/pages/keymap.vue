@@ -115,7 +115,7 @@ async function copyLayer() {
     <div class="flex flex-wrap items-center justify-between gap-2 px-2">
       <p class="text-sm text-base-content/75" aria-live="polite">
         <code v-if="currentCode" class="font-mono">{{ currentCode }}</code>
-        <template v-else>Select a key or encoder slot to edit.</template>
+        <template v-else>{{ session.info.encoders ? 'Select a key or encoder slot to edit.' : 'Select a key to edit.' }}</template>
       </p>
       <form v-if="copyTargets.length" class="join" @submit.prevent="copyLayer">
         <select v-model="copyTarget" class="select select-sm join-item w-auto" aria-label="Copy to layer" :disabled="locked || !data">

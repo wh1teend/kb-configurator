@@ -1,0 +1,68 @@
+import type { KeyboardSession } from '~/lib/protocol/session'
+import type { TextSlotsInfo } from '~/lib/protocol/textSlots'
+
+type SlotCache = {
+  info: TextSlotsInfo | null
+  texts: Map<number, string>
+  loading: boolean
+  error: string
+  saving: number | null
+}
+
+const caches = new WeakMap<KeyboardSession, SlotCache>()
+
+export function useTextSlots() {
+  const { session, status } = useKeyboard()
+  const cache = computed(() => {
+    const current = session.value
+    if (!current?.textSlots || status.value === 'disconnected') return null
+    let state = caches.get(current)
+    if (!state) {
+      state = reactive<SlotCache>({ info: null, texts: new Map(), loading: false, error: '', saving: null })
+      caches.set(current, state)
+    }
+    return state
+  })
+
+  async function load() {
+    const current = session.value
+    const state = cache.value
+    const client = current?.textSlots
+    if (!state || !client || state.loading || status.value !== 'connected') return
+    if (state.info && state.texts.size === state.info.slotCount) return
+    state.loading = true
+    state.error = ''
+    try {
+      const info = state.info ?? await client.info()
+      if (session.value !== current) return
+      state.info = info
+      for (let slot = 0; slot < info.slotCount; slot++) {
+        if (session.value !== current || status.value !== 'connected') return
+        if (!state.texts.has(slot)) state.texts.set(slot, await client.read(slot))
+      }
+    } catch (error) {
+      if (session.value === current) state.error = error instanceof Error ? error.message : String(error)
+    } finally {
+      state.loading = false
+    }
+  }
+
+  async function save(slot: number, text: string) {
+    const current = session.value
+    const state = cache.value
+    const client = current?.textSlots
+    if (!state || !client || state.saving !== null || !state.texts.has(slot) || status.value !== 'connected') {
+      throw new Error('The text slot is not ready to save.')
+    }
+    state.saving = slot
+    try {
+      await client.write(slot, text)
+      // Replace this cached value only after the keyboard acknowledges the write.
+      if (session.value === current) state.texts.set(slot, text)
+    } finally {
+      state.saving = null
+    }
+  }
+
+  return { cache, load, save }
+}

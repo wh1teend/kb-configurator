@@ -1,4 +1,5 @@
 import { basicKeycode, decodeKeycode, hex, lookup, MOD } from './keycodes'
+import { TEXT_SLOT_COUNT, TEXT_SLOT_KEYCODE_BASE } from './protocol/textSlots'
 
 interface Characters {
   base?: string
@@ -52,7 +53,32 @@ function modsBadge(mask: number): string {
   return `${side}.${parts.join('+')}`
 }
 
-export function keyLegend(code: number, language?: KeyboardLanguage, layerNames: readonly string[] = []): KeyLegend {
+export function textSlotIndex(code: number): number | undefined {
+  const index = code - TEXT_SLOT_KEYCODE_BASE
+  return index >= 0 && index < TEXT_SLOT_COUNT ? index : undefined
+}
+
+const graphemes = new Intl.Segmenter()
+
+export function textSlotPreview(text: string, limit = 8): string {
+  const compact = text.trim().replace(/\s+/g, ' ')
+  if (!compact) return text ? 'Whitespace' : ''
+  let count = 0
+  for (const { index } of graphemes.segment(compact)) {
+    if (count++ === limit) return `${compact.slice(0, index)}…`
+  }
+  return compact
+}
+
+export function keyLegend(
+  code: number, language?: KeyboardLanguage, layerNames: readonly string[] = [], slotTexts?: ReadonlyMap<number, string>,
+): KeyLegend {
+  const slot = textSlotIndex(code)
+  if (slot !== undefined) {
+    const text = slotTexts?.get(slot)
+    const id = `TS_${slot}`
+    return { label: text ? textSlotPreview(text) : `TS ${slot}`, title: text ? `${id} · ${text}` : id }
+  }
   const decoded = decodeKeycode(code)
   const basic = basicKeycode(code)
   const chars = basic === undefined ? undefined : (language ?? keyboardLanguages[0])?.keys[basic]

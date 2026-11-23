@@ -118,9 +118,11 @@ describe('keyboard configuration backup', () => {
       const summary = await importConfig(receiver, reordered, json)
       expect(summary.written).toContain('Keymap')
       expect(summary.written).toContain('Macros')
+      expect(summary.skipped).toContain('Encoders')
       expect(await receiver.via.getKeycode(0, 0, 0)).toBe(0x002a)
       const restored = JSON.parse(await exportConfig(receiver, reordered, 'custom'))
       expect(restored).toMatchObject({ handedness: 'unknown', definitionSource: 'custom' })
+      expect(restored.encoders).toBeUndefined()
       expect(restored.layoutFingerprint).toBe(JSON.parse(json).layoutFingerprint)
       expect(restored.macros.bytes).toEqual(JSON.parse(json).macros.bytes.slice(0, restored.macros.bytes.length))
 

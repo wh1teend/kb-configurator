@@ -87,7 +87,7 @@ export async function exportConfig(
     layoutFingerprint: layoutFingerprint(layout),
     layers: await readEach(layerCount, async layer => Array.from(await via.getLayer(layer, rows, cols))),
   }
-  if (info.encoderSupported) {
+  if (info.encoders) {
     data.encoders = await readEach(layerCount, layer => readEach(ENCODER_SLOTS, async index => ({
       ccw: await via.getEncoder(layer, index, false), cw: await via.getEncoder(layer, index, true),
     })))
@@ -198,7 +198,7 @@ export async function importConfig(
     for (const [layer, keys] of layers.entries()) await via.setLayer(layer, rows, cols, keys)
   } })
 
-  if (data.encoders !== undefined && info.encoderSupported) {
+  if (data.encoders !== undefined && info.encoders) {
     const encoders = size(data.encoders, info.layerCount, 'encoder layers').map(layer =>
       size(layer, ENCODER_SLOTS, 'encoder slots').map(encoder => numbers(encoder, ['ccw', 'cw'], WORD, 'encoder')),
     )

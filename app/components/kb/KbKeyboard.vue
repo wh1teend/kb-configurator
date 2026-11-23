@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { keyLegend } from '~/lib/legends'
+import { keyLegend, textSlotIndex } from '~/lib/legends'
 import { layoutKeyCenter, type Layout } from '~/lib/keyboards'
 
 const props = defineProps<{
@@ -14,17 +14,36 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ select: [id: string] }>()
 const { language } = useKeyboardLanguage()
+const { session, handedness } = useKeyboard()
+const { cache, load } = useTextSlots()
+const NuxtLink = resolveComponent('NuxtLink')
+const hasEncoders = computed(() => session.value?.info.encoders === true)
+const hasAssignedTextSlot = computed(() => {
+  for (const code of props.keycodes.values()) {
+    if (textSlotIndex(code) !== undefined) return true
+  }
+  if (hasEncoders.value && props.encoderCodes) {
+    for (const { ccw, cw } of props.encoderCodes.values()) {
+      if (textSlotIndex(ccw) !== undefined || textSlotIndex(cw) !== undefined) return true
+    }
+  }
+  return false
+})
+watch([hasAssignedTextSlot, cache], ([hasSlot, state]) => {
+  if (hasSlot && state) void load()
+}, { immediate: true })
 const directions = [
   { id: 'ccw', short: 'CCW', name: 'Counterclockwise', icon: 'lucide:rotate-ccw' },
   { id: 'cw', short: 'CW', name: 'Clockwise', icon: 'lucide:rotate-cw' },
 ] as const
 
 function legend(code?: number) {
-  return code === undefined ? undefined : keyLegend(code, language.value, props.layerNames)
+  return code === undefined ? undefined : keyLegend(code, language.value, props.layerNames, cache.value?.texts)
 }
 
 const geometry = computed(() => props.layout.keys.map(key => ({
   ...key, ...layoutKeyCenter(key), id: `${key.row},${key.col}`,
+  encoder: hasEncoders.value ? key.encoder : undefined,
 })))
 const keys = computed(() => geometry.value.map(key => {
   const color = props.keyColors?.get(key.id)
@@ -50,7 +69,19 @@ const encoders = computed(() => geometry.value.flatMap(key => {
     }),
   }]
 }))
-const height = computed(() => Math.max(props.layout.height, ...encoders.value.map(key => key.y + slotHeight + 0.02)))
+const contentHeight = computed(() => Math.max(props.layout.height, ...encoders.value.map(key => key.y + slotHeight + 0.02)))
+const trackball = computed(() => {
+  const { width, trackball } = props.layout
+  if (!trackball && !session.value?.pointer) return
+  const diameter = Math.min(1.15, width / 2)
+  return {
+    // VIA layouts without a known center still get a settings shortcut below the keys.
+    x: trackball?.x ?? width * (handedness.value === 'left' ? .25 : .75),
+    y: trackball?.y ?? contentHeight.value + .15 + diameter / 2,
+    diameter,
+  }
+})
+const height = computed(() => Math.max(contentHeight.value, (trackball.value?.y ?? 0) + (trackball.value?.diameter ?? 0) / 2))
 </script>
 
 <template>
@@ -102,6 +133,16 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
           <span class="kb-slot-label" aria-hidden="true">{{ slot.label }}</span>
         </button>
       </div>
+      <component
+        :is="session?.pointer ? NuxtLink : 'span'"
+        v-if="trackball"
+        class="kb-trackball"
+        :to="session?.pointer ? '/settings#trackball-heading' : undefined"
+        :role="session?.pointer ? undefined : 'img'"
+        :aria-label="session?.pointer ? 'Trackball settings' : 'Trackball'"
+        title="Trackball"
+        :style="{ '--x': trackball.x, '--y': trackball.y, '--size': trackball.diameter }"
+      />
     </div>
   </div>
 </template>
@@ -117,7 +158,7 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
   height: calc(var(--layout-height) * var(--unit));
   position: relative;
 }
-.kb-cap, .kb-slot {
+.kb-cap, .kb-slot, .kb-trackball {
   --rim: color-mix(in oklab, var(--color-base-content) 13%, var(--color-base-300));
   border: clamp(1px, calc(var(--unit) * .0484), 3px) solid var(--rim);
   border-radius: clamp(2px, calc(var(--unit) * .097), 6px);
@@ -127,11 +168,13 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
   min-height: 0;
   padding: 0;
 }
-.kb-cap {
+.kb-cap, .kb-trackball {
   position: absolute;
   left: calc(var(--x) * var(--unit));
   top: calc(var(--y) * var(--unit));
   translate: -50% -50%;
+}
+.kb-cap {
   width: calc((var(--w) - .097) * var(--unit));
   height: calc((var(--h) - .097) * var(--unit));
   display: flex;
@@ -146,6 +189,17 @@ const height = computed(() => Math.max(props.layout.height, ...encoders.value.ma
   background: color-mix(in oklab, var(--led-color, var(--color-base-300)) 34%, var(--color-base-300));
 }
 .kb-knob { border-radius: 50%; }
+.kb-trackball {
+  width: calc(var(--size) * var(--unit));
+  height: calc(var(--size) * var(--unit));
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 31%,
+    color-mix(in oklab, var(--color-base-content) 26%, var(--color-base-300)),
+    var(--color-base-300) 68%);
+  box-shadow: inset 0 1px 3px color-mix(in oklab, var(--color-base-content) 16%, transparent);
+}
+a.kb-trackball:hover { border-color: var(--color-primary); }
+a.kb-trackball:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 .kb-cap[data-led-off] { border-style: dashed; }
 .kb-cap:is([data-highlight="primary"], [data-highlight="secondary"], [data-highlight="warning"], [data-highlight="error"]) {
   border-color: var(--highlight);

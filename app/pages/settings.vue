@@ -6,7 +6,7 @@ import { keyLegend } from '~/lib/legends'
 import type { ArgosClient } from '~/lib/protocol/argos'
 import type { PointerClient, PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from '~/lib/protocol/pointer'
 
-const { session, status, definition, layout, definitionSource } = useKeyboard()
+const { session, status, definition, layout, definitionSource, modelName } = useKeyboard()
 const { layerNames, invalidate } = useKeymap()
 const { language } = useKeyboardLanguage()
 const { notify } = useNotify()
@@ -301,7 +301,7 @@ async function upload(event: Event) {
   <div v-if="session" class="mx-auto max-w-[800px] space-y-4 pb-4 text-sm">
     <section class="space-y-2 rounded-box bg-base-200 p-4 sm:p-6">
       <h1 class="text-lg font-bold text-balance">About your keyboard</h1>
-      <p>{{ definition?.name ?? 'Charybdis' }}<template v-if="session.info.argos"> running Argos 0x{{ session.info.argos.protocolVersion.toString(16).padStart(3, '0').toUpperCase() }}</template></p>
+      <p>{{ modelName ?? 'Charybdis' }}<template v-if="session.info.argos"> running Argos 0x{{ session.info.argos.protocolVersion.toString(16).padStart(3, '0').toUpperCase() }}</template></p>
     </section>
 
     <section v-if="session.pointer" class="space-y-3 rounded-box bg-base-200 p-4 sm:p-6" aria-labelledby="trackball-heading">

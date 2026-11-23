@@ -2,6 +2,7 @@
   "name": "Charybdis Nano (3x5) Left-handed",
   "vendorId": "0xA8F8",
   "productId": "0x1832",
+  "trackball": {"x": 3.88, "y": 4.36},
   "matrix": {
     "rows": 8,
     "cols": 5

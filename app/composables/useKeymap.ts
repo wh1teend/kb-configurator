@@ -78,7 +78,7 @@ export function useKeymap() {
       const encoders = new Map<number, EncoderCodes>()
       for (const key of layout.value?.keys ?? []) {
         keys.set(slotId(key.row, key.col), codes[key.row * cols + key.col]!)
-        if (key.encoder !== undefined && s.info.encoderSupported) {
+        if (key.encoder !== undefined && s.info.encoders) {
           encoders.set(key.encoder, {
             ccw: await s.via.getEncoder(layer, key.encoder, false),
             cw: await s.via.getEncoder(layer, key.encoder, true),
@@ -105,6 +105,7 @@ export function useKeymap() {
 
   async function setEncoder(layer: number, index: number, clockwise: boolean, code: number) {
     const s = ensureSession()
+    if (!s.info.encoders) throw new Error('Keyboard does not support encoder mapping')
     await s.via.setEncoder(layer, index, clockwise, code)
     const data = layers.value.get(layer)
     if (!data) return

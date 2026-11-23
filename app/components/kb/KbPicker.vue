@@ -3,7 +3,7 @@ import KbPickerAnsi from './KbPickerAnsi.vue'
 import {
   basicKeycode, decodeKeycode, formatMods, hex, keycodeTable, lookup, MOD, parseKeycode, QK_KB, withLayerTap, withModTap,
 } from '~/lib/keycodes'
-import { keyboardLanguages, keyLegend, pickerLabel } from '~/lib/legends'
+import { keyboardLanguages, keyLegend, pickerLabel, textSlotIndex, textSlotPreview } from '~/lib/legends'
 
 const props = defineProps<{
   layerCount: number
@@ -13,10 +13,11 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ pick: [code: number] }>()
 const { languageId, language } = useKeyboardLanguage()
+const { cache: textSlots, load: loadTextSlots } = useTextSlots()
 
-const categories = ['Basic', 'Modifiers', 'Mod-Tap', 'Lightning', 'Macro', 'Audio', 'Layer keys', 'Mouse keys', 'Others'] as const
+const categories = ['Basic', 'Modifiers', 'Mod-Tap', 'Lightning', 'Macro', 'Text slots', 'Audio', 'Layer keys', 'Mouse keys', 'Others'] as const
 type Category = typeof categories[number]
-type Choice = { code: number; label?: string; text?: string; terms?: string }
+type Choice = { code: number; label?: string; text?: string; terms?: string; preview?: string }
 type Group = { name: string; choices: Choice[]; info?: string; wraps?: boolean }
 const category = ref<Category>('Basic')
 const query = ref('')
@@ -24,6 +25,10 @@ const filter = computed(() => query.value.trim().toLowerCase())
 const advanced = ref('')
 const advancedError = ref('')
 const popoverId = useId()
+
+watch([category, filter, textSlots], ([tab, term, state]) => {
+  if (state && (tab === 'Text slots' || term)) void loadTextSlots()
+})
 
 const layers = computed(() => Array.from({ length: props.layerCount }, (_, index) => props.layerNames?.[index] || ''))
 const hasBasic = computed(() => basicKeycode(props.current) !== undefined)
@@ -90,6 +95,16 @@ const catalog = computed<Record<Category, Group[]>>(() => ({
     { name: 'Others', choices: [...lightingOthers, ...named('rgb').filter(({ code }) => code < 0x782b || code > 0x7834)] },
   ],
   Macro: [{ name: 'Macro', choices: named('macro') }],
+  'Text slots': [{
+    name: 'Text slots', info: 'These keys send stored text to the Text Slots Helper running on your computer.',
+    choices: named('text-slots').flatMap(({ code }) => {
+      const slot = textSlotIndex(code)!
+      const state = textSlots.value
+      if (!state || (state.info && slot >= state.info.slotCount)) return []
+      const terms = state.texts.get(slot)
+      return [{ code, label: `TS_${slot}`, terms, preview: terms ? textSlotPreview(terms, 24) : terms === '' ? 'Empty' : undefined }]
+    }),
+  }],
   Audio: [{ name: 'Audio', choices: named('audio') }],
   'Layer keys': layerFns.map(([fn, title, info]) => ({
     name: `${fn}: ${title}`, info, wraps: fn === 'LT',
@@ -202,6 +217,14 @@ function submitCode() {
       <p v-if="filter && !visibleGroups.length" role="status" class="text-sm text-base-content/75">
         No keycodes match “{{ query }}”. Try a key name or QMK code.
       </p>
+      <div v-if="!filter && category === 'Text slots'" class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <p v-if="!textSlots">Firmware without the text_slots module</p>
+        <template v-else>
+          <NuxtLink to="/text-slots" class="link link-primary">Edit stored text</NuxtLink>
+          <span v-if="textSlots.loading" role="status" class="text-base-content/75">Loading text previews…</span>
+          <span v-else-if="textSlots.error" class="text-error">Could not load text previews.</span>
+        </template>
+      </div>
       <div v-for="(group, index) in visibleGroups" :key="group.name" class="picker-group flex flex-wrap items-center gap-2">
         <div class="inline-flex items-center gap-2">
           <template v-if="group.info">
@@ -217,10 +240,11 @@ function submitCode() {
         </div>
         <button
           v-for="choice in group.choices" :key="choice.code" type="button" class="btn picker-choice"
-          :data-keycode="choice.code" :disabled="disabled" :title="codeText(choice)"
+          :data-keycode="choice.code" :disabled="disabled" :title="choice.terms && textSlotIndex(choice.code) !== undefined ? `${codeText(choice)} · ${choice.terms}` : codeText(choice)"
           @click="emit('pick', choice.code)"
         >
           {{ label(choice) }}
+          <span v-if="choice.preview" class="min-w-0 truncate text-sm text-current/80">{{ choice.preview }}</span>
         </button>
       </div>
     </div>

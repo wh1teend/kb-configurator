@@ -13,7 +13,7 @@ const readError = ref('')
 const lock = computed(() => props.busy || status.value !== 'connected')
 
 const disabledSlots = computed(() => {
-  if (!props.matrixOnly && session.value?.info.encoderSupported) return undefined
+  if (!props.matrixOnly && session.value?.info.encoders) return undefined
   const slots = new Set<string>()
   for (const key of layout.value?.keys ?? []) {
     if (key.encoder === undefined) continue

@@ -72,7 +72,7 @@ describe('Raw HID transport', () => {
   })
 
   it('explicitly sends silent commands and models an unhandled header without desync', async () => {
-    const device = createSimulatedDevice({ productId: 0x1834, encoder: false })
+    const device = createSimulatedDevice({ productId: 0x1834, encoders: false })
     await device.open()
     const transport = new HidTransport(device)
     const unsolicited = vi.fn()
@@ -111,7 +111,7 @@ describe('VIA with simulated EC11 firmware', () => {
     const device = createSimulatedDevice({ productId: 0x1832 })
     const { via, close, info } = await openSession(device)
     const send = vi.spyOn(device, 'sendReport')
-    expect(info.encoderSupported).toBe(true)
+    expect(info.encoders).toBe(true)
     expect(await via.getEncoder(2, 0, false)).toBe(0x032b)
     expect(await via.getEncoder(2, 0, true)).toBe(0x012b)
     expect(await via.getEncoder(1, 0, true)).toBe(1)
@@ -258,13 +258,14 @@ describe('Argos with simulated EC11 firmware', () => {
   })
 
   it('probes absence of each optional feature rather than assuming by USB PID', async () => {
-    const without = await openSession(createSimulatedDevice({ productId: 0x1832, argos: false, encoder: false }))
+    const device = createSimulatedDevice({ productId: 0x1832, argos: false })
+    const send = vi.spyOn(device, 'sendReport')
+    const without = await openSession(device)
     expect(without.info).toMatchObject({
       vendorId: 0xa8f8,
       productId: 0x1832,
       layerCount: 7,
-      encoderCount: 0,
-      encoderSupported: false,
+      encoders: false,
       profile: { rows: 8, cols: 5, ledCount: 36 },
       matrix: { rows: 8, cols: 5 },
     })
@@ -272,6 +273,8 @@ describe('Argos with simulated EC11 firmware', () => {
     expect(without.argos).toBeNull()
     expect(without.pointer).toBeNull()
     expect(without.transport.state).toBe('ready')
+    expect(send.mock.calls.map(([, packet]) => bytes(packet).slice(0, 4)).filter(([command]) => command === 0x14 || command === 0x15))
+      .toEqual([[0x14, 0, 0, 0]])
     await without.close()
     const noPointer = await openSession(createSimulatedDevice({ productId: 0x1832, pointer: false }))
     expect(noPointer.info.argos?.protocolVersion).toBe(7)

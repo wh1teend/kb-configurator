@@ -1,7 +1,8 @@
 {
-  "name": "Charybdis Nano (3x5) EC11",
+  "name": "Charybdis Nano (3x5)",
   "vendorId": "0xA8F8",
   "productId": "0x1832",
+  "trackball": {"x": 10.12, "y": 4.36},
   "matrix": {
     "rows": 8,
     "cols": 5

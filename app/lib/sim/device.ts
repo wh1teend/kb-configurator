@@ -2,15 +2,20 @@ import { REPORT_SIZE, type HidDeviceLike, type HidInputReport } from '../hid/typ
 import { BASTARDKB_VENDOR_ID } from '../hid/webhid'
 import { CHARYBDIS_PROFILES, type CharybdisProductId } from '../protocol/profiles'
 import { uint } from '../protocol/bytes'
+import { TEXT_SLOT_COUNT, TEXT_SLOT_KEYCODE_BASE } from '../protocol/textSlots'
 import miniKeymap from './defaults/charybdis_3x6.json'
 import nanoKeymap from './defaults/charybdis_3x5.json'
+import { simulateTextSlots } from './textSlots'
 
 /** Select a board and optionally omit one of its compiled protocol handlers. */
 export interface SimulatedDeviceOptions {
   productId: CharybdisProductId
-  encoder?: boolean
+  /** Default: enabled for the EC11 demo, disabled for the VIA-only demo. */
+  encoders?: boolean
   pointer?: boolean
   argos?: boolean
+  /** Default: enabled for the EC11 demo, disabled for the VIA-only demo. */
+  textSlots?: boolean
   /** Initial simulated secure state; locked by default. */
   secureUnlocked?: boolean
 }
@@ -26,11 +31,13 @@ export interface SimulatedDevice extends HidDeviceLike {
   pressKey(row: number, col: number, down: boolean): void
   /** Switch the simulated firmware between locked and unlocked. */
   setSecureUnlocked(unlocked: boolean): void
+  /** Trigger a text slot without assigning it to a matrix key. */
+  pressTextSlot(slot: number): void
 }
 
 /** Simulate the EC11 firmware's HID packet handling without a physical keyboard. */
 export function createSimulatedDevice(options: SimulatedDeviceOptions): SimulatedDevice {
-  const { productId, encoder = true, pointer = true, argos = true } = options
+  const { productId, pointer = true, argos = true, encoders: encoder = argos, textSlots: hasTextSlots = argos } = options
   let secureUnlocked = options.secureUnlocked ?? false
   const { rows, cols, ledCount, name } = CHARYBDIS_PROFILES[productId]
   const matrix = new Uint8Array(rows) // Both EC11 targets fit one byte per row.
@@ -79,6 +86,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const emit = (data: DataView) => {
     if (opened) for (const listener of listeners) listener({ data })
   }
+  const textSlots = hasTextSlots ? simulateTextSlots(emit) : null
 
   const rgb = { enabled: true, brightness: 64, hue: 0, sat: 255, speed: 32, effect: 13 }
   const rgbEeprom = { ...rgb }
@@ -136,6 +144,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
       case 0x07:
       case 0x08:
       case 0x09:
+        if (data[1] === 0) return textSlots?.command(data) ?? false
         if (data[1] !== 3) return false
         if (cmd === 0x09) { Object.assign(rgbEeprom, rgb); break }
         switch (data[2]) {
@@ -347,9 +356,15 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
     pressKey(row, col, down) {
       uint(row, rows - 1, 'Row')
       const mask = 1 << uint(col, cols - 1, 'Column')
+      const wasDown = (matrix[row]! & mask) !== 0
       matrix[row] = down ? matrix[row]! | mask : matrix[row]! & ~mask
+      if (down && !wasDown && textSlots) {
+        const slot = keys.getUint16(keyAddress(0, row, col)) - TEXT_SLOT_KEYCODE_BASE
+        if (slot >= 0 && slot < TEXT_SLOT_COUNT) textSlots.press(slot)
+      }
     },
     setSecureUnlocked(unlocked) { secureUnlocked = unlocked },
+    pressTextSlot(slot) { textSlots?.press(slot) },
     addEventListener(_type, listener) { listeners.add(listener) },
     removeEventListener(_type, listener) { listeners.delete(listener) },
     dropNextReply() { nextReply = 'drop' },

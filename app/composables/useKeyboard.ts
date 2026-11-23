@@ -15,6 +15,10 @@ const status = ref<ConnectionStatus>('disconnected')
 const error = ref<string | null>(null)
 const needsCustomDefinition = ref(false)
 const definitionSource = ref<'builtin' | 'custom'>('builtin')
+const modelName = computed(() => {
+  const name = definition.value?.name
+  return name && definitionSource.value === 'builtin' && session.value?.info.encoders ? `${name} · EC11` : name
+})
 const handednessKnown = computed(() => session.value?.info.argos !== undefined)
 const handedness = computed<Handedness>(() => session.value?.info.argos?.pointingSide ?? 'right')
 const demo = ref(false)
@@ -91,6 +95,7 @@ export function useKeyboard() {
     // and swallow the transport's internal state writes.
     session: shallowReadonly(session),
     definition: shallowReadonly(definition),
+    modelName,
     layout: shallowReadonly(layout),
     handedness,
     handednessKnown,

@@ -1,7 +1,8 @@
 {
-  "name": "Charybdis Mini (3x6) EC11",
+  "name": "Charybdis Mini (3x6)",
   "vendorId": "0xA8F8",
   "productId": "0x1834",
+  "trackball": {"x": 11.12, "y": 4.36},
   "matrix": {
     "rows": 8,
     "cols": 6

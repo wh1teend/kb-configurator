@@ -18,6 +18,8 @@ export interface KeyboardDefinition {
   vendorId: string
   productId: string
   matrix: { rows: number; cols: number }
+  /** Trackball center in built-in layout coordinates, not a matrix key. */
+  trackball?: { x: number; y: number }
   customKeycodes?: CustomKeycode[]
   layouts: { keymap: unknown[][] }
 }
@@ -39,6 +41,7 @@ export interface LayoutKey {
 
 export interface Layout {
   keys: LayoutKey[]
+  trackball?: KeyboardDefinition['trackball']
   width: number
   height: number
 }
@@ -148,5 +151,6 @@ export function parseLayout(def: KeyboardDefinition): Layout {
       k.ry -= top
     }
   }
-  return { keys, width: right - left, height: bottom - top }
+  const trackball = def.trackball && { x: def.trackball.x - left, y: def.trackball.y - top }
+  return { keys, trackball, width: right - left, height: bottom - top }
 }
