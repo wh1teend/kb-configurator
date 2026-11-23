@@ -23,6 +23,7 @@ interface HelperStatus {
   version: string
   paused: boolean
   foreground: HelperApp | null
+  appsRefreshedAt: string
   keyboards: { vid: number; pid: number; name: string; hostLayers: boolean }[]
 }
 

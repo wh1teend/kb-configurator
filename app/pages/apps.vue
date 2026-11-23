@@ -24,6 +24,7 @@ const appsError = ref('')
 const loadRulesError = ref('')
 const rulesError = ref('')
 let leaving = false
+let appsReloadPending = false
 
 const canEdit = computed(() => connected.value && supportsLayers.value && saved.value !== null && !loadRulesError.value && !loadingRules.value && !saving.value)
 const dirty = computed(() => saved.value !== null && (
@@ -67,8 +68,20 @@ async function loadApps(refresh = false) {
     if (!leaving) appsError.value = errorMessage(error)
   } finally {
     loadingApps.value = false
+    if (appsReloadPending) {
+      appsReloadPending = false
+      syncApps()
+    }
   }
 }
+
+function syncApps() {
+  if (leaving || !connected.value || (refreshedAt.value && helper.value?.appsRefreshedAt === refreshedAt.value)) return
+  if (loadingApps.value) appsReloadPending = true
+  else void loadApps()
+}
+
+watch([connected, () => helper.value?.appsRefreshedAt], syncApps)
 
 function applyRules(rules: AppLayerRule[]) {
   saved.value = rules
@@ -90,7 +103,6 @@ async function loadRules() {
 
 watch(connected, online => {
   if (!online) return
-  void loadApps()
   if (!dirty.value) void loadRules()
 })
 onBeforeUnmount(() => { leaving = true })
