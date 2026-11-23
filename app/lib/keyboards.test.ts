@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { definitionFor, layoutKeyCenter, parseLayout, type Layout } from './keyboards'
+import { definitionFor, definitionForVariant, KEYBOARD_VARIANTS, layoutKeyCenter, parseLayout, variantsFor, type Layout } from './keyboards'
 
 const thumbKeys = (layout: Layout) => layout.keys.filter(k => k.row === 3 || k.row === 7)
 
@@ -37,6 +37,55 @@ describe('keyboards', () => {
     }
   })
 
+  it.each([
+    { id: 'charybdis-4x6', cols: 6, thumbs: ['4,3', '4,4', '4,1', '9,1', '9,3', '4,5', '4,2', '9,5'], encoders: [] },
+    { id: 'charybdis-4x6-left', cols: 6, thumbs: ['4,3', '4,1', '9,1', '9,4', '9,3', '4,5', '9,2', '9,5'], encoders: [] },
+    { id: 'dilemma-3x5-2', cols: 5, thumbs: ['3,0', '3,2', '7,2', '7,0'], encoders: [] },
+    ...['dilemma-3x5-3', 'dilemma-3x5-3-procyon', 'dilemma-3x5-3-trackball'].map(id => ({
+      id, cols: 5, thumbs: ['3,2', '3,0', '3,1', '7,1', '7,0', '7,2'], encoders: ['3,2:0', '7,2:1'],
+    })),
+    ...['dilemma-4x6-4', 'dilemma-4x6-4-procyon'].map(id => ({
+      id, cols: 6, thumbs: ['4,3', '4,1', '4,2', '4,4', '9,4', '9,2', '9,1', '9,3'], encoders: ['4,3:0', '9,3:1'],
+    })),
+  ])('maps every QMK switch and encoder for $id', ({ id, cols, thumbs, encoders }) => {
+    const def = definitionForVariant(id)
+    const layout = parseLayout(def)
+    const halfRows = cols === 5 ? 4 : 5
+    const fingers = Array.from({ length: halfRows - 1 }, (_, row) => [
+      ...Array.from({ length: cols }, (_, col) => `${row},${col}`),
+      ...Array.from({ length: cols }, (_, col) => `${row + halfRows},${cols - 1 - col}`),
+    ]).flat()
+    expect(def.matrix).toEqual({ rows: 2 * halfRows, cols })
+    expect(layout.keys.map(k => `${k.row},${k.col}`)).toEqual([...fingers, ...thumbs])
+    // Dilemma push switches use GP26 + GP7, as routed by the EC11 footprint.
+    expect(layout.keys.filter(k => k.encoder !== undefined).map(k => `${k.row},${k.col}:${k.encoder}`)).toEqual(encoders)
+  })
+
+  it.each(KEYBOARD_VARIANTS)('exposes the $id definition and pointing geometry', (variant) => {
+    const def = definitionForVariant(variant.id)
+    const group = variantsFor(variant.productId)
+    const layout = parseLayout(def)
+    const pointer = layout.pointing!
+    expect(group).toContain(variant)
+    expect(group.find(v => v.handedness === variant.handedness)).toBeDefined()
+    expect(definitionFor(variant.productId, variant.handedness)).toBe(
+      definitionForVariant(group.find(v => v.handedness === variant.handedness)!.id),
+    )
+    expect(pointer.kind).toBe(variant.pointing)
+    expect(pointer.x).toBeGreaterThan(pointer.w / 2)
+    expect(pointer.x + pointer.w / 2).toBeLessThan(layout.width)
+    expect(pointer.y).toBeGreaterThan(pointer.h / 2)
+    expect(pointer.y + pointer.h / 2).toBeLessThan(layout.height)
+    expect(pointer.x > layout.width / 2).toBe(variant.handedness === 'right')
+  })
+
+  it('preserves distinct choices that share a USB product ID', () => {
+    expect(variantsFor(0x1836).map(v => v.pointing)).toEqual(['cirque', 'procyon', 'trackball'])
+    expect(variantsFor(0x1837).map(v => v.pointing)).toEqual(['cirque', 'procyon'])
+    expect(variantsFor(0)).toEqual([])
+    expect(() => definitionForVariant('constructor')).toThrow('Unknown keyboard variant')
+  })
+
   it('places the left and right halves apart', () => {
     const layout = parseLayout(definitionFor(0x1834)!)
     const left = layout.keys.filter(k => k.row < 4)
@@ -68,9 +117,9 @@ describe('keyboards', () => {
     const left = parseLayout(definitionFor(pid, 'left')!)
     expect(left.width).toBe(right.width)
     expect(left.height).toBeCloseTo(right.height, 6)
-    expect(right.trackball!.x).toBeGreaterThan(right.width / 2)
-    expect(left.trackball!.x).toBeCloseTo(right.width - right.trackball!.x, 6)
-    expect(left.trackball!.y).toBe(right.trackball!.y)
+    expect(right.pointing!.x).toBeGreaterThan(right.width / 2)
+    expect(left.pointing!.x).toBeCloseTo(right.width - right.pointing!.x, 6)
+    expect(left.pointing!.y).toBe(right.pointing!.y)
     const rightThumbs = thumbKeys(right).reverse()
     for (const [index, key] of thumbKeys(left).entries()) {
       const rightKey = rightThumbs[index]!

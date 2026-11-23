@@ -3,6 +3,7 @@ import KbPickerAnsi from './KbPickerAnsi.vue'
 import {
   basicKeycode, decodeKeycode, formatMods, hex, keycodeTable, lookup, MOD, parseKeycode, QK_KB, withLayerTap, withModTap,
 } from '~/lib/keycodes'
+import { layerOfKeycode } from '~/lib/layerOps'
 import { keyboardLanguages, keyLegend, pickerLabel, textSlotIndex, textSlotPreview } from '~/lib/legends'
 
 const props = defineProps<{
@@ -30,7 +31,7 @@ watch([category, filter, textSlots], ([tab, term, state]) => {
   if (state && (tab === 'Text slots' || term)) void loadTextSlots()
 })
 
-const layers = computed(() => Array.from({ length: props.layerCount }, (_, index) => props.layerNames?.[index] || ''))
+const layers = computed(() => props.layerNames?.slice(0, props.layerCount) ?? Array.from({ length: props.layerCount }, () => ''))
 const hasBasic = computed(() => basicKeycode(props.current) !== undefined)
 const keypad = keycodeTable.filter(({ code }) => code >= 0x53 && code <= 0x63).map(({ code }) => ({ code }))
 const remainingBasic = keycodeTable.filter(({ code, group }) =>
@@ -160,6 +161,8 @@ function submitCode() {
   if (props.disabled) return
   try {
     const code = parseKeycode(advanced.value)
+    const targetLayer = layerOfKeycode(code)
+    if (targetLayer !== undefined && targetLayer >= layers.value.length) throw new Error(`Layer ${targetLayer} is not visible.`)
     advancedError.value = ''
     emit('pick', code)
   } catch (error) {

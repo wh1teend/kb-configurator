@@ -1,0 +1,75 @@
+import { expect, it } from 'vitest'
+import { definitionForVariant, KEYBOARD_VARIANTS } from '../keyboards'
+import { HidUnsupportedError } from '../protocol/bytes'
+import { openSession } from '../protocol/session'
+import { createSimulatedDevice } from './device'
+
+// Counts correspond to QMK keyboard.json, vendor config.h, and encoder_map.
+// Argos's LED table stride may be smaller than QMK's RGB Matrix count.
+const variants = [
+  ['charybdis-3x5', 0x1832, 8, 5, 36, 36, 2, 2, 0x14, 0xda],
+  ['charybdis-3x5-left', 0x1832, 8, 5, 36, 36, 0, 2, 0x14, 0],
+  ['charybdis-3x6', 0x1834, 8, 6, 42, 41, 2, 2, 0xe3, 0xda],
+  ['charybdis-3x6-left', 0x1834, 8, 6, 42, 41, 0, 2, 0xe3, 0],
+  ['charybdis-4x6', 0x1833, 10, 6, 58, 56, 0, 2, 0x29, 0],
+  ['charybdis-4x6-left', 0x1833, 10, 6, 58, 56, 0, 2, 0x29, 0],
+  ['dilemma-3x5-2', 0x1835, 8, 5, 0, 0, 0, 3, 0x14, 0],
+  ['dilemma-3x5-3', 0x1836, 8, 5, 72, 72, 2, 3, 0x14, 0xd9],
+  ['dilemma-3x5-3-procyon', 0x1836, 8, 5, 72, 72, 2, 1, 0x14, 0xd9],
+  ['dilemma-3x5-3-trackball', 0x1836, 8, 5, 72, 72, 2, 2, 0x14, 0xd9],
+  ['dilemma-4x6-4', 0x1837, 10, 6, 104, 102, 2, 3, 0x29, 0xda],
+  ['dilemma-4x6-4-procyon', 0x1837, 10, 6, 104, 104, 2, 1, 0x29, 0xda],
+] as const
+
+it('covers every registered demo variant', () => {
+  expect(new Set(variants.map(([id]) => id))).toEqual(new Set(KEYBOARD_VARIANTS.map(({ id }) => id)))
+  expect(() => createSimulatedDevice({ variant: 'unregistered' })).toThrow('Unknown demo keyboard')
+})
+
+it.each(variants)('opens and probes %s', async (variant, productId, rows, cols, matrixLedCount, ledCount, encoderCount, pointerType, keycode, cw) => {
+  const { info, via, argos, pointer, close } = await openSession(createSimulatedDevice({ variant }))
+  try {
+    expect(info.productId).toBe(productId)
+    expect(info.layerCount).toBe(8)
+    expect(info.profile).toMatchObject({ matrixLedCount, ledCount, encoderCount })
+    expect(definitionForVariant(variant).matrix).toEqual(info.matrix)
+    expect(info.encoders).toBe(encoderCount > 0)
+    expect(info.pointerType).toBe(pointerType)
+    expect((await pointer!.getDeviceInfo()).type).toBe(pointerType)
+    expect(await pointer!.getModeInfo(0)).toMatchObject({ dpi: 700, dpiStep: 100 })
+    expect(info.argos?.pointingSide).toBe(variant.endsWith('-left') ? 'left' : 'right')
+    expect(await via.getKeycode(0, 0, 0)).toBe(keycode)
+    if (encoderCount) {
+      expect(await via.getEncoder(0, 0, true)).toBe(cw)
+      expect(await via.getEncoder(0, encoderCount, true)).toBe(0)
+      if (variant.startsWith('dilemma')) expect(await via.getEncoder(0, 1, true)).toBe(0x00a9)
+    } else {
+      await expect(via.getEncoder(0, 0, true)).rejects.toBeInstanceOf(HidUnsupportedError)
+    }
+    if (ledCount) {
+      const led = { r: 12, g: 23, b: 34, passthrough: false, on: true, custom: true }
+      await argos!.setLed(0, ledCount - 1, led)
+      expect(await argos!.getLed(0, ledCount - 1)).toEqual(led)
+      await expect(argos!.getLed(0, ledCount)).rejects.toThrow('LED index')
+    } else {
+      await expect(via.getRgbEffect()).rejects.toBeInstanceOf(HidUnsupportedError)
+      await expect(argos!.getLed(0, 0)).rejects.toThrow('no Argos LED matrix')
+    }
+  } finally {
+    await close()
+  }
+})
+
+it('keeps the Dilemma encoder map when simulating VIA without Argos', async () => {
+  const { via, argos, pointer, info, close } = await openSession(createSimulatedDevice({ variant: 'dilemma-4x6-4', argos: false }))
+  try {
+    expect(argos).toBeNull()
+    expect(pointer).toBeNull()
+    expect(info.encoders).toBe(true)
+    expect(info.layerCount).toBe(8)
+    expect(await via.getEncoder(0, 0, false)).toBe(0x00d9)
+    expect(await via.getEncoder(7, 1, true)).toBe(1)
+  } finally {
+    await close()
+  }
+})

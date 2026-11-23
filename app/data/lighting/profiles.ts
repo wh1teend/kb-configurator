@@ -1,9 +1,6 @@
-import { charybdisProfile } from '~/lib/protocol/profiles'
-
-// Both splinktegrated_rev1 EC11 builds inherit charybdis/info.json's animation enables.
-// IDs follow rgb_matrix_effects.inc, with reactive/framebuffer effects enabled by
-// rgb_matrix/post_config.h and no community or custom effects appended.
-const ec11Effects = [
+// Charybdis/info.json and the RGB-equipped Dilemma variants enable the same effects.
+// IDs follow rgb_matrix_effects.inc, including reactive and framebuffer effects.
+export const rgbEffects = [
   'Off',
   'Solid Color',
   'Alphas / Mods',
@@ -51,44 +48,70 @@ const ec11Effects = [
   'Solid Multisplash',
 ] as const
 
-type LightingProfile = {
-  effects: readonly string[]
-  ledMatrix: readonly (readonly (number | null)[])[]
+type LedMatrix = readonly (readonly (number | null)[])[]
+
+// Charybdis uses g_led_config from each size's .c file (identical for left-handed
+// variants). Dilemma uses the index of each matrix vertex in keyboard.json's
+// rgb_matrix.layout. Within each Dilemma PID, the coordinate/index pairs match.
+const ledMatrices: Partial<Record<number, LedMatrix>> = {
+  0x1833: [
+    [0, 7, 8, 15, 16, 20],
+    [1, 6, 9, 14, 17, 21],
+    [2, 5, 10, 13, 18, 22],
+    [3, 4, 11, 12, 19, 23],
+    [null, 28, 24, 26, 27, 25],
+    [29, 36, 37, 44, 45, 49],
+    [30, 35, 38, 43, 46, 50],
+    [31, 34, 39, 42, 47, 51],
+    [32, 33, 40, 41, 48, 52],
+    [null, 53, 55, 54],
+  ],
+  0x1834: [
+    [0, 5, 6, 11, 12, 15],
+    [1, 4, 7, 10, 13, 16],
+    [2, 3, 8, 9, 14, 17],
+    [null, 20, null, 18, 19],
+    [21, 26, 27, 32, 33, 36],
+    [22, 25, 28, 31, 34, 37],
+    [23, 24, 29, 30, 35, 38],
+    [null, 41, null, 39, 40],
+  ],
+  0x1832: [
+    [2, 3, 8, 9, 12],
+    [1, 4, 7, 10, 13],
+    [0, 5, 6, 11, 14],
+    [17, null, 15, 16],
+    [20, 21, 26, 27, 30],
+    [19, 22, 25, 28, 31],
+    [18, 23, 24, 29, 32],
+    [33, null, 34],
+  ],
+  0x1836: [
+    [22, 21, 20, 19, 18],
+    [23, 24, 25, 26, 27],
+    [32, 31, 30, 29, 28],
+    [34, 35, 33],
+    [58, 57, 56, 55, 54],
+    [59, 60, 61, 62, 63],
+    [68, 67, 66, 65, 64],
+    [70, 71, 69],
+  ],
+  0x1837: [
+    [29, 28, 27, 26, 25, 24],
+    [30, 31, 32, 33, 34, 35],
+    [41, 40, 39, 38, 37, 36],
+    [42, 43, 44, 45, 46, 47],
+    [null, 49, 50, 48, 51],
+    [81, 80, 79, 78, 77, 76],
+    [82, 83, 84, 85, 86, 87],
+    [93, 92, 91, 90, 89, 88],
+    [94, 95, 96, 97, 98, 99],
+    [null, 101, 102, 100, 103],
+  ],
 }
 
-// g_led_config matrix rows from charybdis/{3x6,3x5}/*.c; null is NO_LED.
-export const lightingProfiles: Partial<Record<number, LightingProfile>> = {
-  0x1834: {
-    effects: ec11Effects,
-    ledMatrix: [
-      [0, 5, 6, 11, 12, 15],
-      [1, 4, 7, 10, 13, 16],
-      [2, 3, 8, 9, 14, 17],
-      [null, 20, null, 18, 19, null],
-      [21, 26, 27, 32, 33, 36],
-      [22, 25, 28, 31, 34, 37],
-      [23, 24, 29, 30, 35, 38],
-      [null, 41, null, 39, 40, null],
-    ],
-  },
-  0x1832: {
-    effects: ec11Effects,
-    ledMatrix: [
-      [2, 3, 8, 9, 12],
-      [1, 4, 7, 10, 13],
-      [0, 5, 6, 11, 14],
-      [17, null, 15, 16, null],
-      [20, 21, 26, 27, 30],
-      [19, 22, 25, 28, 31],
-      [18, 23, 24, 29, 32],
-      [33, null, 34, null, null],
-    ],
-  },
-}
-
-export function ledIndexAt(productId: number, row: number, col: number): number | undefined {
-  const index = lightingProfiles[productId]?.ledMatrix[row]?.[col]
-  const limit = charybdisProfile(productId)?.ledCount ?? 0
-  // Mini's synthetic LED 41 aliases LED 0 on the next Argos layer.
-  if (index != null && index < limit) return index
+export function ledIndexAt(productId: number, stride: number, row: number, col: number): number | undefined {
+  const index = ledMatrices[productId]?.[row]?.[col]
+  // QMK matrix LEDs beyond the probed Argos stride alias the next layer.
+  if (index != null && index < stride) return index
 }

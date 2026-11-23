@@ -9,7 +9,7 @@ const router = useRouter()
 const recovering = ref(false)
 const onConnectPage = computed(() => route.path === '/')
 const onPublicPage = computed(() => onConnectPage.value || route.path === '/design')
-const warningDismissedFor = shallowRef<typeof session.value>()
+const warningDismissedFor = shallowRef<NonNullable<typeof session.value>['transport']>()
 
 function returnToConnect() {
   if (!onPublicPage.value) void router.replace('/')
@@ -53,7 +53,7 @@ async function reconnectKeyboard() {
           </button>
         </div>
         <div
-          v-if="session && !handednessKnown && warningDismissedFor !== session"
+          v-if="session && !handednessKnown && warningDismissedFor !== session.transport"
           class="alert alert-warning alert-soft mb-4 flex items-start gap-3"
         >
           <Icon name="lucide:triangle-alert" class="mt-0.5 size-5 shrink-0" aria-hidden="true" />
@@ -68,7 +68,7 @@ async function reconnectKeyboard() {
             type="button"
             class="btn btn-ghost btn-sm btn-square"
             aria-label="Dismiss Argos firmware warning"
-            @click="warningDismissedFor = session"
+            @click="warningDismissedFor = session.transport"
           >
             <Icon name="lucide:x" class="size-4" aria-hidden="true" />
           </button>

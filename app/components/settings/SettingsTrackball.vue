@@ -4,26 +4,27 @@ import SettingsRange from '~/components/settings/SettingsRange.vue'
 import { keyLegend } from '~/lib/legends'
 import type { PointerClient, PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from '~/lib/protocol/pointer'
 
-const props = defineProps<{ mode?: number | 'general'; blocked?: boolean }>()
-const { session, status } = useKeyboard()
+const props = defineProps<{ blocked?: boolean }>()
+const { session, status, layout } = useKeyboard()
 const { layerNames } = useKeymap()
 const { language } = useKeyboardLanguage()
 const { notify } = useNotify()
+const heading = computed(() => layout.value?.pointing && layout.value.pointing.kind !== 'trackball' ? 'Trackpad settings' : 'Trackball settings')
 const blocked = computed(() => props.blocked || status.value !== 'connected')
 const { change, changeDpi, flushWrites, pending } = useSettingWrites(blocked)
 
 // Position in this list is the firmware's mode ID.
 const modes = [
-  ['Normal', 'Moves the mouse pointer.', 'lucide:mouse-pointer-2', 'Normal'],
-  ['Precision', 'Slows the mouse pointer for precise movement.', 'lucide:crosshair', 'Precise'],
-  ['Dragscroll', 'Scrolls horizontally and vertically instead of moving the pointer.', 'lucide:scroll', 'Scroll'],
-  ['Cursor', 'Sends an arrow key in the direction you move.', 'lucide:move', 'Cursor'],
-  ['Brightness', 'Changes the keyboard’s RGB brightness with vertical motion.', 'lucide:sun', 'Light'],
-  ['Zoom', 'Sends Ctrl + Plus or Ctrl + Minus with vertical motion.', 'lucide:zoom-in', 'Zoom'],
-  ['Volume', 'Changes the system volume with vertical motion.', 'lucide:volume-2', 'Volume'],
-  ['Tab switch', 'Sends Ctrl + Tab or Ctrl + Shift + Tab with horizontal motion.', 'lucide:panels-top-left', 'Tabs'],
-  ['History', 'Sends undo or redo with horizontal motion.', 'lucide:history', 'History'],
-  ...Array.from({ length: 5 }, (_, i) => [`Custom ${i + 1}`, 'Taps the assigned key in the direction you move.', 'lucide:command', `C${i + 1}`] as const),
+  ['Normal', 'Moves the mouse pointer.'],
+  ['Precision', 'Slows the mouse pointer for precise movement.'],
+  ['Dragscroll', 'Scrolls horizontally and vertically instead of moving the pointer.'],
+  ['Cursor', 'Sends an arrow key in the direction you move.'],
+  ['Brightness', 'Changes the keyboard’s RGB brightness with vertical motion.'],
+  ['Zoom', 'Sends Ctrl + Plus or Ctrl + Minus with vertical motion.'],
+  ['Volume', 'Changes the system volume with vertical motion.'],
+  ['Tab switch', 'Sends Ctrl + Tab or Ctrl + Shift + Tab with horizontal motion.'],
+  ['History', 'Sends undo or redo with horizontal motion.'],
+  ...Array.from({ length: 5 }, (_, i) => [`Custom ${i + 1}`, 'Taps the assigned key in the direction you move.'] as const),
 ] as const
 const directions = ['left', 'right', 'up', 'down'] as const
 const autoOptions = [
@@ -34,26 +35,16 @@ const axes = [{ field: 'invertX', label: 'Invert X axis', index: 0 }, { field: '
 
 const device = ref<(PointerDeviceInfo & { timeout: number }) | null>(null)
 const modeSettings = ref<PointerModeInfo[]>([])
-const selection = ref(0)
-const modeIndex = computed(() => typeof props.mode === 'number' ? props.mode : selection.value)
+const modeIndex = ref(0)
 const mode = computed(() => modeSettings.value[modeIndex.value])
-const showGeneral = computed(() => props.mode === undefined || props.mode === 'general')
-const showMode = computed(() => props.mode !== 'general')
 const direction = ref<keyof PointerCustomKeys | null>(null)
 const pickerId = useId()
 const controlId = useId()
 const pointerError = ref('')
 let revision = 0
 
-const slots = computed(() => modes.map(([label, , icon, short], index) => {
-  const settings = modeSettings.value[index]
-  const dpi = settings?.dpiStep ? settings.dpi : undefined
-  return {
-    id: `pointer:mode:${index}`, mode: index, label, icon,
-    value: index < 9 && dpi !== undefined ? String(dpi) : short,
-    title: dpi === undefined ? label : `${label}: ${dpi} DPI`,
-  }
-}))
+const modeNames = modes.map(([label]) => label)
+const normalDpi = computed(() => modeSettings.value[0]?.dpi)
 const customLegends = computed(() => {
   const keys = mode.value?.customKeys
   return keys && {
@@ -92,12 +83,12 @@ async function load() {
 }
 
 watch([session, status], () => {
-  selection.value = 0
+  modeIndex.value = 0
   void load()
 }, { immediate: true })
-watch([modeIndex, showMode], () => { direction.value = null })
+watch(modeIndex, () => { direction.value = null })
 onBeforeUnmount(() => { revision++; void flushWrites() })
-defineExpose({ slots, load, flushWrites })
+defineExpose({ normalDpi, modeNames, load, flushWrites })
 
 function changeAutoOption(option: typeof autoOptions[number], event: Event) {
   const pointer = session.value?.pointer
@@ -150,13 +141,11 @@ function changeTimeout(event: Event) {
 
 <template>
   <section v-if="session?.pointer" class="space-y-3 rounded-box bg-base-200 p-4 text-sm sm:p-6" aria-labelledby="trackball-heading">
-    <h2 id="trackball-heading" class="text-lg font-bold text-balance">
-      Trackball settings<template v-if="props.mode !== undefined"> · {{ props.mode === 'general' ? 'General' : modes[modeIndex]?.[0] }}</template>
-    </h2>
+    <h2 id="trackball-heading" class="text-lg font-bold text-balance">{{ heading }}</h2>
     <p v-if="pointerError" role="alert" class="alert alert-error alert-soft">{{ pointerError }}</p>
     <div v-else-if="!device" role="status" class="skeleton h-32" aria-label="Reading trackball settings" />
     <template v-else>
-      <div v-if="showGeneral" class="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-x-6 gap-y-4 [&>label]:text-right">
+      <div class="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-center gap-x-6 gap-y-4 [&>label]:text-right">
         <template v-for="option in autoOptions" :key="option.key">
           <label :for="`${controlId}-${option.key}`">{{ option.label }}</label>
           <input
@@ -173,15 +162,15 @@ function changeTimeout(event: Event) {
         >
       </div>
 
-      <h3 v-if="props.mode === undefined" :id="`${controlId}-modes`" class="divider my-5 text-sm">Pointing modes configuration</h3>
-      <div v-if="showMode" class="grid items-start gap-3" :class="props.mode === undefined && 'sm:grid-cols-[minmax(0,30%)_minmax(0,1fr)]'">
-        <ul v-if="props.mode === undefined" class="menu w-full max-h-58 flex-nowrap overflow-y-auto bg-base-300" :aria-labelledby="`${controlId}-modes`">
+      <h3 :id="`${controlId}-modes`" class="divider my-5 text-sm">Pointing modes configuration</h3>
+      <div class="grid items-start gap-3 sm:grid-cols-[minmax(0,30%)_minmax(0,1fr)]">
+        <ul class="menu w-full max-h-58 flex-nowrap overflow-y-auto bg-base-300" :aria-labelledby="`${controlId}-modes`">
           <li v-for="([label], index) in modes" :key="index">
             <button
               type="button" class="w-full rounded-field border-s-4 border-transparent text-left"
               :class="index === modeIndex && 'border-s-primary bg-base-100'"
               :aria-pressed="index === modeIndex"
-              @click="selection = index"
+              @click="modeIndex = index"
             >{{ label }}</button>
           </li>
         </ul>

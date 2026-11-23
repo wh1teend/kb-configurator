@@ -20,7 +20,7 @@ pnpm install
 pnpm dev            # http://localhost:3000
 ```
 
-Open it in Chrome or Edge and press **Connect**, or **Load example keymap** to
+Open it in Chrome or Edge and press **Connect**, or pick an example keymap to
 try everything against the in-memory firmware simulator (`app/lib/sim/device.ts`,
 loaded with the real ec11 keymaps).
 

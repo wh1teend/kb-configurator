@@ -4,8 +4,8 @@ import SettingsTrackball from '~/components/settings/SettingsTrackball.vue'
 import { exportConfig, importConfig } from '~/lib/backup'
 import type { ArgosClient } from '~/lib/protocol/argos'
 
-const { session, status, definition, layout, definitionSource, modelName } = useKeyboard()
-const { invalidate } = useKeymap()
+const { session, status, definition, layout, definitionSource, modelName, variantId } = useKeyboard()
+const { invalidate, invalidateLayerMeta } = useKeymap()
 const { invalidate: invalidateTextSlots } = useTextSlots()
 const { notify } = useNotify()
 const { confirm } = useConfirm()
@@ -81,11 +81,12 @@ async function download() {
   const current = session.value
   const activeLayout = layout.value
   const source = definitionSource.value
+  const activeVariant = variantId.value
   if (!current || !activeLayout || blocked.value) return
   backupTask.value = 'export'
   try {
     await flushSettings()
-    const json = await exportConfig(current, activeLayout, source)
+    const json = await exportConfig(current, activeLayout, source, activeVariant)
     const date = new Date()
     const stamp = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`
     const { vendorId, productId, profile } = current.info
@@ -140,6 +141,7 @@ async function upload(event: Event) {
   } finally {
     if (started && session.value === current) {
       invalidate()
+      invalidateLayerMeta()
       invalidateTextSlots()
       if (status.value === 'connected') await Promise.all([loadTerms(), trackball.value?.load()])
     }

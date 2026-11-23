@@ -10,13 +10,14 @@ const disconnecting = ref(false)
 const links = computed(() => {
   const argosRequired = session.value?.argos ? undefined : 'Requires Argos-enabled firmware'
   const textSlotsRequired = session.value?.textSlots ? undefined : 'Firmware without the text_slots module'
+  const noRgb = session.value?.info.profile?.matrixLedCount === 0 ? 'This keyboard has no RGB lighting' : undefined
   return [
     { label: 'Keymap', to: '/keymap', icon: 'lucide:keyboard' },
     { label: 'Combos', to: '/combos', icon: 'lucide:combine', unavailable: argosRequired },
     { label: 'Macros', to: '/macros', icon: 'lucide:align-left' },
     { label: 'Text slots', to: '/text-slots', icon: 'lucide:type', unavailable: textSlotsRequired },
     { label: 'Keyboard settings', to: '/settings', icon: 'lucide:settings' },
-    { label: 'RGB configuration', to: '/rgb', icon: 'lucide:palette' },
+    { label: 'RGB configuration', to: '/rgb', icon: 'lucide:palette', unavailable: noRgb },
     { label: 'Key actions', to: '/key-actions', icon: 'lucide:toy-brick', unavailable: argosRequired },
     { label: 'Test keyboard', to: '/test', icon: 'lucide:circle-play' },
     { label: 'Design', to: '/design', icon: 'lucide:panels-top-left' },
@@ -69,7 +70,7 @@ async function disconnectKeyboard() {
           tabindex="0"
           :aria-label="`${link.label} — ${link.unavailable}`"
           :title="`${link.label} — ${link.unavailable}`"
-          class="btn btn-ghost w-full shrink-0 cursor-not-allowed gap-3 px-2 font-semibold text-base-content/55 hover:bg-transparent"
+          class="btn btn-ghost pointer-events-auto! w-full shrink-0 cursor-not-allowed gap-3 px-2 font-semibold text-base-content/55 hover:bg-transparent"
           :class="collapsed ? 'justify-center' : 'justify-start'"
         >
           <Icon :name="link.icon" class="size-4 shrink-0" aria-hidden="true" />

@@ -13,6 +13,11 @@ export class EditHistory<T> {
     this.cursor = this.steps.length
   }
 
+  clear() {
+    this.steps.length = 0
+    this.cursor = 0
+  }
+
   // Only move the cursor after the caller has applied the step successfully.
   // The editor serializes its device writes before invoking this method.
   async replay(direction: 'undo' | 'redo', apply: (step: T) => Promise<void>): Promise<T | undefined> {

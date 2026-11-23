@@ -1,7 +1,10 @@
 <script setup lang="ts">
 defineProps<{ collapsed: boolean }>()
-const { session, modelName, demo, handedness, handednessKnown, definitionSource } = useKeyboard()
+const {
+  session, modelName, demo, status, handedness, handednessKnown, definitionSource, variantId, variantOptions, setVariant,
+} = useKeyboard()
 const firmware = computed(() => session.value && `VIA ${session.value.info.viaProtocolVersion} · ${session.value.info.argos ? 'Argos detected' : 'Argos not detected'}`)
+const handednessName = computed(() => handedness.value === 'left' ? 'Left-handed' : 'Right-handed')
 </script>
 
 <template>
@@ -36,7 +39,7 @@ const firmware = computed(() => session.value && `VIA ${session.value.info.viaPr
       id="keyboard-information"
       popover
       aria-labelledby="keyboard-information-title"
-      class="fixed inset-auto m-0 w-80 rounded-box border border-base-content/10 bg-base-200 p-4 text-base-content shadow-md"
+      class="fixed inset-auto m-0 max-h-[calc(100dvh_-_4rem)] w-80 overflow-auto rounded-box border border-base-content/10 bg-base-200 p-4 text-base-content shadow-md"
       :class="collapsed
         ? 'top-12 left-16 max-w-[calc(100vw_-_4.5rem)]'
         : 'top-16 left-2 max-w-[calc(100vw_-_1rem)] sm:top-2 sm:left-62'"
@@ -46,7 +49,9 @@ const firmware = computed(() => session.value && `VIA ${session.value.info.viaPr
         <dt class="text-base-content/70">Model</dt>
         <dd class="font-semibold wrap-anywhere">{{ modelName }}</dd>
         <dt class="text-base-content/70">Handedness</dt>
-        <dd>{{ handednessKnown ? `${handedness === 'left' ? 'Left' : 'Right'}-handed` : 'Unknown — Argos not detected, assuming right-handed' }}</dd>
+        <dd>
+          {{ handednessKnown ? handednessName : `Unknown — Argos not detected, using the ${handednessName.toLowerCase()} layout` }}
+        </dd>
         <dt class="text-base-content/70">VIA protocol</dt>
         <dd>{{ session.info.viaProtocolVersion }}</dd>
         <dt class="text-base-content/70">Layers</dt>
@@ -55,11 +60,23 @@ const firmware = computed(() => session.value && `VIA ${session.value.info.viaPr
         <dd>{{ session.info.encoders ? 'Supported' : 'Not detected' }}</dd>
         <dt class="text-base-content/70">Argos protocol</dt>
         <dd>{{ session.info.argos ? `0x${session.info.argos.protocolVersion.toString(16).padStart(3, '0').toUpperCase()}` : 'Not detected' }}</dd>
-        <dt class="text-base-content/70">Trackball controls</dt>
+        <dt class="text-base-content/70">Pointing controls</dt>
         <dd>{{ session.pointer ? 'Supported' : 'Not detected' }}</dd>
         <dt class="text-base-content/70">Definition</dt>
         <dd>{{ definitionSource === 'custom' ? 'Custom' : 'Built-in' }}</dd>
       </dl>
+      <label v-if="variantOptions.length" class="mt-4 grid gap-1 border-t border-base-content/10 pt-3 text-sm font-semibold">
+        Variant
+        <select
+          :value="variantId"
+          :disabled="status !== 'connected'"
+          class="select select-sm w-full min-w-0"
+          @change="setVariant(($event.target as HTMLSelectElement).value)"
+        >
+          <option v-for="item in variantOptions" :key="item.id" :value="item.id">{{ item.label }}</option>
+        </select>
+        <span class="text-xs font-normal text-base-content/75">Saved for this USB model.</span>
+      </label>
     </section>
   </div>
 </template>

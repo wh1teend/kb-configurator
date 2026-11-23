@@ -1,14 +1,25 @@
-# Charybdis Raw HID protocol
+# BastardKB Raw HID protocol
 
-This describes the local QMK and community-module sources used for the EC11 builds, not a generic VIA/Argos specification. References beginning `quantum/` or `tmk_core/` are relative to `bastardkb-qmk`; `argos/` and `bk_pointing_device/` are relative to `qmk_userspace/modules/bastardkb`; `ec11/` refers to the corresponding 3x5 or 3x6 keymap under `qmk_userspace/keyboards/bastardkb/charybdis`.
+This describes the local QMK and community-module sources used for BastardKB Charybdis and Dilemma builds, not a generic VIA/Argos specification. References beginning `quantum/` or `tmk_core/` are relative to `bastardkb-qmk`; `argos/` and `bk_pointing_device/` are relative to `qmk_userspace/modules/bastardkb`; `ec11/` refers to the corresponding 3x5 or 3x6 keymap under `qmk_userspace/keyboards/bastardkb/charybdis`.
 
 ## Framing and matching
 
-- Raw HID usage page `FF60`, usage `61`, WebHID report ID `0`, 32 data bytes (no report-ID byte in the payload). Filter USB VID `A8F8`, PIDs `1834` (Mini, matrix 8×6) and `1832` (Nano, 8×5). Sources: `argos/config.h:6–7`, `tmk_core/protocol/usb_descriptor.h:308`, `tmk_core/protocol/usb_descriptor.c:645–675`, EC11 `via.json:1–8`.
+- Raw HID usage page `FF60`, usage `61`, WebHID report ID `0`, 32 data bytes (no report-ID byte in the payload). The chooser accepts keyboards with that Raw HID collection; only USB VID `A8F8` and the product IDs below select built-in profiles. Sources: `argos/config.h:6–7`, `tmk_core/protocol/usb_descriptor.h:308`, `tmk_core/protocol/usb_descriptor.c:645–675`.
 - Layouts below start at byte 0; hex literals are shown without `0x`. Unspecified request bytes are zero. The firmware edits the request buffer and sends all 32 bytes, leaving every unspecified reply byte unchanged. `echo` means the full unchanged packet, not proof that a change was accepted or that a split write succeeded. `BE`/`LE` denote a two-byte word unless otherwise indicated.
 - Header length is the number of consecutive unchanged bytes to compare starting at byte 0. For `FF` (unhandled), compare the same bytes except byte 0 and return `unsupported`. If the header does not match (or a report has the wrong length), dispatch it as unsolicited. In particular a combo setter sends five `[90 00 …]` packets before its actual `[90 0E index …]` reply. This version has no implemented keyboard capture sender; its declarations/comments are not evidence of an active capture protocol.
 - There is no sequence ID: serialize requests and never retry, even on timeout. A timeout or ambiguous send failure makes the connection desynced. Drop every subsequent input packet in that state, reject queued/new requests, and require close/open with a new transport to resume. Never wait for replies from known no-reply commands.
 - Firmware dispatch: `quantum/via.c:290–305,479–490` calls `via_command_kb` first. The Argos override intercepts leading `90`; recognized commands return `true` even if their `send_data` is `false`, so VIA does not send a second reply. Unknown Argos **command IDs** fall through and generate VIA `FF` preserving byte 1 on. Unknown Argos **term subcommands** are consumed silently; unknown supported-pointer subcommands instead echo. See `argos/argos.c:116–131,401–432,523–559` and `bk_pointing_device/bk_pointing_device.c:90–163`.
+
+| BastardKB model | PID | Matrix | QMK LEDs | Argos stride | VIA encoder slots in the demo |
+|---|---|---|---:|---:|---:|
+| Charybdis Nano | `1832` | 8×5 | 36 | 36 | 2 EC11 / 0 left |
+| Charybdis | `1833` | 10×6 | 58 | 56 | 0 |
+| Charybdis Mini | `1834` | 8×6 | 42 | 41 | 2 EC11 / 0 left |
+| Dilemma 3x5+2 | `1835` | 8×5 | 0 | no lighting | 0 |
+| Dilemma 3x5+3, Cirque / Procyon / trackball | `1836` | 8×5 | 72 | 72 | 2 |
+| Dilemma Max, Cirque / Procyon | `1837` | 10×6 | 104 | 102 / 104 | 2 |
+
+Matrix dimensions and QMK LED counts come from the corresponding `keyboards/bastardkb` `keyboard.json`/`info.json`; the Argos stride comes from `RGBLIGHT_LED_COUNT` in the userspace `vendor` or `ec11` keymap. The Dilemma 3x5+2 reserves RGB storage but has neither RGB driver enabled. The Dilemma Max builds share a PID; Argos device type `01` identifies the Procyon stride. VIA does not identify variants or count encoders; the app probes encoder mapping support and chooses physical geometry separately. The simulator uses the real compiled vendor default maps for the expanded variants and preserves the right-handed Mini/Nano EC11 defaults. Regenerate vendor fixtures using `scripts/gen-vendor-defaults.mjs`.
 
 ## VIA (protocol 000D)
 
@@ -111,3 +122,18 @@ Slots are indexed `0`–`31`, with up to 126 UTF-8 bytes each. READ accepts offs
 Assign `TS_0`–`TS_31` (`7E40`–`7E5F`) to send slot text on key-down; holding or releasing a key does not send text. Empty slots emit nothing. Each input report is `A7 54 eventId slot totalLen offset chunk[26]`; offsets increase in 26-byte increments, and an 8-bit event ID advances once per nonempty activation. These reports are unsolicited, not replies. A host should reassemble chunks by event ID and discard incomplete events after 500 ms. HID clients that treat the next input report as a reply can be confused if a slot key is pressed while awaiting a command.
 
 The demo supports Text Slots and encoders by default, except in its VIA-only (`argos:false`) configuration. `textSlots` and `encoders` can be overridden independently. Its `pressTextSlot(slot)` hook triggers a slot directly, while `pressKey` recognizes slot assignments on the simulated base layer.
+
+## Layer metadata (protocol 1)
+
+The optional `wh1teend/layer_meta` module shares VIA custom channel `00` with Text Slots. All fields below are bytes; unhandled commands or invalid fields echo with the leading byte replaced by `FF`.
+
+| Operation | Request bytes | Reply bytes | Header |
+|---|---|---|---:|
+| Get metadata info | `08 00 74` | `08 00 74 version maxLayers visibleCount nameMax` | 3 |
+| Get a layer name | `08 00 75 layer` | `08 00 75 layer len utf8[16]` | 4 |
+| Set a layer name | `07 00 75 layer len utf8[16]` | echo | 4 |
+| Set visible layer count | `07 00 76 count` | echo | 4 |
+
+Version `01` uses a 16-byte UTF-8 name limit. Names can be read or written for any layer `0..maxLayers-1`, including hidden layers; an empty name clears the label override. `visibleCount` is `1..maxLayers` and defaults to `maxLayers`. Firmware persists the count and names in the QMK keyboard datablock (`4C 4D 01 visibleCount`, then one `[len, utf8[16]]` record per layer). Neither setter alters the keymap or encoder map. VIA `11` still reports the full physical layer count, including hidden layers.
+
+The configurator exposes `session.layerMeta` only after the INFO probe succeeds. The simulator defaults `layerMeta` to the value of its `argos` option; metadata is retained across simulated reconnects.

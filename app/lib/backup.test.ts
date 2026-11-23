@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { exportConfig, importConfig } from './backup'
-import { definitionFor, parseLayout } from './keyboards'
+import { definitionFor, definitionForVariant, parseLayout } from './keyboards'
 import { openSession } from './protocol/session'
 import { createSimulatedDevice } from './sim/device'
 
@@ -8,7 +8,7 @@ describe('keyboard configuration backup', () => {
   it('restores every writable section on the simulated Mini', async () => {
     const session = await openSession(createSimulatedDevice({ productId: 0x1834 }))
     const layout = parseLayout(definitionFor(0x1834)!)
-    const { via, argos, pointer, textSlots } = session
+    const { via, argos, pointer, textSlots, layerMeta } = session
     const text = 'こんにちは 🌍'.repeat(3)
     try {
       await via.setEncoder(4, 1, false, 0x002b) // The nonphysical slot also lives in EEPROM.
@@ -17,6 +17,11 @@ describe('keyboard configuration backup', () => {
       await argos!.setTapDance(0, { onTap: 4, onHold: 5, onDoubleTap: 6, onTapHold: 7, tappingTerm: 230 })
       await via.setKeycode(0, 0, 0, 0x5700)
       await via.setRgbEffect(0)
+      const { maxLayers } = await layerMeta!.info()
+      const hiddenLayer = maxLayers - 1
+      await layerMeta!.setName(0, 'Base')
+      await layerMeta!.setName(hiddenLayer, '隠し🔑')
+      await layerMeta!.setVisibleCount(3)
       await textSlots!.write(0, text)
       const original = await exportConfig(session, layout, 'builtin')
       const { slotCount, maxLen } = await textSlots!.info()
@@ -25,12 +30,19 @@ describe('keyboard configuration backup', () => {
       expect(saved.slots).toHaveLength(slotCount)
       expect(saved.slots[0]).toBe(text)
       expect(saved.slots[1]).toBe('')
+      const metadata = JSON.parse(original).layerMeta
+      expect(metadata.visibleCount).toBe(3)
+      expect(metadata.names).toHaveLength(maxLayers)
+      expect(metadata.names[hiddenLayer]).toBe('隠し🔑')
 
       await via.setKeycode(0, 0, 0, 0x002a)
       await via.setEncoder(4, 1, false, 0x002c)
       await via.resetMacros()
       await textSlots!.write(0, 'replacement')
       await textSlots!.write(1, 'must be cleared')
+      await layerMeta!.setName(1, 'must clear')
+      await layerMeta!.setName(hiddenLayer, 'replacement')
+      await layerMeta!.setVisibleCount(maxLayers)
       await argos!.setCombo(0, { result: 0, keys: [] })
       await argos!.setCombo(0, { result: 0, keys: [] })
       await argos!.setCombo(0, { result: 0, keys: [] })
@@ -64,6 +76,10 @@ describe('keyboard configuration backup', () => {
       expect(summary.written.slice(0, 2)).toEqual(['Keymap', 'Text slots'])
       expect(await textSlots!.read(0)).toBe(text)
       expect(await textSlots!.read(1)).toBe('')
+      expect(summary.written).toContain('Layer metadata')
+      expect(await layerMeta!.getName(1)).toBe('')
+      expect(await layerMeta!.getName(hiddenLayer)).toBe('隠し🔑')
+      expect((await layerMeta!.info()).visibleCount).toBe(3)
       expect(progress[0]).toBe(0)
       expect(progress.at(-1)).toBe(summary.written.length)
       expect(await exportConfig(session, layout, 'builtin')).toBe(original)
@@ -106,7 +122,7 @@ describe('keyboard configuration backup', () => {
       // Identical custom layouts do not override a known handedness mismatch.
       const layout = parseLayout(definitionFor(productId)!)
       const json = await exportConfig(source, layout, 'custom')
-      expect(JSON.parse(json)).toMatchObject({ version: 4, handedness: 'left', definitionSource: 'custom' })
+      expect(JSON.parse(json)).toMatchObject({ version: 6, handedness: 'left', definitionSource: 'custom' })
       const send = vi.spyOn(device, 'sendReport')
       await expect(importConfig(receiver, layout, json)).rejects.toThrow('handedness does not match')
       expect(send).not.toHaveBeenCalled()
@@ -138,6 +154,47 @@ describe('keyboard configuration backup', () => {
     }
   })
 
+  it('validates visible count and UTF-8 layer names before writing', async () => {
+    const device = createSimulatedDevice({ productId: 0x1832 })
+    const session = await openSession(device)
+    try {
+      const layout = parseLayout(definitionFor(0x1832)!)
+      const data = JSON.parse(await exportConfig(session, layout, 'builtin'))
+      const { maxLayers, nameMax } = await session.layerMeta!.info()
+      const send = vi.spyOn(device, 'sendReport')
+      data.layerMeta.visibleCount = maxLayers + 1
+      await expect(importConfig(session, layout, JSON.stringify(data))).rejects.toThrow('visible layer count')
+      data.layerMeta.visibleCount = 1
+      data.layerMeta.names[maxLayers - 1] = 'é'.repeat(Math.floor(nameMax / 2) + 1)
+      await expect(importConfig(session, layout, JSON.stringify(data))).rejects.toThrow(`layer ${maxLayers - 1} name exceeds`)
+      expect(send.mock.calls.map(([, source]) => (ArrayBuffer.isView(source)
+        ? new DataView(source.buffer, source.byteOffset, source.byteLength)
+        : new DataView(source)).getUint8(0))).toEqual([0x08]) // Only the layer metadata capability read.
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('imports a version 4 backup without changing layer metadata', async () => {
+    const session = await openSession(createSimulatedDevice({ productId: 0x1832 }))
+    try {
+      const layout = parseLayout(definitionFor(0x1832)!)
+      const data = JSON.parse(await exportConfig(session, layout, 'builtin'))
+      data.version = 4
+      delete data.layerMeta
+      data.textSlots.slots[0] = 'restored text'
+      await session.layerMeta!.setName(0, 'keep me')
+      await session.layerMeta!.setVisibleCount(3)
+      const summary = await importConfig(session, layout, JSON.stringify(data))
+      expect(summary.written).not.toContain('Layer metadata')
+      expect(await session.layerMeta!.getName(0)).toBe('keep me')
+      expect((await session.layerMeta!.info()).visibleCount).toBe(3)
+      expect(await session.textSlots!.read(0)).toBe('restored text')
+    } finally {
+      await session.close()
+    }
+  })
+
   it('imports a version 3 backup without changing text slots', async () => {
     const productId = 0x1832
     const session = await openSession(createSimulatedDevice({ productId }))
@@ -146,6 +203,7 @@ describe('keyboard configuration backup', () => {
       const data = JSON.parse(await exportConfig(session, layout, 'builtin'))
       data.version = 3
       delete data.textSlots
+      delete data.layerMeta
       data.layers[0][0] = 0x002a
       await session.textSlots!.write(0, 'keep me')
       const summary = await importConfig(session, layout, JSON.stringify(data))
@@ -176,6 +234,7 @@ describe('keyboard configuration backup', () => {
       expect(summary.written).toContain('Macros')
       expect(summary.skipped).toContain('Encoders')
       expect(summary.skipped).toContain('Text slots (not supported by this firmware)')
+      expect(summary.skipped).toContain('Layer metadata (not supported by this firmware)')
       expect(await receiver.via.getKeycode(0, 0, 0)).toBe(0x002a)
       const restored = JSON.parse(await exportConfig(receiver, reordered, 'custom'))
       expect(restored).toMatchObject({ handedness: 'unknown', definitionSource: 'custom' })
@@ -248,6 +307,59 @@ describe('keyboard configuration backup', () => {
       expect(await exportConfig(session, layout, 'custom')).toBe(json)
     } finally {
       await session.close()
+    }
+  })
+
+  it('skips per-LED RGB when the hardware profile has no LEDs', async () => {
+    const productId = 0x1835
+    const session = await openSession(createSimulatedDevice({ productId }))
+    try {
+      const layout = parseLayout(definitionFor(productId)!)
+      expect(session.argos).not.toBeNull()
+      expect(session.info.profile?.ledCount).toBe(0)
+      const data = JSON.parse(await exportConfig(session, layout, 'builtin'))
+      expect(data).not.toHaveProperty('leds')
+      data.leds = []
+      const summary = await importConfig(session, layout, JSON.stringify(data))
+      expect(summary.skipped).toContain('Per-LED RGB')
+      expect(summary.written).not.toContain('Per-LED RGB')
+    } finally {
+      await session.close()
+    }
+  })
+
+  it.each([6, 5])('restores a version %i keymap across Dilemma Max variants without writing incompatible sections', async version => {
+    const sourceId = 'dilemma-4x6-4-procyon'
+    const receiverId = 'dilemma-4x6-4'
+    const source = await openSession(createSimulatedDevice({ variant: sourceId }))
+    const receiver = await openSession(createSimulatedDevice({ variant: receiverId }))
+    try {
+      const sourceLayout = parseLayout(definitionForVariant(sourceId))
+      const receiverLayout = parseLayout(definitionForVariant(receiverId))
+      await source.via.setKeycode(0, 0, 0, 0x002a)
+      await source.pointer!.setAutoMouseTime(450)
+      await receiver.pointer!.setAutoMouseTime(1250)
+      const led = { r: 1, g: 2, b: 3, custom: true, passthrough: false, on: true }
+      await receiver.argos!.setLed(0, 0, led)
+      const data = JSON.parse(await exportConfig(source, sourceLayout, 'builtin', sourceId))
+      expect(data).toMatchObject({ variantId: sourceId, pointerType: 1, ledCount: 104 })
+      expect(data.leds[0]).toHaveLength(104)
+      if (version === 5) {
+        data.version = 5
+        delete data.variantId
+        delete data.pointerType
+        delete data.ledCount
+      }
+
+      const summary = await importConfig(receiver, receiverLayout, JSON.stringify(data))
+      expect(summary.skipped).toContain('Pointing settings (pointing device type differs)')
+      expect(summary.skipped).toContain('Per-LED RGB (LED count differs: backup 104, keyboard 102)')
+      expect(summary.written).toContain('Keymap')
+      expect(await receiver.via.getKeycode(0, 0, 0)).toBe(0x002a)
+      expect(await receiver.pointer!.getAutoMouseTime()).toBe(1250)
+      expect(await receiver.argos!.getLed(0, 0)).toEqual(led)
+    } finally {
+      await Promise.all([source.close(), receiver.close()])
     }
   })
 

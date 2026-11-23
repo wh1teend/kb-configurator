@@ -135,6 +135,7 @@ export class ArgosClient {
 
   private checkLedAddress(layer: number, index: number, offset: number) {
     if (this.ledCount === undefined) throw new Error('LED addressing requires a known Argos LED stride')
+    if (!this.ledCount) throw new Error('Keyboard has no Argos LED matrix')
     uint(layer, 9, 'RGB layer')
     uint(offset, this.ledCount - 1, 'LED offset')
     uint(index, this.ledCount - 1 - offset, 'LED index')

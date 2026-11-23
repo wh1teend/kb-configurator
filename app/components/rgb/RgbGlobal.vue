@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import RgbRange from './RgbRange.vue'
-import { lightingProfiles } from '~/data/lighting/profiles'
+import { rgbEffects } from '~/data/lighting/profiles'
 import type { ViaRgbColor } from '~/lib/protocol/via'
 
 type Settings = { effect: number; brightness: number; color: ViaRgbColor; speed: number }
@@ -12,7 +12,7 @@ const saving = ref(false)
 const problem = ref('')
 const disabled = computed(() => status.value !== 'connected' || saving.value)
 const colorDisabled = computed(() => disabled.value || settings.value?.effect === 0)
-const effects = computed(() => lightingProfiles[session.value?.info.productId ?? 0]?.effects ?? ['Off'])
+const effects = computed(() => session.value?.info.profile ? rgbEffects : ['Off'])
 const hasUnknownEffect = computed(() => (settings.value?.effect ?? 0) >= effects.value.length)
 
 let timer: ReturnType<typeof setTimeout> | undefined

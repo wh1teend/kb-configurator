@@ -5,7 +5,6 @@ import RgbGlobal from '~/components/rgb/RgbGlobal.vue'
 import RgbRange from '~/components/rgb/RgbRange.vue'
 import { ledIndexAt } from '~/data/lighting/profiles'
 import type { ArgosLed } from '~/lib/protocol/argos'
-import { charybdisProfile } from '~/lib/protocol/profiles'
 
 type Color = Pick<ArgosLed, 'r' | 'g' | 'b'>
 type Mode = 'color' | 'passthrough' | 'off'
@@ -33,7 +32,9 @@ const value = ref(255)
 const inspectedColor = shallowRef<Color>()
 
 const productId = computed(() => session.value?.info.productId ?? 0)
-const ledCount = computed(() => charybdisProfile(productId.value)?.ledCount ?? 0)
+const profile = computed(() => session.value?.info.profile)
+const hasRgb = computed(() => profile.value?.matrixLedCount !== 0)
+const ledCount = computed(() => profile.value?.ledCount ?? 0)
 const available = computed(() => Boolean(session.value?.argos && ledCount.value))
 const supportedLayer = computed(() => layer.value < 10)
 const toolsDisabled = computed(() => !available.value || !supportedLayer.value || reading.value || working.value || status.value !== 'connected')
@@ -42,7 +43,7 @@ const encoderCodes = computed(() => layers.value.get(layer.value)?.encoders)
 const keyIndices = computed(() => {
   const indices = new Map<string, number>()
   for (const { row, col } of layout.value?.keys ?? []) {
-    const index = ledIndexAt(productId.value, row, col)
+    const index = ledIndexAt(productId.value, ledCount.value, row, col)
     if (index !== undefined) indices.set(`${row},${col}`, index)
   }
   return indices
@@ -79,7 +80,7 @@ onScopeDispose(() => { active = false })
 watch(session, () => { layer.value = 0; selected.value = null }, { flush: 'sync' })
 watch([layer, selected], () => { inspected.value = false })
 watch([session, status, layer], ([current, connection, index], _, onCleanup) => {
-  if (!current || connection !== 'connected') return
+  if (!current || connection !== 'connected' || !hasRgb.value) return
   let cancelled = false
   onCleanup(() => { cancelled = true })
   void loadLayer(index).catch(error => {
@@ -228,7 +229,11 @@ async function editLayer(tool: typeof tools[number]) {
 </script>
 
 <template>
-  <div v-if="session" class="@container space-y-4">
+  <section v-if="session && !hasRgb" class="alert alert-soft" role="status">
+    <Icon name="lucide:info" class="size-5 shrink-0" aria-hidden="true" />
+    <h1 class="font-semibold">This keyboard has no RGB lighting</h1>
+  </section>
+  <div v-else-if="session" class="@container space-y-4">
     <h1 class="sr-only">RGB configuration</h1>
     <div v-if="layout" class="flex items-start gap-4">
       <KbLayerList v-model="layer" class="shrink-0" :names="layerNames" :disabled="working" />

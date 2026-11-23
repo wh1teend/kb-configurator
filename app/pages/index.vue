@@ -1,8 +1,33 @@
 <script setup lang="ts">
+import { KEYBOARD_VARIANTS, definitionForVariant, variantsFor } from '~/lib/keyboards'
+
 const { status, error, needsCustomDefinition, webHidAvailable, connect, reconnect, connectDemo } = useKeyboard()
 const opening = ref(false)
 const actionError = ref<string>()
 const connectionError = computed(() => actionError.value ?? error.value)
+const families = (['Charybdis', 'Dilemma'] as const).map((label) => {
+  const productIds = new Set(KEYBOARD_VARIANTS.filter(variant => variant.family === label).map(variant => variant.productId))
+  const models = [...productIds].map(id => variantsFor(id)[0]!).sort((a, b) => {
+    const left = definitionForVariant(a.id).matrix
+    const right = definitionForVariant(b.id).matrix
+    return left.rows - right.rows || left.cols - right.cols
+  })
+  return { label, models }
+})
+const variantId = ref('charybdis-3x6')
+const argos = ref(true)
+const model = computed({
+  get: () => KEYBOARD_VARIANTS.find(variant => variant.id === variantId.value)!.productId,
+  set: (productId: number) => { variantId.value = variantsFor(productId)[0]!.id },
+})
+const variants = computed(() => variantsFor(model.value))
+const pointingLabels = {
+  none: 'Standard',
+  trackball: 'Trackball',
+  cirque: 'Cirque trackpad',
+  procyon: 'Procyon trackpad',
+}
+const sideLabels = { left: 'Left-handed', right: 'Right-handed' }
 
 watch(status, (value) => {
   if (value === 'connected') void navigateTo('/keymap', { replace: true })
@@ -30,9 +55,9 @@ async function run(action: () => Promise<void>, noKeyboardMessage?: string) {
     <div class="grid w-full max-w-sm gap-6">
       <div class="card bg-base-300">
         <div class="card-body p-6">
-          <h1 id="connect-title" class="card-title text-lg text-balance">Let's connect to your keyboard</h1>
-          <p class="text-pretty">
-            Connect a Charybdis Mini or Nano with VIA firmware, or try an example keymap.
+          <h1 id="connect-title" class="card-title justify-center text-center text-lg text-balance">Let's connect to your keyboard</h1>
+          <p class="text-center text-balance">
+            Connect a Charybdis or Dilemma with VIA firmware, or try an example keymap.
           </p>
 
           <div v-if="!webHidAvailable" class="alert alert-warning alert-soft flex items-start gap-2">
@@ -53,7 +78,7 @@ async function run(action: () => Promise<void>, noKeyboardMessage?: string) {
             </div>
           </div>
 
-          <div class="mt-4 flex flex-wrap gap-3">
+          <div class="mt-4 flex flex-wrap justify-center gap-3">
             <button type="button" class="btn btn-primary" :disabled="!webHidAvailable || opening" @click="run(connect)">
               Connect
             </button>
@@ -66,18 +91,31 @@ async function run(action: () => Promise<void>, noKeyboardMessage?: string) {
               Reopen last keyboard
             </button>
           </div>
-          <div class="mt-1 grid items-start justify-items-start gap-2">
-            <button type="button" class="btn btn-outline h-auto min-h-10 px-3 py-2 leading-tight whitespace-normal" :disabled="opening" @click="run(() => connectDemo(0x1834))">
-              Load example keymap — Charybdis Mini (3x6)
-            </button>
-            <button type="button" class="btn btn-outline h-auto min-h-10 px-3 py-2 leading-tight whitespace-normal" :disabled="opening" @click="run(() => connectDemo(0x1832))">
-              Load example keymap — Charybdis Nano (3x5)
-            </button>
-            <button type="button" class="btn btn-outline h-auto min-h-10 px-3 py-2 leading-tight whitespace-normal" :disabled="opening" @click="run(() => connectDemo(0x1834, false))">
-              Example without Argos
-            </button>
-          </div>
-          <p class="mt-3 text-sm text-base-content/75">
+          <form class="mt-2 grid gap-2" @submit.prevent="run(() => connectDemo(variantId, { argos }))">
+            <p class="text-center text-sm text-base-content/75">Or try an example keymap:</p>
+            <div class="grid gap-1">
+              <label for="example-model" class="text-sm font-semibold">Model</label>
+              <select id="example-model" v-model="model" class="select select-sm w-full" :disabled="opening">
+                <optgroup v-for="family in families" :key="family.label" :label="family.label">
+                  <option v-for="item in family.models" :key="item.productId" :value="item.productId">{{ item.label }}</option>
+                </optgroup>
+              </select>
+            </div>
+            <div class="grid gap-1">
+              <label for="example-variant" class="text-sm font-semibold">Variant</label>
+              <select id="example-variant" v-model="variantId" class="select select-sm w-full" :disabled="opening">
+                <option v-for="item in variants" :key="item.id" :value="item.id">
+                  {{ item.family === 'Charybdis' ? sideLabels[item.handedness] : pointingLabels[item.pointing] }}
+                </option>
+              </select>
+            </div>
+            <label class="flex min-h-9 cursor-pointer items-center gap-2 text-sm font-semibold">
+              <input v-model="argos" type="checkbox" class="checkbox checkbox-primary checkbox-sm" :disabled="opening">
+              Argos firmware
+            </label>
+            <button type="submit" class="btn btn-outline w-full" :disabled="opening">Load example</button>
+          </form>
+          <p class="mt-3 text-center text-sm text-balance text-base-content/75">
             Using another VIA keyboard?
             <NuxtLink to="/design" class="link font-semibold">Open Design</NuxtLink>
             to load its layout.

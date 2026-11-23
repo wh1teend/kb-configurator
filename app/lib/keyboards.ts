@@ -6,6 +6,14 @@ import mini from '~/data/keyboards/charybdis_3x6.json'
 import nano from '~/data/keyboards/charybdis_3x5.json'
 import miniLeft from '~/data/keyboards/charybdis_3x6_left.json'
 import nanoLeft from '~/data/keyboards/charybdis_3x5_left.json'
+import charybdis from '~/data/keyboards/charybdis_4x6.json'
+import charybdisLeft from '~/data/keyboards/charybdis_4x6_left.json'
+import dilemma2 from '~/data/keyboards/dilemma_3x5_2.json'
+import dilemma3 from '~/data/keyboards/dilemma_3x5_3.json'
+import dilemma3Procyon from '~/data/keyboards/dilemma_3x5_3_procyon.json'
+import dilemma3Trackball from '~/data/keyboards/dilemma_3x5_3_trackball.json'
+import dilemmaMax from '~/data/keyboards/dilemma_4x6_4.json'
+import dilemmaMaxProcyon from '~/data/keyboards/dilemma_4x6_4_procyon.json'
 
 export interface CustomKeycode {
   name: string
@@ -13,13 +21,34 @@ export interface CustomKeycode {
   shortName: string
 }
 
+export type Handedness = 'right' | 'left'
+
+export interface KeyboardVariant {
+  id: string
+  label: string
+  family: 'Charybdis' | 'Dilemma'
+  productId: number
+  handedness: Handedness
+  pointing: 'trackball' | 'cirque' | 'procyon' | 'none'
+}
+
+interface PointingDevice {
+  kind: Exclude<KeyboardVariant['pointing'], 'none'>
+  /** Center and dimensions in key units. */
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
 export interface KeyboardDefinition {
   name: string
   vendorId: string
   productId: string
   matrix: { rows: number; cols: number }
-  /** Trackball center in built-in layout coordinates, not a matrix key. */
-  trackball?: { x: number; y: number }
+  pointing?: PointingDevice
+  /** The EC11 replaces the center thumb switch but mounts opposite the trackball. */
+  mirrorEncoder?: boolean
   customKeycodes?: CustomKeycode[]
   layouts: { keymap: unknown[][] }
 }
@@ -41,20 +70,48 @@ export interface LayoutKey {
 
 export interface Layout {
   keys: LayoutKey[]
-  trackball?: KeyboardDefinition['trackball']
+  pointing?: PointingDevice
+  mirrorEncoder?: boolean
   width: number
   height: number
 }
 
-export type Handedness = 'right' | 'left'
+const definitions = {
+  'charybdis-4x6': charybdis,
+  'charybdis-4x6-left': charybdisLeft,
+  'charybdis-3x6': mini,
+  'charybdis-3x6-left': miniLeft,
+  'charybdis-3x5': nano,
+  'charybdis-3x5-left': nanoLeft,
+  'dilemma-3x5-2': dilemma2,
+  'dilemma-3x5-3': dilemma3,
+  'dilemma-3x5-3-procyon': dilemma3Procyon,
+  'dilemma-3x5-3-trackball': dilemma3Trackball,
+  'dilemma-4x6-4': dilemmaMax,
+  'dilemma-4x6-4-procyon': dilemmaMaxProcyon,
+} as Record<string, KeyboardDefinition>
 
-const definitions: Record<Handedness, KeyboardDefinition[]> = {
-  right: [mini, nano],
-  left: [miniLeft, nanoLeft],
+export const KEYBOARD_VARIANTS: readonly KeyboardVariant[] = Object.entries(definitions).map(([id, def]) => ({
+  id,
+  label: def.name,
+  family: id.startsWith('charybdis-') ? 'Charybdis' : 'Dilemma',
+  productId: Number(def.productId),
+  handedness: id.endsWith('-left') ? 'left' : 'right',
+  pointing: def.pointing?.kind ?? 'none',
+}))
+
+export function variantsFor(productId: number): KeyboardVariant[] {
+  return KEYBOARD_VARIANTS.filter(variant => variant.productId === productId)
+}
+
+export function definitionForVariant(id: string): KeyboardDefinition {
+  if (!Object.hasOwn(definitions, id)) throw new Error(`Unknown keyboard variant: ${id}`)
+  return definitions[id]!
 }
 
 export function definitionFor(productId: number, handedness: Handedness = 'right'): KeyboardDefinition | undefined {
-  return definitions[handedness].find(d => Number.parseInt(d.productId, 16) === productId)
+  const variant = KEYBOARD_VARIANTS.find(variant => variant.productId === productId && variant.handedness === handedness)
+  return variant ? definitions[variant.id] : undefined
 }
 
 interface KleProps {
@@ -151,6 +208,7 @@ export function parseLayout(def: KeyboardDefinition): Layout {
       k.ry -= top
     }
   }
-  const trackball = def.trackball && { x: def.trackball.x - left, y: def.trackball.y - top }
-  return { keys, trackball, width: right - left, height: bottom - top }
+  const p = def.pointing
+  const pointing = p && { ...p, x: p.x - left, y: p.y - top }
+  return { keys, pointing, mirrorEncoder: def.mirrorEncoder, width: right - left, height: bottom - top }
 }

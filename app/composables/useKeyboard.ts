@@ -3,7 +3,7 @@ import { BASTARDKB_VENDOR_ID, getGrantedKeyboards, requestKeyboard } from '~/lib
 import { openSession, type KeyboardSession } from '~/lib/protocol/session'
 import { createSimulatedDevice, type SimulatedDevice } from '~/lib/sim/device'
 import { definitionKey } from '~/lib/customDefinitions'
-import { definitionFor, parseLayout, type Handedness, type KeyboardDefinition, type Layout } from '~/lib/keyboards'
+import { definitionForVariant, parseLayout, variantsFor, type Handedness, type KeyboardDefinition, type KeyboardVariant, type Layout } from '~/lib/keyboards'
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'desynced' | 'error'
 
@@ -15,30 +15,71 @@ const status = ref<ConnectionStatus>('disconnected')
 const error = ref<string | null>(null)
 const needsCustomDefinition = ref(false)
 const definitionSource = ref<'builtin' | 'custom'>('builtin')
+const variant = shallowRef<KeyboardVariant>()
+const variantOptions = shallowRef<readonly KeyboardVariant[]>([])
 const modelName = computed(() => {
-  const name = definition.value?.name
-  return name && definitionSource.value === 'builtin' && session.value?.info.encoders ? `${name} · EC11` : name
+  const selected = variant.value
+  if (!selected || definitionSource.value === 'custom') return definition.value?.name
+  const ec11 = selected.family === 'Charybdis' && (selected.productId === 0x1832 || selected.productId === 0x1834)
+  return ec11 && session.value?.info.encoders ? `${selected.label} · EC11` : selected.label
 })
 const handednessKnown = computed(() => session.value?.info.argos !== undefined)
-const handedness = computed<Handedness>(() => session.value?.info.argos?.pointingSide ?? 'right')
+const handedness = computed<Handedness>(() => session.value?.info.argos?.pointingSide ?? variant.value?.handedness ?? 'right')
 const demo = ref(false)
 // The in-memory firmware behind demo mode, for demo-only controls (test page).
 const simulator = shallowRef<SimulatedDevice | null>(null)
 let device: HidDeviceLike | null = null
 
-async function attach(dev: HidDeviceLike, isDemo: boolean, custom?: KeyboardDefinition) {
+const pointingTypes: Partial<Record<number, KeyboardVariant['pointing']>> = { 1: 'procyon', 2: 'trackball', 3: 'cirque' }
+
+function variantStorageKey(dev: HidDeviceLike) {
+  return `charybdis.variant:${definitionKey(dev.vendorId, dev.productId)}`
+}
+
+function preferredVariant(dev: HidDeviceLike) {
+  try { return localStorage.getItem(variantStorageKey(dev)) } catch { return null }
+}
+
+function setVariant(id: string) {
+  const s = session.value
+  const dev = device
+  const selected = variantOptions.value.find(item => item.id === id)
+  if (!s || !dev || !selected || selected === variant.value || status.value !== 'connected') return
+  const def = definitionForVariant(id)
+  definition.value = def
+  layout.value = parseLayout(def)
+  variant.value = selected
+  // Session-keyed consumers must discard selections and keymaps projected through the old layout.
+  session.value = { ...s }
+  try { localStorage.setItem(variantStorageKey(dev), id) } catch { /* Keep the in-memory choice. */ }
+}
+
+async function attach(dev: HidDeviceLike, custom?: KeyboardDefinition, demoVariantId?: string) {
   await detach()
   status.value = 'connecting'
   error.value = null
   let opened: KeyboardSession | undefined
   try {
-    const builtIn = dev.vendorId === BASTARDKB_VENDOR_ID
-    if (!custom && !(builtIn && definitionFor(dev.productId))) {
+    const supported = dev.vendorId === BASTARDKB_VENDOR_ID ? variantsFor(dev.productId) : []
+    if (!custom && !supported.length) {
       needsCustomDefinition.value = true
       throw new Error(`No keyboard definition found for ${definitionKey(dev.vendorId, dev.productId)}.`)
     }
     const s = opened = await openSession(dev)
-    const def = (custom ?? definitionFor(dev.productId, s.info.argos?.pointingSide))!
+    const detectedSide = s.info.argos?.pointingSide
+    const pointer = pointingTypes[s.info.pointerType ?? 0]
+    const candidates = supported.filter(item =>
+      (!detectedSide || item.handedness === detectedSide) && (!pointer || item.pointing === pointer),
+    )
+    const preferredId = !demoVariantId && !custom && candidates.length > 1 ? preferredVariant(dev) : null
+    const selected = demoVariantId
+      ? supported.find(item => item.id === demoVariantId)
+      : candidates.find(item => item.id === preferredId) ?? candidates[0]
+    const def = custom ?? (selected && definitionForVariant(selected.id))
+    if (!def) {
+      needsCustomDefinition.value = true
+      throw new Error(`No built-in definition matches ${definitionKey(dev.vendorId, dev.productId)} and the firmware's reported hardware.`)
+    }
     const { rows, cols } = def.matrix
     if (s.info.matrix && (s.info.matrix.rows !== rows || s.info.matrix.cols !== cols)) {
       throw new Error(`The ${rows} × ${cols} custom matrix does not match the keyboard's ${s.info.matrix.rows} × ${s.info.matrix.cols} matrix.`)
@@ -49,12 +90,15 @@ async function attach(dev: HidDeviceLike, isDemo: boolean, custom?: KeyboardDefi
     s.info.matrix ??= def.matrix
     const parsedLayout = parseLayout(def)
     s.transport.onStateChange((state) => {
+      if (session.value?.transport !== s.transport) return
       if (state === 'desynced') status.value = 'desynced'
-      if (state === 'closed' && session.value === s) status.value = 'disconnected'
+      if (state === 'closed') status.value = 'disconnected'
     })
     device = dev
-    demo.value = isDemo
-    simulator.value = isDemo ? (dev as SimulatedDevice) : null
+    demo.value = demoVariantId !== undefined
+    simulator.value = demoVariantId ? (dev as SimulatedDevice) : null
+    variant.value = selected
+    variantOptions.value = demoVariantId || custom || candidates.length < 2 ? [] : candidates
     definition.value = def
     layout.value = parsedLayout
     definitionSource.value = custom ? 'custom' : 'builtin'
@@ -74,6 +118,8 @@ async function detach() {
   layout.value = null
   needsCustomDefinition.value = false
   definitionSource.value = 'builtin'
+  variant.value = undefined
+  variantOptions.value = []
   device = null
   simulator.value = null
   if (s) await s.close().catch(() => {})
@@ -88,7 +134,8 @@ if (import.meta.client && 'hid' in navigator) {
 
 export function useKeyboard() {
   const custom = useCustomDefinitions()
-  const attachDevice = (dev: HidDeviceLike, isDemo: boolean) => attach(dev, isDemo, custom.find(dev.vendorId, dev.productId))
+  const attachDevice = (dev: HidDeviceLike, demoId?: string) =>
+    attach(dev, demoId ? undefined : custom.find(dev.vendorId, dev.productId), demoId)
 
   return {
     // shallowReadonly: a deep readonly proxy would wrap the protocol clients
@@ -96,6 +143,9 @@ export function useKeyboard() {
     session: shallowReadonly(session),
     definition: shallowReadonly(definition),
     modelName,
+    variantId: computed(() => variant.value?.id),
+    variantOptions: shallowReadonly(variantOptions),
+    setVariant,
     layout: shallowReadonly(layout),
     handedness,
     handednessKnown,
@@ -110,25 +160,25 @@ export function useKeyboard() {
     /** Closes and reopens the current device; the only way out of `desynced`. */
     async recover() {
       const dev = device
-      const wasDemo = demo.value
+      const demoId = demo.value ? variant.value?.id : undefined
       if (!dev) return
       await detach()
       await dev.close().catch(() => {})
-      await attachDevice(dev, wasDemo)
+      await attachDevice(dev, demoId)
     },
     /** Shows the browser device picker, then opens the chosen keyboard. */
     async connect() {
       const dev = await requestKeyboard()
-      if (dev) await attachDevice(dev, false)
+      if (dev) await attachDevice(dev)
     },
     /** Reopens a keyboard this site was already granted, without a picker. */
     async reconnect() {
       const [dev] = await getGrantedKeyboards()
-      if (dev) await attachDevice(dev, false)
+      if (dev) await attachDevice(dev)
     },
     /** Offline mode against the in-memory firmware simulator. */
-    async connectDemo(productId: 0x1834 | 0x1832, argos = true) {
-      await attachDevice(createSimulatedDevice({ productId, argos }), true)
+    async connectDemo(variantId: string, options: { argos?: boolean } = {}) {
+      await attachDevice(createSimulatedDevice({ variant: variantId, argos: options.argos ?? true }), variantId)
     },
     disconnect: detach,
   }

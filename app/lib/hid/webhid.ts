@@ -1,11 +1,12 @@
 import type { HidDeviceLike } from './types'
+import { CHARYBDIS_PROFILES } from '../protocol/profiles'
 
-/** USB vendor identifier and Raw HID collection shared by both EC11 keyboards. */
+/** BastardKB USB vendor identifier. */
 export const BASTARDKB_VENDOR_ID = 0xa8f8
 
 const usagePage = 0xff60
 const usage = 0x61
-const supportedProducts = [0x1834, 0x1832]
+const supportedProducts = Object.keys(CHARYBDIS_PROFILES).map(Number)
 const filters = [
   ...supportedProducts.map(productId => ({ vendorId: BASTARDKB_VENDOR_ID, productId, usagePage, usage })),
   { usagePage, usage },

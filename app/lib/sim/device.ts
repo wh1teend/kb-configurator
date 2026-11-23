@@ -1,21 +1,28 @@
 import { REPORT_SIZE, type HidDeviceLike, type HidInputReport } from '../hid/types'
 import { BASTARDKB_VENDOR_ID } from '../hid/webhid'
-import { CHARYBDIS_PROFILES, type CharybdisProductId } from '../protocol/profiles'
+import { KEYBOARD_VARIANTS } from '../keyboards'
+import { charybdisProfile, type BastardKbProductId } from '../protocol/profiles'
 import { uint } from '../protocol/bytes'
 import { TEXT_SLOT_COUNT, TEXT_SLOT_KEYCODE_BASE } from '../protocol/textSlots'
 import miniKeymap from './defaults/charybdis_3x6.json'
 import nanoKeymap from './defaults/charybdis_3x5.json'
+import vendorDefaults from './defaults/vendor.json'
+import { simulateLayerMeta } from './layerMeta'
 import { simulateTextSlots } from './textSlots'
 
-/** Select a board and optionally omit one of its compiled protocol handlers. */
-export interface SimulatedDeviceOptions {
-  productId: CharybdisProductId
-  /** Default: enabled for the EC11 demo, disabled for the VIA-only demo. */
+/** Choose the demo by variant, or by product ID for the right-handed default. */
+export type SimulatedDeviceOptions = (
+  | { variant: string; productId?: never }
+  | { productId: BastardKbProductId; variant?: never }
+) & {
+  /** Override the encoder-map handler on variants that have encoder slots. */
   encoders?: boolean
   pointer?: boolean
   argos?: boolean
   /** Default: enabled for the EC11 demo, disabled for the VIA-only demo. */
   textSlots?: boolean
+  /** Default: enabled for the EC11 demo, disabled for the VIA-only demo. */
+  layerMeta?: boolean
   /** Initial simulated secure state; locked by default. */
   secureUnlocked?: boolean
 }
@@ -35,46 +42,59 @@ export interface SimulatedDevice extends HidDeviceLike {
   pressTextSlot(slot: number): void
 }
 
-/** Simulate the EC11 firmware's HID packet handling without a physical keyboard. */
+const ec11Defaults = {
+  'charybdis-3x6': {
+    keymap: miniKeymap.map(layer => layer.flat()),
+    encoders: [[0xda, 0xd9, 0, 0], [0xa9, 0xaa, 0, 0], [0x012b, 0x032b, 0, 0], [0xdc, 0xdb, 0, 0]],
+  },
+  'charybdis-3x5': {
+    keymap: nanoKeymap.map(layer => layer.flat()),
+    encoders: [[0xda, 0xd9, 0, 0], [1, 1, 0, 0], [0x012b, 0x032b, 0, 0], [0xa9, 0xaa, 0, 0], [0xdc, 0xdb, 0, 0], [1, 1, 0, 0], [1, 1, 0, 0]],
+  },
+}
+const defaults: Record<string, { keymap: number[][]; encoders: number[][] }> = { ...ec11Defaults, ...vendorDefaults }
+const pointingTypes = { none: 0, procyon: 1, trackball: 2, cirque: 3 } as const
+
+/** Simulate an EC11 or vendor firmware's HID handling without a physical keyboard. */
 export function createSimulatedDevice(options: SimulatedDeviceOptions): SimulatedDevice {
-  const { productId, pointer = true, argos = true, encoders: encoder = argos, textSlots: hasTextSlots = argos } = options
+  const { pointer = true, argos = true, textSlots: hasTextSlots = argos, layerMeta: hasLayerMeta = argos } = options
+  const variant = options.variant !== undefined
+    ? KEYBOARD_VARIANTS.find(board => board.id === options.variant)
+    : KEYBOARD_VARIANTS.find(board => board.productId === options.productId && board.handedness === 'right')
+  if (!variant) throw new Error(`Unknown demo keyboard: ${options.variant ?? options.productId}`)
+  const { id, productId, handedness } = variant
+  const pointingType = pointingTypes[variant.pointing]
+  const profile = charybdisProfile(productId, pointingType)
+  const compiled = defaults[id]
+  if (!profile || !compiled) throw new Error(`Missing demo firmware data for ${id}`)
+  const { rows, cols, ledCount } = profile
+  const encoderCount = (options.encoders ?? (variant.family === 'Dilemma' || argos))
+    ? (compiled.encoders[0]?.length ?? 0) / 2
+    : 0
+  const encoderStride = encoderCount * 2
+  const layers = argos || productId === 0x1836 || productId === 0x1837 ? 8 : compiled.keymap.length
   let secureUnlocked = options.secureUnlocked ?? false
-  const { rows, cols, ledCount, name } = CHARYBDIS_PROFILES[productId]
-  const matrix = new Uint8Array(rows) // Both EC11 targets fit one byte per row.
-  const mini = productId === 0x1834
-  const compiledKeymap = mini ? miniKeymap : nanoKeymap
-  const compiledLayers = compiledKeymap.length
-  const layers = argos ? 8 : compiledLayers
-  const layerBytes = rows * cols * 2
+  const matrix = new Uint8Array(rows) // All built-in targets fit one byte per row.
+  const layerSize = rows * cols
+  const layerBytes = layerSize * 2
   const keyBytes = new Uint8Array(layers * layerBytes)
   const keys = new DataView(keyBytes.buffer)
-  const encoders = new Uint16Array(layers * 4)
+  const encoders = new Uint16Array(layers * encoderStride)
   // Non-Argos RP2040 defaults: 4096 bytes minus core/VIA, keys, and optional encoder map.
-  const macros = new Uint8Array(argos ? 8192 : 4096 - 41 - keys.byteLength - (encoder ? encoders.byteLength : 0))
-
-  // Defaults in CCW/CW order from each flashed keymap's encoder_map.
-  const wheel = [0xd9, 0xda]
-  const volume = [0xaa, 0xa9]
-  const tabs = [0x032b, 0x012b]
-  const horizontal = [0xdb, 0xdc]
-  const transparent = [1, 1]
-  const encoderDefaults = mini
-    ? [wheel, volume, tabs, horizontal]
-    : [wheel, transparent, tabs, volume, horizontal, transparent, transparent]
+  const macros = new Uint8Array(argos ? 8192 : 4096 - 41 - keys.byteLength - encoders.byteLength)
 
   const resetKeymap = () => {
-    let offset = 0
     for (let layer = 0; layer < layers; layer++) {
-      for (let row = 0; row < rows; row++) {
-        const defaults = compiledKeymap[layer]?.[row]
-        for (let col = 0; col < cols; col++, offset += 2) {
-          keys.setUint16(offset, defaults ? defaults[col]! : 1) // KC_TRNS above the compiled layers.
-        }
+      const keymap = compiled.keymap[layer]
+      for (let i = 0; i < layerSize; i++) {
+        keys.setUint16(layer * layerBytes + i * 2, keymap?.[i] ?? 1) // KC_TRNS above the compiled layers.
       }
-    }
-    for (let layer = 0; layer < layers; layer++) {
-      const [ccw, cw] = encoderDefaults[layer] ?? transparent
-      encoders.set([ccw!, cw!, Number(layer >= compiledLayers), Number(layer >= compiledLayers)], layer * 4)
+      if (encoderStride) {
+        const encoderMap = compiled.encoders[layer]
+        const start = layer * encoderStride
+        if (encoderMap) encoders.set(encoderMap, start)
+        else encoders.fill(1, start, start + encoderStride)
+      }
     }
   }
   resetKeymap()
@@ -87,8 +107,10 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
     if (opened) for (const listener of listeners) listener({ data })
   }
   const textSlots = hasTextSlots ? simulateTextSlots(emit) : null
+  const layerMeta = hasLayerMeta ? simulateLayerMeta(layers) : null
 
-  const rgb = { enabled: true, brightness: 64, hue: 0, sat: 255, speed: 32, effect: 13 }
+  const rgbMax = variant.family === 'Dilemma' ? 176 : 255
+  const rgb = { enabled: true, brightness: variant.family === 'Dilemma' ? 128 : 64, hue: 0, sat: 255, speed: 32, effect: 13 }
   const rgbEeprom = { ...rgb }
   const comboCount = 24
   const comboKeys = 4
@@ -97,7 +119,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const taps = Array.from({ length: tapDanceCount }, () => new Uint16Array(5))
   const leds = new Uint8Array(10 * ledCount * 6)
   for (let layer = 1; layer < 10; layer++) {
-    const color = fullSaturationRgb((layer * 36) & 255).map(value => Math.trunc(value * rgb.brightness / 255))
+    const color = fullSaturationRgb((layer * 36) & 255).map(value => Math.trunc(value * rgb.brightness / rgbMax))
     color.push(0, 1, 1)
     for (let i = 0; i < ledCount; i++) leds.set(color, (layer * ledCount + i) * 6)
   }
@@ -144,13 +166,13 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
       case 0x07:
       case 0x08:
       case 0x09:
-        if (data[1] === 0) return textSlots?.command(data) ?? false
-        if (data[1] !== 3) return false
+        if (data[1] === 0) return (textSlots?.command(data) || layerMeta?.(data)) ?? false
+        if (data[1] !== 3 || !ledCount) return false
         if (cmd === 0x09) { Object.assign(rgbEeprom, rgb); break }
         switch (data[2]) {
           case 1:
-            if (cmd === 0x08) data[3] = rgb.brightness
-            else if (rgb.enabled) rgb.brightness = data[3]!
+            if (cmd === 0x08) data[3] = Math.floor(rgb.brightness * 255 / rgbMax)
+            else if (rgb.enabled) rgb.brightness = Math.floor(data[3]! * (rgbMax + 1) / 256)
             break
           case 2:
             if (cmd === 0x08) data[3] = rgb.enabled ? rgb.effect : 0
@@ -187,8 +209,10 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
       case 0x11: data[1] = layers; break
       case 0x14:
       case 0x15: {
-        if (!encoder) return false
-        const index = data[1]! < layers && data[2]! < 2 ? data[1]! * 4 + data[2]! * 2 + Number(data[3] !== 0) : -1
+        if (!encoderCount) return false
+        const index = data[1]! < layers && data[2]! < encoderCount
+          ? data[1]! * encoderStride + data[2]! * 2 + Number(data[3] === 0)
+          : -1
         if (cmd === 0x14) view.setUint16(4, encoders[index] ?? 0)
         else if (index >= 0) encoders[index] = view.getUint16(4)
         break
@@ -220,7 +244,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
         if (mode && data[4]! < 2) mode.invert[data[4]!] = Number(data[5] !== 0)
         break
       case 4:
-        data[3] = 2
+        data[3] = pointingType
         data.fill(0, 4, 18)
         data[18] = autoMouse
         data[19] = autoPrecision
@@ -245,7 +269,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
         data.set([tapDanceCount, comboCount, comboKeys, theme, 0, 0, 8, welcome], 4)
         view.setUint16(12, tappingTerm)
         view.setUint16(14, comboTerm)
-        data[16] = 0 // Right side.
+        data[16] = Number(handedness === 'left')
         break
       case 2: {
         const combo = combos[index]
@@ -268,7 +292,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
         break
       }
       case 0x0c:
-        if (!pointer) return undefined
+        if (!pointer || !pointingType) return undefined
         pointerCommand(data, view)
         break
       case 0x0e: {
@@ -318,6 +342,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
         break
       }
       case 0x14: {
+        if (!ledCount) break
         const address = (index * ledCount + data[3]! + data[4]!) * 6
         for (let i = 0; i < 6; i++) data[2 + i] = leds[address + i] ?? 0
         break
@@ -345,7 +370,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
     get opened() { return opened },
     vendorId: BASTARDKB_VENDOR_ID,
     productId,
-    productName: `${name} · Demo`,
+    productName: `${variant.label} · Demo`,
     async open() {
       if (opened) return
       opened = true

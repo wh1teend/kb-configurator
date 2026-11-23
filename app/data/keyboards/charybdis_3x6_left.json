@@ -2,7 +2,7 @@
   "name": "Charybdis Mini (3x6) Left-handed",
   "vendorId": "0xA8F8",
   "productId": "0x1834",
-  "trackball": {"x": 3.82, "y": 4.64},
+  "pointing": {"kind": "trackball", "x": 3.82, "y": 4.64, "w": 1.15, "h": 1.15},
   "matrix": {
     "rows": 8,
     "cols": 6

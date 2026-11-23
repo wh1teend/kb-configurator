@@ -1,13 +1,3 @@
-<script lang="ts">
-export interface TrackballSlot {
-  id: string
-  icon: string
-  label: string
-  value: string
-  title: string
-}
-</script>
-
 <script setup lang="ts">
 import { keyLegend, textSlotIndex } from '~/lib/legends'
 import { layoutKeyCenter, type Layout } from '~/lib/keyboards'
@@ -21,7 +11,8 @@ const props = defineProps<{
   disabled?: ReadonlySet<string>
   layerNames?: readonly string[]
   encoderCodes?: ReadonlyMap<number, { ccw: number; cw: number }>
-  trackballSlots?: readonly TrackballSlot[]
+  pointerDpi?: number
+  pointerEditor?: boolean
 }>()
 const emit = defineEmits<{ select: [id: string] }>()
 const { language } = useKeyboardLanguage()
@@ -54,12 +45,13 @@ function legend(code?: number) {
 
 const deviceDiameter = 1.15
 const geometry = computed(() => {
-  const { trackball, width, keys } = props.layout
+  const { pointing, mirrorEncoder, width, keys } = props.layout
   return keys.map(key => {
     const encoder = hasEncoders.value ? key.encoder : undefined
-    const mirrored = encoder !== undefined && trackball
+    const mirrored = encoder !== undefined && mirrorEncoder && pointing
     const center = mirrored ? { x: width - mirrored.x, y: mirrored.y } : layoutKeyCenter(key)
-    return { ...key, ...center, r: mirrored ? 0 : key.r, encoder, rotary: !!mirrored, id: `${key.row},${key.col}` }
+    const builtInKnob = encoder !== undefined && !!pointing
+    return { ...key, ...center, r: builtInKnob ? 0 : key.r, encoder, mirrored: !!mirrored, id: `${key.row},${key.col}` }
   })
 })
 const keys = computed(() => geometry.value.map(key => {
@@ -74,9 +66,9 @@ const encoders = computed(() => geometry.value.flatMap(key => {
   const codes = props.encoderCodes?.get(index)
   return [{
     id: key.id, index,
-    x: key.rotary ? key.x : key.x - Math.sin(key.r * Math.PI / 180) * (key.h / 2 + encoderOffset + slotHeight / 2),
-    y: key.rotary
-      ? Math.max(props.layout.height, key.y + deviceDiameter / 2) + encoderOffset
+    x: key.x - Math.sin(key.r * Math.PI / 180) * (key.h / 2 + encoderOffset + slotHeight / 2),
+    y: props.layout.pointing
+      ? Math.max(props.layout.height, key.y + (key.mirrored ? deviceDiameter : key.h) / 2) + encoderOffset
       : key.y + key.h / 2 + encoderOffset,
     slots: directions.map(direction => {
       const code = codes?.[direction.id]
@@ -89,34 +81,26 @@ const encoders = computed(() => geometry.value.flatMap(key => {
   }]
 }))
 const contentHeight = computed(() => Math.max(props.layout.height, ...encoders.value.map(key => key.y + slotHeight + 0.02)))
-const trackballEditable = computed(() => props.trackballSlots !== undefined && !!session.value?.pointer)
-const trackball = computed(() => {
-  const { width, trackball } = props.layout
-  if (!trackball && !session.value?.pointer) return
-  const diameter = Math.min(deviceDiameter, width / 2)
-  return {
-    // VIA layouts without a known center put the ball below the keys.
-    x: trackball?.x ?? width * (handedness.value === 'left' ? .25 : .75),
-    y: trackball?.y ?? contentHeight.value + .15 + diameter / 2,
-    diameter,
-  }
+const pointerEditable = computed(() => props.pointerEditor && !!session.value?.pointer)
+const pointer = computed(() => {
+  const { width, pointing } = props.layout
+  if (pointing) return pointing
+  if (!session.value?.pointer) return
+  const size = Math.min(deviceDiameter, width / 2)
+  return { kind: 'trackball' as const, x: width * (handedness.value === 'left' ? .25 : .75), y: contentHeight.value + .15 + size / 2, w: size, h: size }
 })
-const trackballChips = computed(() => {
-  const ball = trackball.value
-  const length = props.trackballSlots?.length
-  if (!ball || !length) return
-  const width = props.layout.width
-  const columns = Math.max(1, Math.min(7, length, Math.floor(width / .8)))
-  const radius = columns * .4
-  const rows = Math.ceil(length / columns)
-  // Built-in circular controls occupy opposite halves and can share a chip row.
-  const capBottom = props.layout.trackball ? props.layout.height : contentHeight.value
-  const y = Math.max(capBottom, ball.y + ball.diameter / 2) + encoderOffset
-  const x = width < radius * 2 ? width / 2 : Math.min(width - radius, Math.max(radius, ball.x))
-  return { columns, x, y, bottom: y + rows * (slotHeight + .05) }
+const pointerName = computed(() => pointer.value?.kind === 'trackball' ? 'Trackball' : 'Trackpad')
+const pointerTitle = computed(() => `${pointerName.value} settings`)
+const pointerSlotY = computed(() => {
+  const device = pointer.value
+  if (!device) return 0
+  const keyBottom = props.layout.mirrorEncoder ? props.layout.height : contentHeight.value
+  return Math.max(keyBottom, device.y + device.h / 2) + encoderOffset
 })
 const height = computed(() => Math.max(
-  contentHeight.value, (trackball.value?.y ?? 0) + (trackball.value?.diameter ?? 0) / 2, trackballChips.value?.bottom ?? 0,
+  contentHeight.value,
+  (pointer.value?.y ?? 0) + (pointer.value?.h ?? 0) / 2,
+  pointerEditable.value ? pointerSlotY.value + slotHeight + .02 : 0,
 ))
 </script>
 
@@ -130,7 +114,7 @@ const height = computed(() => Math.max(
     >
       <button
         v-for="key of keys" :key="key.id" type="button" class="btn btn-primary btn-soft kb-cap"
-        :class="{ 'kb-knob': key.encoder !== undefined, 'kb-circular-device': key.rotary }"
+        :class="{ 'kb-knob': key.encoder !== undefined, 'kb-circular-device': key.mirrored }"
         :data-key-id="key.id"
         :data-highlight="highlights?.get(key.id)"
         :data-led-off="key.ledOff ? '' : undefined"
@@ -138,7 +122,7 @@ const height = computed(() => Math.max(
         :aria-label="`${key.encoder === undefined ? 'Key' : 'Encoder press'} ${key.id}${key.face ? `: ${key.face.title}` : ''}${key.ledOff ? ' · LED off' : ''}`"
         :title="key.face?.title"
         :disabled="disabled?.has(key.id)"
-        :style="{ '--x': key.x, '--y': key.y, '--w': key.w, '--h': key.h, '--size': deviceDiameter, '--led-color': key.color, rotate: `${key.r}deg` }"
+        :style="{ '--x': key.x, '--y': key.y, '--w': key.w, '--h': key.h, '--device-w': deviceDiameter, '--device-h': deviceDiameter, '--led-color': key.color, rotate: `${key.r}deg` }"
         @click="emit('select', key.id)"
       >
         <template v-if="key.face">
@@ -170,32 +154,29 @@ const height = computed(() => Math.max(
         </button>
       </div>
       <component
-        :is="trackballEditable ? 'button' : (trackballSlots === undefined && session?.pointer ? NuxtLink : 'span')"
-        v-if="trackball"
-        class="kb-trackball kb-circular-device"
-        :type="trackballEditable ? 'button' : undefined"
-        :to="trackballSlots === undefined && session?.pointer ? '/settings#trackball-heading' : undefined"
-        :role="trackballEditable || (trackballSlots === undefined && session?.pointer) ? undefined : 'img'"
-        :data-key-id="trackballEditable ? 'pointer:general' : undefined"
-        :aria-pressed="trackballEditable ? selected === 'pointer:general' : undefined"
-        :aria-label="trackballEditable ? 'Trackball: General' : 'Trackball'"
-        :title="trackballEditable ? 'General trackball settings' : 'Trackball'"
-        :style="{ '--x': trackball.x, '--y': trackball.y, '--size': trackball.diameter }"
-        @click="trackballEditable && emit('select', 'pointer:general')"
+        :is="pointerEditable ? 'button' : (!pointerEditor && session?.pointer ? NuxtLink : 'span')"
+        v-if="pointer"
+        class="kb-trackball"
+        :class="{ 'kb-circular-device': pointer.kind === 'trackball', 'kb-trackpad': pointer.kind !== 'trackball', 'kb-trackpad-circle': pointer.kind === 'cirque' }"
+        :type="pointerEditable ? 'button' : undefined"
+        :to="!pointerEditor && session?.pointer ? '/settings#trackball-heading' : undefined"
+        :role="pointerEditable || session?.pointer ? undefined : 'img'"
+        :data-key-id="pointerEditable ? 'pointer:general' : undefined"
+        :aria-pressed="pointerEditable ? selected === 'pointer:general' : undefined"
+        :aria-label="pointerEditable ? pointerTitle : pointerName"
+        :title="pointerEditable ? pointerTitle : pointerName"
+        :style="{ '--x': pointer.x, '--y': pointer.y, '--size': pointer.w, '--device-w': pointer.w, '--device-h': pointer.h }"
+        @click="pointerEditable && emit('select', 'pointer:general')"
       />
-      <div
-        v-if="trackballChips" class="kb-encoder kb-trackball-chips" role="group" aria-label="Trackball modes"
-        :style="{ '--x': trackballChips.x, '--y': trackballChips.y, '--slot-columns': trackballChips.columns }"
-      >
+      <div v-if="pointer && pointerEditable" class="kb-encoder" :style="{ '--x': pointer.x, '--y': pointerSlotY }">
         <button
-          v-for="slot in trackballSlots"
-          :key="slot.id" type="button" class="btn btn-soft kb-slot"
-          :data-key-id="slot.id" :aria-pressed="selected === slot.id"
-          :aria-label="slot.title" :title="slot.title"
-          @click="emit('select', slot.id)"
+          type="button" class="btn btn-soft kb-slot" data-key-id="pointer:dpi"
+          :aria-pressed="selected === 'pointer:general'"
+          :aria-label="pointerDpi === undefined ? pointerTitle : `${pointerTitle}: ${pointerDpi} DPI`" :title="pointerTitle"
+          @click="emit('select', 'pointer:general')"
         >
-          <Icon :name="slot.icon" aria-hidden="true" />
-          <span class="kb-slot-label" aria-hidden="true">{{ slot.value }}</span>
+          <Icon name="lucide:mouse-pointer-2" aria-hidden="true" />
+          <span class="kb-slot-label" aria-hidden="true">{{ pointerDpi ?? '–' }}</span>
         </button>
       </div>
     </div>
@@ -246,14 +227,21 @@ const height = computed(() => Math.max(
 .kb-knob { border-radius: 50%; }
 .kb-circular-device {
   --device-color: color-mix(in oklab, var(--led-color, var(--color-base-300)) 34%, var(--color-base-300));
-  width: calc(var(--size) * var(--unit));
-  height: calc(var(--size) * var(--unit));
+  width: calc(var(--device-w) * var(--unit));
+  height: calc(var(--device-h) * var(--unit));
   border-radius: 50%;
   background: radial-gradient(circle at 34% 31%,
     color-mix(in oklab, var(--color-base-content) 26%, var(--device-color)),
     var(--device-color) 68%);
   box-shadow: inset 0 1px 3px color-mix(in oklab, var(--color-base-content) 16%, transparent);
 }
+.kb-trackpad {
+  width: calc(var(--device-w) * var(--unit));
+  height: calc(var(--device-h) * var(--unit));
+  background: color-mix(in oklab, var(--color-base-content) 7%, var(--color-base-300));
+  box-shadow: inset 0 1px 3px color-mix(in oklab, var(--color-base-content) 12%, transparent);
+}
+.kb-trackpad-circle { border-radius: 50%; }
 .kb-trackball:is(a, button):not(:disabled) { cursor: pointer; }
 .kb-trackball:is(a, button):not(:disabled):hover { border-color: var(--color-primary); }
 .kb-cap[data-led-off] { border-style: dashed; }
@@ -327,10 +315,6 @@ const height = computed(() => Math.max(
   translate: -50% 0;
   display: flex;
   gap: calc(var(--unit) * .05);
-}
-.kb-trackball-chips {
-  display: grid;
-  grid-template-columns: repeat(var(--slot-columns), max-content);
 }
 .kb-slot {
   width: calc(var(--unit) * .75);
