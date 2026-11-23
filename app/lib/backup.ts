@@ -5,12 +5,13 @@ import type { PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from './pr
 import type { KeyboardSession } from './protocol/session'
 import type { ViaRgbColor, ViaClient } from './protocol/via'
 
-const VERSION = 3
+const VERSION = 4
 const ENCODER_SLOTS = 2 // Both EC11 builds store two slots, though only slot 0 is physical.
 const LED_LAYERS = 10 // The Argos LED store is independent of the VIA layer count.
 const MODES = 14
 const WORD = 0xffff
 const BYTE = 0xff
+const textEncoder = new TextEncoder()
 
 type Encoder = { ccw: number; cw: number }
 type PointerMode = Pick<PointerModeInfo, 'dpi' | 'invertX' | 'invertY' | 'activateOnLayer' | 'customKeys'>
@@ -34,6 +35,7 @@ type Backup = {
   layerCount: number
   matrix: { rows: number; cols: number }
   layers: number[][]
+  textSlots?: { slotCount: number; maxLen: number; slots: string[] }
   encoders?: Encoder[][]
   macros?: MacroBackup
   argos?: ArgosBackup
@@ -73,7 +75,7 @@ function layoutFingerprint(layout: Layout): string {
 }
 
 export async function exportConfig(
-  { info, via, argos, pointer }: KeyboardSession,
+  { info, via, argos, pointer, textSlots }: KeyboardSession,
   layout: Layout,
   definitionSource: Backup['definitionSource'],
 ): Promise<string> {
@@ -86,6 +88,10 @@ export async function exportConfig(
     definitionSource,
     layoutFingerprint: layoutFingerprint(layout),
     layers: await readEach(layerCount, async layer => Array.from(await via.getLayer(layer, rows, cols))),
+  }
+  if (textSlots) {
+    const { slotCount, maxLen } = await textSlots.info()
+    data.textSlots = { slotCount, maxLen, slots: await readEach(slotCount, slot => textSlots.read(slot)) }
   }
   if (info.encoders) {
     data.encoders = await readEach(layerCount, layer => readEach(ENCODER_SLOTS, async index => ({
@@ -164,7 +170,7 @@ function sameKeys(a: readonly number[], b: readonly number[]) {
 }
 
 export async function importConfig(
-  { info, via, argos, pointer }: KeyboardSession,
+  { info, via, argos, pointer, textSlots }: KeyboardSession,
   layout: Layout,
   json: string,
   onProgress?: (progress: ImportProgress) => void,
@@ -174,7 +180,7 @@ export async function importConfig(
   const data = record(parsed, 'expected a JSON object')
   if (data.version === 1) invalid('backup version 1 does not record handedness or layout; export a new backup from the source keyboard')
   if (data.version === 2) invalid('backup version 2 does not record the vendor ID; export a new backup from the source keyboard')
-  if (data.version !== VERSION) invalid('unsupported backup version')
+  if (data.version !== VERSION && data.version !== 3) invalid('unsupported backup version')
   if (data.vendorId !== info.vendorId) invalid('vendor ID does not match this keyboard')
   if (data.productId !== info.productId) invalid('product ID does not match this keyboard')
   if (data.layerCount !== info.layerCount) invalid('layer count does not match this keyboard')
@@ -197,6 +203,29 @@ export async function importConfig(
   jobs.push({ section: 'Keymap', write: async () => {
     for (const [layer, keys] of layers.entries()) await via.setLayer(layer, rows, cols, keys)
   } })
+
+  if (data.version === VERSION && data.textSlots !== undefined) {
+    const backup = record(data.textSlots, 'text slots')
+    const slotCount = int(backup.slotCount, BYTE, 'text slot count')
+    const maxLen = int(backup.maxLen, BYTE, 'text slot byte limit')
+    if (!slotCount || !maxLen) invalid('text slot capacity')
+    const target = textSlots ? await textSlots.info() : undefined
+    if (target && slotCount > target.slotCount) invalid(`text slot count exceeds this keyboard’s ${target.slotCount} slots`)
+    const slots = size(backup.slots, slotCount, 'text slots').map((text, slot) => {
+      if (typeof text !== 'string') invalid(`TS_${slot} must be a string`)
+      const bytes = textEncoder.encode(text).length
+      if (bytes > maxLen) invalid(`TS_${slot} exceeds the backup’s ${maxLen} UTF-8 byte limit`)
+      if (target && bytes > target.maxLen) invalid(`TS_${slot} exceeds this keyboard’s ${target.maxLen} UTF-8 byte limit`)
+      return text
+    })
+    if (textSlots) {
+      jobs.push({ section: 'Text slots', write: async () => {
+        for (const [slot, text] of slots.entries()) await textSlots.write(slot, text)
+      } })
+    } else if (slots.some(Boolean)) {
+      summary.skipped.push('Text slots (not supported by this firmware)')
+    }
+  }
 
   if (data.encoders !== undefined && info.encoders) {
     const encoders = size(data.encoders, info.layerCount, 'encoder layers').map(layer =>

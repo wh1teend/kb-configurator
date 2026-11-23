@@ -8,7 +8,8 @@ describe('keyboard configuration backup', () => {
   it('restores every writable section on the simulated Mini', async () => {
     const session = await openSession(createSimulatedDevice({ productId: 0x1834 }))
     const layout = parseLayout(definitionFor(0x1834)!)
-    const { via, argos, pointer } = session
+    const { via, argos, pointer, textSlots } = session
+    const text = 'こんにちは 🌍'.repeat(3)
     try {
       await via.setEncoder(4, 1, false, 0x002b) // The nonphysical slot also lives in EEPROM.
       await via.writeMacros(Uint8Array.of(0x48, 0x69, 0))
@@ -16,11 +17,20 @@ describe('keyboard configuration backup', () => {
       await argos!.setTapDance(0, { onTap: 4, onHold: 5, onDoubleTap: 6, onTapHold: 7, tappingTerm: 230 })
       await via.setKeycode(0, 0, 0, 0x5700)
       await via.setRgbEffect(0)
+      await textSlots!.write(0, text)
       const original = await exportConfig(session, layout, 'builtin')
+      const { slotCount, maxLen } = await textSlots!.info()
+      const saved = JSON.parse(original).textSlots
+      expect(saved).toMatchObject({ slotCount, maxLen })
+      expect(saved.slots).toHaveLength(slotCount)
+      expect(saved.slots[0]).toBe(text)
+      expect(saved.slots[1]).toBe('')
 
       await via.setKeycode(0, 0, 0, 0x002a)
       await via.setEncoder(4, 1, false, 0x002c)
       await via.resetMacros()
+      await textSlots!.write(0, 'replacement')
+      await textSlots!.write(1, 'must be cleared')
       await argos!.setCombo(0, { result: 0, keys: [] })
       await argos!.setCombo(0, { result: 0, keys: [] })
       await argos!.setCombo(0, { result: 0, keys: [] })
@@ -51,6 +61,9 @@ describe('keyboard configuration backup', () => {
       const progress: number[] = []
       const summary = await importConfig(session, layout, original, event => progress.push(event.completed))
       expect(summary.skipped).toEqual([])
+      expect(summary.written.slice(0, 2)).toEqual(['Keymap', 'Text slots'])
+      expect(await textSlots!.read(0)).toBe(text)
+      expect(await textSlots!.read(1)).toBe('')
       expect(progress[0]).toBe(0)
       expect(progress.at(-1)).toBe(summary.written.length)
       expect(await exportConfig(session, layout, 'builtin')).toBe(original)
@@ -93,12 +106,54 @@ describe('keyboard configuration backup', () => {
       // Identical custom layouts do not override a known handedness mismatch.
       const layout = parseLayout(definitionFor(productId)!)
       const json = await exportConfig(source, layout, 'custom')
-      expect(JSON.parse(json)).toMatchObject({ version: 3, handedness: 'left', definitionSource: 'custom' })
+      expect(JSON.parse(json)).toMatchObject({ version: 4, handedness: 'left', definitionSource: 'custom' })
       const send = vi.spyOn(device, 'sendReport')
       await expect(importConfig(receiver, layout, json)).rejects.toThrow('handedness does not match')
       expect(send).not.toHaveBeenCalled()
     } finally {
       await Promise.all([source.close(), receiver.close()])
+    }
+  })
+
+  it('rejects text slots outside the target byte or index limits before sending any HID report', async () => {
+    const productId = 0x1832
+    const device = createSimulatedDevice({ productId })
+    const session = await openSession(device)
+    try {
+      const layout = parseLayout(definitionFor(productId)!)
+      const data = JSON.parse(await exportConfig(session, layout, 'builtin'))
+      const { maxLen } = data.textSlots
+      const send = vi.spyOn(device, 'sendReport')
+      data.textSlots.maxLen = maxLen + 2
+      data.textSlots.slots[0] = 'é'.repeat(Math.floor(maxLen / 2) + 1)
+      await expect(importConfig(session, layout, JSON.stringify(data))).rejects.toThrow(`TS_0 exceeds this keyboard’s ${maxLen} UTF-8 byte limit`)
+
+      data.textSlots.slots[0] = ''
+      data.textSlots.slots.push('')
+      data.textSlots.slotCount++
+      await expect(importConfig(session, layout, JSON.stringify(data))).rejects.toThrow('text slot count exceeds')
+      expect(send).not.toHaveBeenCalled()
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('imports a version 3 backup without changing text slots', async () => {
+    const productId = 0x1832
+    const session = await openSession(createSimulatedDevice({ productId }))
+    try {
+      const layout = parseLayout(definitionFor(productId)!)
+      const data = JSON.parse(await exportConfig(session, layout, 'builtin'))
+      data.version = 3
+      delete data.textSlots
+      data.layers[0][0] = 0x002a
+      await session.textSlots!.write(0, 'keep me')
+      const summary = await importConfig(session, layout, JSON.stringify(data))
+      expect(summary.written).not.toContain('Text slots')
+      expect(await session.via.getKeycode(0, 0, 0)).toBe(0x002a)
+      expect(await session.textSlots!.read(0)).toBe('keep me')
+    } finally {
+      await session.close()
     }
   })
 
@@ -113,16 +168,19 @@ describe('keyboard configuration backup', () => {
       source.info.layerCount = receiver.info.layerCount
       await source.via.setKeycode(0, 0, 0, 0x002a)
       await source.via.writeMacros(Uint8Array.of(0x41, 0))
+      await source.textSlots!.write(0, 'Привет')
       const json = await exportConfig(source, layout, 'builtin')
       expect(JSON.parse(json).handedness).toBe('right')
       const summary = await importConfig(receiver, reordered, json)
       expect(summary.written).toContain('Keymap')
       expect(summary.written).toContain('Macros')
       expect(summary.skipped).toContain('Encoders')
+      expect(summary.skipped).toContain('Text slots (not supported by this firmware)')
       expect(await receiver.via.getKeycode(0, 0, 0)).toBe(0x002a)
       const restored = JSON.parse(await exportConfig(receiver, reordered, 'custom'))
       expect(restored).toMatchObject({ handedness: 'unknown', definitionSource: 'custom' })
       expect(restored.encoders).toBeUndefined()
+      expect(restored.textSlots).toBeUndefined()
       expect(restored.layoutFingerprint).toBe(JSON.parse(json).layoutFingerprint)
       expect(restored.macros.bytes).toEqual(JSON.parse(json).macros.bytes.slice(0, restored.macros.bytes.length))
 

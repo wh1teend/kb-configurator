@@ -2,7 +2,7 @@
   "name": "Charybdis Mini (3x6)",
   "vendorId": "0xA8F8",
   "productId": "0x1834",
-  "trackball": {"x": 11.12, "y": 4.36},
+  "trackball": {"x": 12.18, "y": 4.64},
   "matrix": {
     "rows": 8,
     "cols": 6

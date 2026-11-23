@@ -2,7 +2,12 @@
 import { textSlotPreview } from '~/lib/legends'
 import { parseTextSlotEvent, TextSlotEventAssembler, type TextSlotEvent } from '~/lib/protocol/textSlots'
 
-const helperPath = '~/Documents/Keyboards/Firmwares/text-slots-helper'
+const helperPath = '~/Documents/Keyboards/Firmwares/text-slots-helper/target/release/text-slots-helper'
+const setupStorageKey = 'charybdis.text-slots-setup-complete'
+const setupComplete = ref(false)
+onMounted(() => {
+  try { setupComplete.value = localStorage.getItem(setupStorageKey) === 'true' } catch { /* Storage may be blocked. */ }
+})
 const { session, simulator, status } = useKeyboard()
 const { cache, load, save } = useTextSlots()
 const { notify } = useNotify()
@@ -47,6 +52,10 @@ async function saveText(slot: number, text: string) {
     await save(slot, text)
     if (session.value !== current) return
     drafts.delete(slot)
+    if (text && !setupComplete.value) {
+      setupComplete.value = true
+      try { localStorage.setItem(setupStorageKey, 'true') } catch { /* Keep setup collapsed for this visit. */ }
+    }
     notify.success(text ? `Saved TS_${slot}.` : `Cleared TS_${slot}.`)
   } catch (error) {
     if (session.value === current) notify.error(`Could not save TS_${slot}: ${error instanceof Error ? error.message : String(error)}`)
@@ -86,24 +95,37 @@ async function copyHelperPath() {
   <section class="space-y-4" aria-labelledby="text-slots-title">
     <h1 id="text-slots-title" class="text-2xl font-semibold text-balance">Text slots</h1>
 
-    <div class="card bg-base-200">
-      <div class="card-body gap-2 p-5">
-        <h2 class="card-title text-base">Type stored text from a key</h2>
-        <p class="max-w-prose text-sm text-pretty">
-          Save text here, then assign its <code>TS_n</code> keycode in the keymap. The keyboard stores the text, and the
-          Text Slots Helper types it on your computer regardless of the active keyboard layout.
-        </p>
-        <p class="max-w-prose text-sm text-pretty">
-          Keep the helper running when you use these keys. On macOS, grant it Accessibility permission on first run.
-        </p>
-        <div class="flex flex-wrap items-center gap-2 text-sm">
-          <code class="rounded-field bg-base-300 px-2 py-1 [overflow-wrap:anywhere]">{{ helperPath }}</code>
-          <button type="button" class="btn btn-xs btn-ghost" @click="copyHelperPath">
-            <Icon name="lucide:copy" class="size-3.5" aria-hidden="true" /> Copy path
-          </button>
-        </div>
+    <details class="collapse collapse-arrow bg-base-200" :open="!setupComplete">
+      <summary class="collapse-title min-h-0 py-3 text-base font-semibold">How it works</summary>
+      <div class="collapse-content space-y-3 text-sm">
+        <ol class="list-decimal space-y-2 pl-5">
+          <li>
+            <strong>Flash firmware with Text slots.</strong>
+            <span class="ml-2 inline-flex items-center gap-1" :class="session?.textSlots ? 'text-success' : 'text-error'">
+              <Icon :name="session?.textSlots ? 'lucide:check' : 'lucide:x'" class="size-4 shrink-0" aria-hidden="true" />
+              {{ session?.textSlots ? 'Detected' : 'Not detected' }}
+            </span>
+            <span class="block text-base-content/75">You can edit slots only when this firmware is detected.</span>
+          </li>
+          <li>
+            <strong>Run the helper on this computer.</strong>
+            <div class="my-1 flex flex-wrap items-center gap-2">
+              <span>On macOS, open</span>
+              <code class="min-w-0 rounded-field bg-base-300 px-2 py-1 [overflow-wrap:anywhere]">{{ helperPath }}</code>
+              <button type="button" class="btn btn-xs btn-ghost" @click="copyHelperPath">
+                <Icon name="lucide:copy" class="size-3.5" aria-hidden="true" /> Copy path
+              </button>
+            </div>
+            <p>Allow it in System Settings → Privacy &amp; Security → Accessibility. Look for its icon in the menu bar.</p>
+            <p class="text-base-content/75">On Windows or Linux, see the README in the <code>text-slots-helper</code> folder.</p>
+          </li>
+          <li><strong>Type text into a slot below</strong> and choose Save.</li>
+          <li><strong>Put the TS key on your keyboard.</strong> In <NuxtLink to="/keymap" class="link link-primary">Keymap</NuxtLink>, open the Text slots category and choose your slot.</li>
+        </ol>
+        <p>Press the key. The helper types the saved text in any keyboard layout.</p>
+        <p class="text-base-content/75">The page can't see whether the helper is running; if nothing is typed, check its menu-bar icon.</p>
       </div>
-    </div>
+    </details>
 
     <div v-if="!cache" class="alert bg-base-200" role="status">
       <Icon name="lucide:info" class="size-5" aria-hidden="true" />

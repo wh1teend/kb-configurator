@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import KbPicker from '~/components/kb/KbPicker.vue'
 import KeymapBoard from '~/components/keymap/KeymapBoard.vue'
-import SettingsRange from '~/components/settings/SettingsRange.vue'
+import SettingsTrackball from '~/components/settings/SettingsTrackball.vue'
 import { decodeKeycode } from '~/lib/keycodes'
-import type { PointerModeInfo } from '~/lib/protocol/pointer'
 
 const { session, layout, status } = useKeyboard()
 const { layers, layerNames, assignWithHistory, copyWithHistory, replayEdit, canUndo, canRedo } = useKeymap()
@@ -16,23 +15,10 @@ const busy = ref(false)
 
 const data = computed(() => layers.value.get(layer.value))
 const locked = computed(() => busy.value || status.value !== 'connected')
-const { changeDpi, flushWrites, pending } = useSettingWrites(locked)
-
-const pointerSettings = [
-  { id: 'pointer:dpi', mode: 0, label: 'Default DPI', icon: 'lucide:mouse-pointer-2' },
-  { id: 'pointer:precision', mode: 1, label: 'Precision DPI', icon: 'lucide:crosshair' },
-  { id: 'pointer:scroll', mode: 2, label: 'Dragscroll DPI', icon: 'lucide:scroll' },
-] as const
-const modes = ref<PointerModeInfo[]>([])
-const trackballSlots = computed(() => pointerSettings.flatMap(setting => {
-  const mode = modes.value[setting.mode]
-  return mode ? [{ ...setting, value: mode.dpi }] : []
-}))
-const pointerEditor = computed(() => {
-  const setting = pointerSettings.find(option => option.id === selected.value)
-  const mode = setting && modes.value[setting.mode]
-  return setting && mode ? { setting, mode } : undefined
-})
+const trackball = useTemplateRef<InstanceType<typeof SettingsTrackball>>('trackball')
+const trackballSlots = computed(() => trackball.value?.slots ?? [])
+const pointerSlot = computed(() => trackballSlots.value.find(slot => slot.id === selected.value))
+const pointerMode = computed(() => selected.value === 'pointer:general' ? 'general' : pointerSlot.value?.mode)
 const current = computed(() => {
   const id = selected.value
   if (!id) return undefined
@@ -55,30 +41,9 @@ watch(layer, () => {
   copyTarget.value = undefined
 }, { flush: 'sync' })
 
-watch([session, status], async ([board, connection], _, onCleanup) => {
-  const pointer = board?.pointer
-  if (!pointer || connection !== 'connected') {
-    modes.value = []
-    return
-  }
-  let active = true
-  onCleanup(() => { active = false })
-  modes.value = []
-  try {
-    const settings: PointerModeInfo[] = []
-    for (const { mode } of pointerSettings) {
-      settings[mode] = await pointer.getModeInfo(mode)
-      if (!active) return
-    }
-    modes.value = settings
-  } catch (error) {
-    if (active) reportError('Could not read trackball settings', error)
-  }
-}, { immediate: true })
-
 onBeforeRouteLeave(async () => {
   if (busy.value && session.value) return false
-  await flushWrites()
+  await trackball.value?.flushWrites()
 })
 
 function reportError(message: string, error: unknown) {
@@ -163,7 +128,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
     <div class="flex flex-wrap items-center justify-between gap-2 px-2">
       <p class="text-sm text-base-content/75" aria-live="polite">
         <code v-if="currentCode" class="font-mono">{{ currentCode }}</code>
-        <span v-else-if="pointerEditor">{{ pointerEditor.setting.label }}</span>
+        <span v-else-if="pointerMode !== undefined">Trackball · {{ pointerSlot?.label ?? 'General' }}</span>
         <template v-else>{{ session.info.encoders ? 'Select a key or encoder slot to edit.' : 'Select a key to edit.' }}</template>
       </p>
       <div class="flex flex-wrap items-center gap-2">
@@ -193,22 +158,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
         </form>
       </div>
     </div>
-    <section v-if="pointerEditor" class="rounded-box bg-base-200 p-4 sm:p-6" aria-label="Trackball editor">
-      <div class="mx-auto max-w-2xl space-y-3 text-sm">
-        <div class="grid items-center gap-x-6 gap-y-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <SettingsRange
-            :label="pointerEditor.setting.label" :value="pointerEditor.mode.dpi" :min="pointerEditor.mode.minDpi"
-            :max="pointerEditor.mode.maxDpi" :step="pointerEditor.mode.dpiStep"
-            :disabled="locked || !pointerEditor.mode.dpiStep || pending.has(`${pointerEditor.setting.mode}:dpi`)"
-            @change="value => pointerEditor && changeDpi(pointerEditor.setting.mode, pointerEditor.mode, value)"
-          />
-        </div>
-        <div class="text-right">
-          <NuxtLink to="/settings#trackball-heading" class="link link-hover text-base-content/75">All trackball settings</NuxtLink>
-        </div>
-      </div>
-    </section>
-    <KbPicker v-else
+    <SettingsTrackball
+      v-if="session.pointer" v-show="pointerMode !== undefined" ref="trackball"
+      :mode="pointerMode" :blocked="locked"
+    />
+    <KbPicker v-if="pointerMode === undefined"
       :layer-count="layerNames.length" :layer-names="layerNames" :current="current"
       :disabled="pickerDisabled" @pick="pick"
     />

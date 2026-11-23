@@ -9,7 +9,7 @@ type SlotCache = {
   saving: number | null
 }
 
-const caches = new WeakMap<KeyboardSession, SlotCache>()
+const caches = shallowReactive(new WeakMap<KeyboardSession, SlotCache>())
 
 export function useTextSlots() {
   const { session, status } = useKeyboard()
@@ -64,5 +64,9 @@ export function useTextSlots() {
     }
   }
 
-  return { cache, load, save }
+  function invalidate() {
+    if (session.value) caches.delete(session.value)
+  }
+
+  return { cache, load, save, invalidate }
 }
