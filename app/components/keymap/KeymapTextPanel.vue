@@ -10,39 +10,18 @@ import type { TextSlotUsage } from '~/lib/textSlotAllocation'
 
 type TextMode = 'assign' | 'edit' | 'split'
 const props = defineProps<{
+  activeTab: boolean
   disabled: boolean
   revision: number
   layerNames: readonly string[]
-  inspect: () => Promise<TextSlotUsage>
+  inspect: (isCurrent: () => boolean) => Promise<TextSlotUsage>
   submit: (layer: number, id: string, slot: number, text: string, mode: TextMode, clearHistory?: boolean) => Promise<void>
 }>()
 const { t } = useI18n()
-const { session, status, layout } = useKeyboard()
-const { cache, load } = useTextSlots()
-const slots = shallowRef<TextSlotUsage>()
-const problem = ref('')
-const loading = ref(false)
-
-watch([session, status, () => props.revision, () => props.layerNames.length], async ([board, connection], _, onCleanup) => {
-  let current = true
-  onCleanup(() => { current = false })
-  slots.value = undefined
-  problem.value = ''
-  loading.value = false
-  if (!board?.textSlots || connection !== 'connected') return
-  loading.value = true
-  try {
-    await load()
-    if (!current) return
-    if (!cache.value?.info) throw new Error(cache.value?.error || t('keymap.textSlotsReadError'))
-    const usage = await props.inspect()
-    if (current) slots.value = usage
-  } catch (error) {
-    if (current) problem.value = error instanceof Error ? error.message : String(error)
-  } finally {
-    if (current) loading.value = false
-  }
-}, { immediate: true })
+const { session, layout } = useKeyboard()
+const { cache, slots, problem, loading } = useTextAssignmentInventory(
+  () => props.activeTab, () => props.revision, () => props.layerNames.length, props.inspect,
+)
 
 const rows = computed(() => {
   if (!slots.value || !cache.value?.info) return []
@@ -71,7 +50,9 @@ const rows = computed(() => {
       <AlertDescription>{{ t('keymap.textWorkspace.unsupported') }}</AlertDescription>
     </Alert>
     <Alert v-else-if="problem" variant="destructive" role="alert">
-      <AlertDescription>{{ t('keymap.errorDetail', { message: t('keymap.textWorkspace.readError'), reason: problem }) }}</AlertDescription>
+      <AlertDescription>{{ problem.cause
+        ? t('keymap.errorDetail', { message: t('keymap.textWorkspace.readError'), reason: String(problem.cause) })
+        : t('keymap.textSlotsReadError') }}</AlertDescription>
     </Alert>
     <div v-else-if="loading" role="status" class="flex flex-col gap-2">
       <span class="sr-only">{{ t('keymap.textWorkspace.reading') }}</span>

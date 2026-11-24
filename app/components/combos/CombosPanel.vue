@@ -9,7 +9,8 @@ import { Skeleton } from '~/components/ui/skeleton'
 import { keyLegend } from '~/lib/legends'
 import type { ArgosCombo, ArgosComboDefinition } from '~/lib/protocol/argos'
 
-const props = defineProps<{ keycodes?: ReadonlyMap<string, number> }>()
+const props = defineProps<{ keycodes?: ReadonlyMap<string, number>; activeTab: boolean; revision: number }>()
+const emit = defineEmits<{ changed: [] }>()
 
 const { session, status } = useKeyboard()
 const { layerNames } = useKeymap()
@@ -45,17 +46,24 @@ const triggerHighlights = computed(() => {
   return highlights
 })
 
-watch(session, async (keyboard, _, onCleanup) => {
-  let cancelled = false
-  onCleanup(() => { cancelled = true })
-  slots.value = []
-  selected.value = -1
-  loadError.value = ''
-  storedDifferently.value = false
-  saving.value = false
+let owner: typeof session.value = null
+let loadedRevision: number | undefined
+watch([session, status, () => props.activeTab, () => props.revision], async ([keyboard, connection, visible, revision], _, onCleanup) => {
+  if (owner !== keyboard) {
+    owner = keyboard
+    loadedRevision = undefined
+    slots.value = []
+    selected.value = -1
+    loadError.value = ''
+    storedDifferently.value = false
+    saving.value = false
+  }
   loading.value = false
   const argos = keyboard?.argos
-  if (!argos || !keyboard.info.argos) return
+  if (!visible || connection !== 'connected' || !argos || !keyboard.info.argos || loadedRevision === revision) return
+  let cancelled = false
+  onCleanup(() => { cancelled = true })
+  loadError.value = ''
   loading.value = true
   try {
     const entries: ArgosCombo[] = []
@@ -64,6 +72,7 @@ watch(session, async (keyboard, _, onCleanup) => {
       if (cancelled) return
     }
     slots.value = entries
+    loadedRevision = revision
   } catch (error) {
     if (cancelled) return
     loadError.value = String(error)
@@ -119,7 +128,10 @@ async function writeCombo(wanted: ArgosComboDefinition, packet = wanted, clear =
   } catch (error) {
     if (session.value === keyboard) notify.error(t('combos.writeError', { index, error: String(error) }))
   } finally {
-    if (session.value === keyboard) saving.value = false
+    if (session.value === keyboard) {
+      emit('changed')
+      saving.value = false
+    }
   }
 }
 

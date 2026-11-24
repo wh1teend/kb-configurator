@@ -21,7 +21,7 @@ import {
 } from '~/lib/keycodes'
 import { layerOfKeycode } from '~/lib/layerOps'
 import { keyboardLanguages, keyLegend, pickerLabel } from '~/lib/legends'
-import { readStoredMacroCount } from '~/lib/storedMacros'
+import { usePickerMacroCount } from '~/composables/usePickerMacroCount'
 
 const props = defineProps<{
   layerCount: number
@@ -35,6 +35,7 @@ const emit = defineEmits<{ pick: [code: number] }>()
 const { languageId, language } = useKeyboardLanguage()
 const { session, status } = useKeyboard()
 const { t } = useI18n()
+const { open: commandPaletteOpen, register } = useCommands()
 
 const categories = ['basic', 'modifiers', 'modTap', 'lighting', 'macro', 'audio', 'layer', 'mouse', 'other'] as const
 type Category = typeof categories[number]
@@ -45,30 +46,26 @@ const recentCodes = recentPickedKeycodes()
 const query = ref('')
 const filter = computed(() => normalize(query.value.trim()))
 const advanced = ref('')
+const recentDemand = ref(false)
 const advancedIssue = shallowRef<{ key: string; params?: Record<string, string | number> }>()
 const advancedError = computed(() => advancedIssue.value ? t(advancedIssue.value.key, advancedIssue.value.params ?? {}) : '')
 const formId = useId()
 const groupName = (id: string) => t(`picker.category.${id}`)
-const macroCount = ref<number>()
-const macroCountFailed = ref(false)
+const advancedMacro = computed(() => {
+  if (!advanced.value.trim()) return false
+  try {
+    const code = parseKeycode(advanced.value)
+    return code >= QK_MACRO && code <= QK_MACRO_MAX
+  } catch { return false }
+})
+const { count: macroCount, failed: macroCountFailed } = usePickerMacroCount(session, () => status.value === 'connected'
+  && (category.value === 'macro' || !!filter.value || advancedMacro.value || recentDemand.value
+    || (!!props.registerCommands && !props.disabled && commandPaletteOpen.value)))
 const macroChoices = computed<Choice[]>(() =>
   Array.from({ length: Math.min(macroCount.value ?? 0, QK_MACRO_MAX - QK_MACRO + 1) }, (_, index) => ({
     code: QK_MACRO + index, label: t('keycodes.description.macro', { index }),
   })),
 )
-watch([session, status], async ([board, connection], _, onCleanup) => {
-  let active = true
-  onCleanup(() => { active = false })
-  macroCount.value = undefined
-  macroCountFailed.value = false
-  if (!board || connection !== 'connected') return
-  try {
-    const count = await readStoredMacroCount(board)
-    if (active) macroCount.value = count
-  } catch {
-    if (active) macroCountFailed.value = true
-  }
-}, { immediate: true })
 
 const layers = computed(() => props.layerNames?.slice(0, props.layerCount) ?? Array.from({ length: props.layerCount }, () => ''))
 const hasBasic = computed(() => basicKeycode(props.current) !== undefined)
@@ -208,7 +205,7 @@ const commandChoices = computed(() => {
     }]
   }))
 })
-useCommands().register(() => props.registerCommands && !props.disabled ? commandChoices.value : [])
+register(() => props.registerCommands && !props.disabled ? commandChoices.value : [])
 
 const visibleGroups = computed(() => {
   const term = filter.value
@@ -333,7 +330,9 @@ function pick(code: number) {
             </form>
           </CollapsibleContent>
         </Collapsible>
-        <div v-if="recentChoices.length" class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-2" role="group" :aria-label="t('picker.recent')">
+        <div v-if="recentChoices.length" class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-2" role="group" :aria-label="t('picker.recent')"
+          @pointerenter="recentDemand = recentCodes.some(code => code >= QK_MACRO && code <= QK_MACRO_MAX)"
+          @focusin="recentDemand = recentCodes.some(code => code >= QK_MACRO && code <= QK_MACRO_MAX)">
           <span class="text-xs font-medium text-muted-foreground">{{ t('picker.recent') }}</span>
           <div class="flex min-w-0 flex-wrap items-center gap-1.5">
             <KbPickerChoice

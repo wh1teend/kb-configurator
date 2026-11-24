@@ -65,6 +65,7 @@ const busy = ref(false)
 const layerOperation = ref<'checkingNext' | 'adding' | 'checkingAffected' | 'moving' | ''>('')
 const addPreview = shallowRef<AddLayerPlan>()
 const textRevision = ref(0)
+const comboRevision = ref(0)
 const combosPanel = useTemplateRef<InstanceType<typeof CombosPanel>>('combos')
 const macrosPanel = useTemplateRef<InstanceType<typeof MacrosPanel>>('macros')
 const tapDancePanel = useTemplateRef<InstanceType<typeof TapDancePanel>>('tapDance')
@@ -167,6 +168,7 @@ async function assignKey(id: string, code: number, recent: boolean) {
   try {
     await assignWithHistory(layer.value, id, before, code)
     if (recent) rememberPickedKeycode(code)
+    if (textSlotIndex(before) !== textSlotIndex(code)) textRevision.value++
   } catch (error) {
     reportError(t('keymap.writeError'), error)
   } finally {
@@ -174,16 +176,17 @@ async function assignKey(id: string, code: number, recent: boolean) {
   }
 }
 
-function inspectTextSlots(board: NonNullable<typeof session.value>) {
+function inspectTextSlots(board: NonNullable<typeof session.value>, shouldContinue?: () => boolean) {
   const matrix = board.info.matrix ?? definition.value?.matrix
   if (!matrix) throw new Error(t('keymap.unknownMatrix'))
-  return readTextSlotUsage(board, matrix, layout.value, layerNames.value, () => session.value === board && status.value === 'connected')
+  return readTextSlotUsage(board, matrix, layout.value, layerNames.value, () =>
+    session.value === board && status.value === 'connected' && (shouldContinue?.() ?? true))
 }
 
-function inspectCurrentTextSlots() {
+function inspectCurrentTextSlots(shouldContinue?: () => boolean) {
   const board = session.value
   if (!board) throw new Error(t('keymap.noKeyboard'))
-  return inspectTextSlots(board)
+  return inspectTextSlots(board, shouldContinue)
 }
 
 async function textSlotReferenceCount(slot: number) {
@@ -368,6 +371,8 @@ async function removeLayer(index: number) {
     layerOperation.value = 'moving'
     await deleteLayer(plan)
     if (session.value !== board) return
+    comboRevision.value++
+    tapDancePanel.value?.resetSelection()
     layer.value = Math.min(layer.value > index ? layer.value - 1 : layer.value, plan.visibleCount - 1)
     selected.value = null
     copyTarget.value = null
@@ -572,19 +577,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
       </TabsContent>
       <TabsContent value="combos" force-mount v-show="tab === 'combos'">
         <fieldset :disabled="busy" class="min-w-0">
-          <CombosPanel v-if="visited.has('combos')" ref="combos" :keycodes="data?.keys" />
+          <CombosPanel v-if="visited.has('combos')" ref="combos" :keycodes="data?.keys" :active-tab="tab === 'combos'"
+            :revision="comboRevision" @changed="textRevision++" />
         </fieldset>
       </TabsContent>
       <TabsContent value="macros" force-mount v-show="tab === 'macros'">
         <fieldset :disabled="busy" class="min-w-0">
-          <MacrosPanel v-if="visited.has('macros')" ref="macros" :can-assign="!pickerDisabled" @assign="pick" />
+          <MacrosPanel v-if="visited.has('macros')" ref="macros" :can-assign="!pickerDisabled" :active-tab="tab === 'macros'" @assign="pick" />
         </fieldset>
       </TabsContent>
       <TabsContent value="tapdance" force-mount v-show="tab === 'tapdance'">
-        <TapDancePanel v-if="visited.has('tapdance')" ref="tapDance" v-model="layer" :active-tab="tab === 'tapdance'" :blocked="busy" />
+        <TapDancePanel v-if="visited.has('tapdance')" ref="tapDance" v-model="layer" :active-tab="tab === 'tapdance'"
+          :blocked="busy" @changed="textRevision++" />
       </TabsContent>
-      <TabsContent value="text">
-        <KeymapTextPanel :disabled="locked" :layer-names="layerNames" :revision="textRevision"
+      <TabsContent value="text" force-mount v-show="tab === 'text'">
+        <KeymapTextPanel v-if="visited.has('text')" :active-tab="tab === 'text'" :disabled="locked" :layer-names="layerNames" :revision="textRevision"
           :inspect="inspectCurrentTextSlots" :submit="editListedText" />
       </TabsContent>
     </Tabs>

@@ -30,19 +30,27 @@ const { cache, load } = useTextSlots()
 const { t } = useI18n()
 const NuxtLink = resolveComponent('NuxtLink')
 const hasEncoders = computed(() => session.value?.info.encoders === true)
-const hasAssignedTextSlot = computed(() => {
+const assignedTextSlots = computed(() => {
+  const slots = new Set<number>()
   for (const code of props.keycodes.values()) {
-    if (textSlotIndex(code) !== undefined) return true
+    const slot = textSlotIndex(code)
+    if (slot !== undefined) slots.add(slot)
   }
   if (hasEncoders.value && props.encoderCodes) {
     for (const { ccw, cw } of props.encoderCodes.values()) {
-      if (textSlotIndex(ccw) !== undefined || textSlotIndex(cw) !== undefined) return true
+      for (const code of [ccw, cw]) {
+        const slot = textSlotIndex(code)
+        if (slot !== undefined) slots.add(slot)
+      }
     }
   }
-  return false
+  return slots
 })
-watch([hasAssignedTextSlot, cache], ([hasSlot, state]) => {
-  if (hasSlot && state) void load()
+watch([assignedTextSlots, cache], ([slots], _, onCleanup) => {
+  if (!slots.size) return
+  let visible = true
+  onCleanup(() => { visible = false })
+  void load(slots, () => visible)
 }, { immediate: true })
 const directions = [
   { id: 'ccw', short: 'CCW', icon: RotateCcw },

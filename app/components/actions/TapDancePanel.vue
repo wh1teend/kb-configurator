@@ -13,6 +13,7 @@ const tapDanceBase = 0x5700
 const onlyTap = (onTap: number): ArgosTapDance => ({ onTap, onHold: 0, onDoubleTap: 0, onTapHold: 0, tappingTerm: 0 })
 
 const props = defineProps<{ activeTab: boolean; blocked: boolean }>()
+const emit = defineEmits<{ changed: [] }>()
 const layer = defineModel<number>({ required: true })
 const { session, status } = useKeyboard()
 const { layers, layerNames, loadLayer, setKey, setEncoder, invalidate } = useKeymap()
@@ -84,7 +85,10 @@ function resetSelection() {
   reading.value = false
 }
 
-watch([session, layer, () => props.activeTab], resetSelection, { flush: 'sync' })
+watch([session, layer], resetSelection, { flush: 'sync' })
+watch([selected, currentCode], ([id, code], [oldId, oldCode]) => {
+  if (!busy.value && id && id === oldId && code !== oldCode) resetSelection()
+}, { flush: 'sync' })
 onScopeDispose(() => { selection++ })
 
 watch([() => route.query, () => props.activeTab, session, status], async ([query, activeTab, board, connection], _, onCleanup) => {
@@ -201,6 +205,7 @@ async function save() {
           reportError(t('actions.reloadError'), error)
         }
       }
+      emit('changed')
     }
     busy.value = false
   }
@@ -261,6 +266,7 @@ async function remove() {
   } catch (error) {
     reportError(t(restored ? 'actions.clearSlotError' : 'actions.removeError'), error)
   } finally {
+    if (restored && session.value === board) emit('changed')
     busy.value = false
   }
 }

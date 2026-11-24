@@ -14,7 +14,7 @@ import { keyLegend } from '~/lib/legends'
 import { invalidateStoredMacros, readStoredMacros } from '~/lib/storedMacros'
 import { MacroFormatError, MAX_MACRO_DELAY, parseMacroBuffer, serializeMacros, type MacroAction } from '~/utils/macros'
 
-const props = defineProps<{ canAssign: boolean }>()
+const props = defineProps<{ canAssign: boolean; activeTab: boolean }>()
 const emit = defineEmits<{ assign: [code: number] }>()
 
 const { session, status } = useKeyboard()
@@ -79,17 +79,23 @@ const tooLarge = computed(() => (encoded.value.bytes?.length ?? 0) > usableCapac
 const cannotSave = computed(() => unavailable.value || loading.value || !baseline.value
   || !encoded.value.bytes || tooLarge.value || (!changed.value && !interrupted.value))
 
-watch(session, async (keyboard, _, onCleanup) => {
+let owner: typeof session.value = null
+watch([session, status, () => props.activeTab], async ([keyboard, connection, visible], _, onCleanup) => {
+  if (owner !== keyboard) {
+    owner = keyboard
+    saving.value = interrupted.value = false
+    loadError.value = undefined
+    baseline.value = null
+    slots.value = []
+    selected.value = 0
+    selectStep()
+  }
+  loading.value = false
+  if (!visible || connection !== 'connected' || !keyboard || baseline.value) return
   let cancelled = false
   onCleanup(() => { cancelled = true })
-  loading.value = !!keyboard
-  saving.value = interrupted.value = false
+  loading.value = true
   loadError.value = undefined
-  baseline.value = null
-  slots.value = []
-  selected.value = 0
-  selectStep()
-  if (!keyboard) return
   try {
     const stored = await readStoredMacros(keyboard)
     if (cancelled) return
