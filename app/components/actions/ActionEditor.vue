@@ -51,15 +51,15 @@ function selectAction(value: unknown) {
       </CardHeader>
       <CardContent class="flex min-w-0 flex-col gap-4">
         <ToggleGroup
-          type="single" orientation="vertical" :model-value="active" :disabled="disabled" :aria-labelledby="actionsId"
-          class="w-full flex-col items-stretch gap-1" @update:model-value="selectAction"
+          type="single" orientation="vertical" :spacing="1" :model-value="active" :disabled="disabled" :aria-labelledby="actionsId"
+          class="w-full flex-col items-stretch gap-1 p-0.5" @update:model-value="selectAction"
         >
           <div v-for="{ key, label, legend } in rows" :key="key" class="flex min-w-0 items-center gap-1">
             <ToggleGroupItem
               :value="key" :aria-label="t('actions.actionResult', { action: label, result: legend?.title ?? t('actions.noAction') })"
-              class="h-auto min-h-9 min-w-0 flex-1 justify-between gap-2 px-2 py-1 text-start whitespace-normal"
+              class="h-auto min-h-9 min-w-0 flex-1 justify-between gap-2 rounded-lg px-2 py-1 text-start whitespace-normal focus-visible:ring-inset data-[state=on]:ring-1 data-[state=on]:ring-primary/60 data-[state=on]:ring-inset"
             >
-              <span class="min-w-0 wrap-anywhere">{{ label }}</span>
+              <span class="min-w-0 truncate" :title="label">{{ label }}</span>
               <Badge variant="secondary" class="max-w-24 min-w-12 justify-center" :title="legend?.title">
                 <KbLegendIcon v-if="legend?.icon" :name="legend.icon" class="shrink-0" aria-hidden="true" />
                 <span class="truncate">{{ legend?.label || legend?.badge || '—' }}</span>

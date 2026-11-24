@@ -281,7 +281,7 @@ defineExpose({ selected, busy, disabledSlots, selectKey, resetSelection })
       <AlertDescription>{{ t('actions.requiresArgos') }}</AlertDescription>
     </Alert>
     <template v-else>
-      <div class="grid min-w-0 items-start gap-3 lg:grid-cols-[17rem_minmax(0,1fr)]">
+      <div class="grid min-w-0 items-start gap-3 lg:grid-cols-[22rem_minmax(0,1fr)]">
         <ActionEditor
           v-model:active="active" v-model:term="term" :actions="actions" :codes="draft"
           :layer-names="layerNames" :disabled="editorDisabled" :can-save="canSave" :can-remove="canRemove"
