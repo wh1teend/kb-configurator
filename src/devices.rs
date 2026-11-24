@@ -273,7 +273,7 @@ fn start_reader(
             };
             let mut catalog = match keyboard.as_ref() {
                 Some(_) => match Command::Info.exchange(&device, &mut read) {
-                    Ok(Some(Reply::Supported { visible, .. })) => Some(Catalog::new(visible)),
+                    Ok(Some(Reply::Supported { visible, name_max, .. })) => Some(Catalog::new(visible, name_max)),
                     Ok(_) => None,
                     Err(err) => {
                         debug!(%err, "could not probe keyboard for app layers");

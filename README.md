@@ -2,6 +2,8 @@
 
 Text Slots keys on a supported QMK keyboard send the stored UTF-8 text to bastard-agent over USB. The agent enters it into the focused application using the OS input API, without changing your keyboard layout or clipboard. The text stays on the keyboard; use the Charybdis Configurator to assign and edit slots.
 
+bastard-agent supports Text Slots event v2 (256 slots, up to 1024 UTF-8 bytes per slot, subject to available keyboard storage) and v1 (32 slots, up to 126 UTF-8 bytes per slot).
+
 ## Install and run
 
 Use the `bastard-agent-<target>` **Release builds** GitHub Actions artifact for your OS and architecture, or build from this directory with a current stable Rust toolchain:
@@ -80,7 +82,7 @@ Run the helper normally or with `--headless`, connect a keyboard with layer meta
 
 The helper updates the app list on macOS app launches and exits, Windows window show/destroy events (coalesced for about 300 ms), and X11 client-list changes. **Refresh app list** in the tray and **Refresh apps** in the configurator force a rescan. The app list contains app IDs and names, not window titles or executable paths.
 
-To assign a layer without opening the configurator, focus the app first, then choose **Layer for &lt;App&gt;** in the tray. The tray shows **In front: &lt;App&gt;** and checks the current assignment. It uses the attached keyboards’ visible layer names, falling back to **Layer N**; if several v2 keyboards are attached, it offers the layers visible on all of them. Choose **None** to remove a rule.
+To assign a layer without opening the configurator, focus the app first, then choose **Layer for &lt;App&gt;** in the tray. The tray shows **In front: &lt;App&gt;** and checks the current assignment. It uses the attached keyboards’ visible layer names (up to 24 UTF-8 bytes on layer metadata v3, or 16 on v2), falling back to **Layer N**. If several supported keyboards are attached, it offers the layers visible on all of them. Choose **None** to remove a rule.
 
 Every two seconds the helper checks the foreground app and verifies the overlay on connected v2 keyboards, restoring it if USB suspend cleared it. It also reapplies the desired overlay at reconnect.
 
@@ -104,7 +106,7 @@ To measure the host-side dispatch path without a v2 keyboard, launch with `TEXT_
 
 The helper only listens on loopback (`127.0.0.1:47613` by default) and rejects other Host headers. `GET /v1/status` returns the foreground app, pause state, connected keyboards with their `hostLayers` flag, `appsRefreshedAt`, and `rulesRevision`. `GET /v1/apps` returns the cached `{ "apps": [...], "refreshedAt": "UTC RFC 3339 timestamp" }` snapshot. `appsRefreshedAt` matches the snapshot timestamp. Send a bodyless `POST /v1/apps/refresh` for a new snapshot.
 
-`GET /v1/rules` returns `{ "revision": 0, "rules": [] }` with `ETag: "0"` (example). `PUT /v1/rules` accepts a JSON array of `{ "app": "id", "name": "Label", "layer": 3 }` and requires `If-Match` set to that quoted ETag. Use `[]` to clear all rules. A stale revision returns HTTP 409 with the current envelope and ETag, without saving. API and tray writes share one persistent revision in `config.toml`. The limit is 256 rules and 64 KiB per request.
+`GET /v1/rules` returns `{ "revision": 0, "rules": [] }` with `ETag: "0"` (example). `PUT /v1/rules` accepts a JSON array of `{ "app": "id", "name": "Label", "layer": 3 }` and requires `If-Match` set to that quoted ETag. Use `[]` to clear all rules. A stale revision returns HTTP 409 with the current envelope and ETag, without saving. API and tray writes share one persistent revision in `config.toml`. The limit is 4096 rules and 16 MiB per request.
 
 The default web origins are `http://localhost:3017` and `http://127.0.0.1:3017`. To trust another exact HTTPS origin or an HTTP origin on `localhost` or `127.0.0.1`, open the tray menu and choose **Allow a new site…**. Return to the configurator within two minutes. Only the first eligible unknown origin can open an **Allow** / **Deny** dialog; the window closes after the decision. Click **Allow** only if the dialog shows the exact site you intended. **Allow** persists the origin to `allowed_origins`; **Deny** is remembered for this helper run. You can cancel a waiting window from the tray or revoke an origin using **Trusted sites**. In `--headless` mode, edit `allowed_origins` and restart the helper instead.
 

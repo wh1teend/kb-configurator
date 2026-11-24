@@ -13,7 +13,7 @@ use time::OffsetDateTime;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
 pub const NO_LAYER: u8 = 0xFF;
-const MAX_RULES: usize = 256;
+pub const MAX_RULES: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct App {

@@ -21,7 +21,8 @@ use tracing::{info, warn};
 use crate::{Event, Notify, layers::{self, Layers, Rule, RulesSnapshot}, sites::{self, Access, Sites}};
 
 pub const DEFAULT_PORT: u16 = 47613;
-const MAX_BODY: usize = 64 * 1024;
+// 4096 rules fit even when both 255-byte strings use six-byte JSON escapes.
+const MAX_BODY: usize = 16 * 1024 * 1024;
 const ORIGINS: [&str; 2] = ["http://localhost:3017", "http://127.0.0.1:3017"];
 
 pub fn default_origins() -> Vec<String> {
@@ -220,7 +221,7 @@ async fn put(state: &Api, request: Request) -> Response {
     }
     let body = match tokio::time::timeout(Duration::from_secs(3), to_bytes(request.into_body(), MAX_BODY)).await {
         Ok(Ok(body)) => body,
-        Ok(Err(_)) => return failure(StatusCode::PAYLOAD_TOO_LARGE, "invalid or oversized request body (limit 64 KiB)"),
+        Ok(Err(_)) => return failure(StatusCode::PAYLOAD_TOO_LARGE, "invalid or oversized request body (limit 16 MiB)"),
         Err(_) => return failure(StatusCode::REQUEST_TIMEOUT, "reading the body timed out"),
     };
     match parse_rules(&body) {
@@ -329,5 +330,16 @@ mod tests {
         assert!(parse_rules(br#"[{"app":"editor","layer":1}]"#).is_err());
         assert!(parse_rules(br#"[{"app":"editor","name":"Editor","layer":255}]"#).is_err());
         assert!(parse_rules(br#"{"app_layers":[]}"#).is_err());
+    }
+
+    #[test]
+    fn rule_request_accepts_4096_rules_and_rejects_more() {
+        let rules: Vec<_> = (0..=layers::MAX_RULES)
+            .map(|i| Rule { app: format!("app-{i:04}"), name: "\\".repeat(255), layer: 0 })
+            .collect();
+        let at_limit = serde_json::to_vec(&rules[..layers::MAX_RULES]).unwrap();
+        assert!(at_limit.len() > 64 * 1024 && at_limit.len() <= MAX_BODY);
+        assert_eq!(parse_rules(&at_limit).unwrap().len(), 4096);
+        assert!(parse_rules(&serde_json::to_vec(&rules).unwrap()).is_err());
     }
 }
