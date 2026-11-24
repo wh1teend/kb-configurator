@@ -560,7 +560,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
       <TabsContent value="keys" force-mount v-show="tab === 'keys'">
         <SettingsTrackball
           v-if="session.pointer" v-show="pointerSelected" ref="trackball"
-          class="mx-auto max-w-[800px]" :blocked="locked"
+          :blocked="locked"
         />
         <KbPicker
           v-if="tab === 'keys' && !pointerSelected" register-commands :allow-keycode-drag="!locked && !!data"

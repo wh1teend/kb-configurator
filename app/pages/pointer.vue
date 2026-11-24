@@ -24,7 +24,7 @@ onBeforeRouteLeave(async () => {
 </script>
 
 <template>
-  <div v-if="session" class="mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-6 pb-4">
+  <div v-if="session" class="flex w-full min-w-0 flex-col gap-6 pb-4">
     <header class="flex flex-col gap-2">
       <h1 class="text-2xl font-semibold text-balance">{{ t('settings.pointer.title') }}</h1>
       <p class="max-w-prose text-sm text-pretty text-muted-foreground">{{ t('settings.pointer.description') }}</p>

@@ -46,7 +46,7 @@
       "timeout": "Auto mouse timeout ({unit})",
       "timeoutError": "Enter a whole number between 0 and 65,535.",
       "modesTitle": "Pointing modes",
-      "modesDescription": "Choose a mode to change its sensitivity, axis direction, or automatic layer.",
+      "modesDescription": "Choose a mode to edit its settings.",
       "modeSettings": "Pointing mode settings",
       "layer": "Auto activate on layer",
       "dpi": "DPI",

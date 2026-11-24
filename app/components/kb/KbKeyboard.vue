@@ -251,9 +251,12 @@ function onDrop(event: DragEvent) {
           <span class="kb-legend" :class="{ 'kb-small': key.face.icon || key.face.label.length > 4, 'kb-long': key.face.label.length > 8 }">
             <KbLegendIcon v-if="key.face.icon" :name="key.face.icon" />
             <span :class="{ 'kb-layer-label': key.face.layerColor && !key.face.secondary }">{{ key.face.label }}</span>
-            <span v-if="key.face.secondary" class="kb-secondary">{{ key.face.secondary }}</span>
+            <span v-if="key.face.secondary && !key.face.layerColor" class="kb-secondary">{{ key.face.secondary }}</span>
           </span>
-          <span v-if="key.face.badge" class="kb-badge" :class="{ 'kb-long': key.face.badge.length > 8 }">{{ key.face.badge }}</span>
+          <!-- Layer keys show their action (MO 1, LT 2…) as the bottom badge, like Argos. -->
+          <span v-if="key.face.badge ?? (key.face.layerColor && key.face.secondary)" class="kb-badge" :class="{ 'kb-long': (key.face.badge ?? key.face.secondary ?? '').length > 8 }">
+            {{ key.face.badge ?? key.face.secondary }}
+          </span>
         </span>
       </button>
       <span
@@ -451,35 +454,28 @@ function onDrop(event: DragEvent) {
   white-space: nowrap;
 }
 .kb-layer-label { color: var(--target-layer); }
-/* Layer keys: solid chip in the target layer's color with dark text, readable at small sizes. */
-.kb-cap[data-layer-key] .kb-secondary {
-  background: var(--target-layer);
-  color: var(--background);
-  font-weight: 700;
-  font-size: clamp(7px, calc(var(--unit) * .17), 10px);
-  padding: .05em .35em;
-}
-.kb-badge, .kb-secondary {
-  border-radius: 2px;
-}
+.kb-secondary { border-radius: 2px; }
+.kb-legends:has(> .kb-badge) { padding-bottom: 0; }
 .kb-shift {
   position: absolute;
   top: calc(var(--unit) * .07);
   right: calc(var(--unit) * .08);
   font-size: .85em;
 }
+/* Full-width strip flush with the keycap bottom (the cap clips its corners). */
 .kb-badge {
-  background: var(--target-layer, var(--muted));
-  color: var(--muted-foreground);
+  background: var(--target-layer, var(--primary));
+  color: var(--primary-foreground);
   flex: none;
   min-width: 0;
-  padding: calc(var(--unit) * .045) 2px;
-  font-size: clamp(6px, calc(var(--unit) * .16), 10px);
+  padding: calc(var(--unit) * .06) 2px;
+  font-size: clamp(7px, calc(var(--unit) * .18), 11px);
+  font-weight: 700;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.kb-cap[data-layer-key] .kb-badge { color: var(--background); }
+.kb-cap[data-layer-key] .kb-badge { color: var(--background); font-family: var(--font-mono); }
 .kb-long { font-size: clamp(5px, calc(var(--unit) * .14), 9px); }
 .kb-knob .kb-badge {
   align-self: center;
