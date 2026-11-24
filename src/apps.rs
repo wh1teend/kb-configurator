@@ -3,6 +3,8 @@ use std::{sync::Arc, time::{Duration, Instant}};
 use crate::{Event, Notify, layers::{App, Layers}};
 
 const RESYNC: Duration = Duration::from_secs(2);
+#[cfg(target_os = "windows")]
+const APPS_DEBOUNCE: Duration = Duration::from_millis(300);
 
 #[derive(Clone)]
 struct Focus {
@@ -12,9 +14,15 @@ struct Focus {
 
 impl Focus {
     fn record(&self, app: Option<App>, at: Instant, source: &'static str) {
+        #[cfg(not(target_os = "macos"))]
+        if app.is_none() { return; }
         if self.layers.set_foreground(app, at, source) {
             (self.notify)(Event::ForegroundChanged);
         }
+    }
+
+    fn apps_changed(&self) {
+        (self.notify)(Event::AppsChanged);
     }
 }
 
@@ -22,13 +30,19 @@ pub struct Watcher {
     platform: platform::Apps,
     focus: Focus,
     next_poll: Instant,
+    #[cfg(target_os = "windows")]
+    apps_due: Option<Instant>,
 }
 
 impl Watcher {
     pub fn new(layers: Arc<Layers>, notify: Notify) -> Self {
         let focus = Focus { layers, notify };
         let platform = platform::Apps::new(focus.clone());
-        let watcher = Self { platform, focus, next_poll: Instant::now() };
+        let watcher = Self {
+            platform, focus, next_poll: Instant::now(),
+            #[cfg(target_os = "windows")]
+            apps_due: None,
+        };
         watcher.refresh_apps();
         watcher
     }
@@ -39,12 +53,25 @@ impl Watcher {
             self.focus.record(self.platform.foreground(), now, "resync");
             self.next_poll = Instant::now() + RESYNC;
         }
+        #[cfg(target_os = "windows")]
+        if let Some(due) = self.apps_due {
+            if now < due { return self.next_poll.min(due); }
+            self.apps_due = None;
+            self.refresh_apps();
+        }
         self.next_poll
+    }
+
+    pub fn apps_changed(&mut self) {
+        #[cfg(target_os = "windows")]
+        { self.apps_due = Some(Instant::now() + APPS_DEBOUNCE); }
+        #[cfg(not(target_os = "windows"))]
+        self.refresh_apps();
     }
 
     pub fn refresh_apps(&self) {
         let mut apps = self.platform.running();
-        apps.sort_unstable_by(|a, b| a.id.cmp(&b.id).then_with(|| a.path.cmp(&b.path)));
+        apps.sort_unstable_by(|a, b| a.id.cmp(&b.id).then_with(|| a.name.cmp(&b.name)));
         apps.dedup_by(|a, b| a.id == b.id);
         self.focus.layers.set_apps(apps);
     }
@@ -54,9 +81,20 @@ impl Watcher {
 impl App {
     fn from_exe(path: &std::path::Path) -> Option<Self> {
         let name = path.file_name()?.to_str()?;
-        Some(Self { id: name.to_lowercase(), name: name.to_owned(), path: Some(path.display().to_string()) })
+        Some(Self { id: name.to_lowercase(), name: name.to_owned() })
     }
 }
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn assignable_foreground(pid: u32, helper_pid: u32, shell: bool) -> bool {
+    pid != helper_pid && !shell
+}
+#[cfg(any(target_os = "windows", test))]
+fn is_windows_shell_class(class: &[u16]) -> bool {
+    ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"]
+        .into_iter().any(|shell| class.iter().copied().eq(shell.encode_utf16()))
+}
+
 
 #[cfg(target_os = "macos")]
 mod platform {
@@ -67,6 +105,7 @@ mod platform {
     use objc2_app_kit::{
         NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace,
         NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
+        NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
     };
     use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSOperationQueue};
 
@@ -75,13 +114,14 @@ mod platform {
     pub struct Apps {
         workspace: Retained<NSWorkspace>,
         center: Retained<NSNotificationCenter>,
-        observer: Retained<ProtocolObject<dyn NSObjectProtocol>>,
+        observers: [Retained<ProtocolObject<dyn NSObjectProtocol>>; 3],
     }
 
     impl Apps {
         pub fn new(focus: Focus) -> Self {
             let workspace = NSWorkspace::sharedWorkspace();
             let center = workspace.notificationCenter();
+            let app_events = focus.clone();
             let block = RcBlock::new(move |notification: NonNull<NSNotification>| {
                 let at = Instant::now();
                 autoreleasepool(|_| {
@@ -92,13 +132,23 @@ mod platform {
                 });
             });
             // SAFETY: The sendable block captures only the thread-safe focus state; delivery is on the main queue.
-            let observer = unsafe {
-                center.addObserverForName_object_queue_usingBlock(
-                    Some(NSWorkspaceDidActivateApplicationNotification), None,
-                    Some(&NSOperationQueue::mainQueue()), &block,
-                )
+            let observers = unsafe {
+                let queue = NSOperationQueue::mainQueue();
+                let focus = center.addObserverForName_object_queue_usingBlock(
+                    Some(NSWorkspaceDidActivateApplicationNotification), None, Some(&queue), &block,
+                );
+                let changed = RcBlock::new(move |_: NonNull<NSNotification>| app_events.apps_changed());
+                [
+                    focus,
+                    center.addObserverForName_object_queue_usingBlock(
+                        Some(NSWorkspaceDidLaunchApplicationNotification), None, Some(&queue), &changed,
+                    ),
+                    center.addObserverForName_object_queue_usingBlock(
+                        Some(NSWorkspaceDidTerminateApplicationNotification), None, Some(&queue), &changed,
+                    ),
+                ]
             };
-            Self { workspace, center, observer }
+            Self { workspace, center, observers }
         }
 
         pub fn foreground(&self) -> Option<App> {
@@ -115,15 +165,16 @@ mod platform {
     impl Drop for Apps {
         fn drop(&mut self) {
             // SAFETY: This token came from, and is still registered with, this notification center.
-            unsafe { self.center.removeObserver(self.observer.as_ref()) };
+            for observer in &self.observers {
+                unsafe { self.center.removeObserver(observer.as_ref()) };
+            }
         }
     }
 
     fn app(item: &NSRunningApplication) -> Option<App> {
         let id = item.bundleIdentifier()?.to_string();
         let name = item.localizedName().map_or_else(|| id.clone(), |name| name.to_string());
-        let path = item.bundleURL().and_then(|url| url.path()).map(|path| path.to_string());
-        Some(App { id, name, path })
+        Some(App { id, name })
     }
 }
 
@@ -142,14 +193,14 @@ mod platform {
         UI::{
             Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
             WindowsAndMessaging::{
-                DispatchMessageW, EVENT_SYSTEM_FOREGROUND, EnumWindows, GetForegroundWindow,
-                GetMessageW, GetWindowThreadProcessId, IsWindowVisible, MSG, PM_NOREMOVE,
-                PeekMessageW, PostThreadMessageW, WINEVENT_OUTOFCONTEXT, WM_QUIT,
+                DispatchMessageW, EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, EnumWindows,
+                GA_ROOT, GetAncestor, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowThreadProcessId,
+                IsWindowVisible, MSG, OBJID_WINDOW, PM_NOREMOVE, PeekMessageW, PostThreadMessageW, WINEVENT_OUTOFCONTEXT, WM_QUIT,
             },
         },
     };
 
-    use super::{App, Focus};
+    use super::{App, Focus, assignable_foreground, is_windows_shell_class};
 
     pub struct Apps {
         _watcher: Option<Hook>,
@@ -164,7 +215,7 @@ mod platform {
 
         pub fn foreground(&self) -> Option<App> {
             // SAFETY: This Win32 query is thread-safe and takes no arguments.
-            owner(unsafe { GetForegroundWindow() }).and_then(app)
+            foreground_app(unsafe { GetForegroundWindow() })
         }
 
         pub fn running(&self) -> Vec<App> {
@@ -172,7 +223,7 @@ mod platform {
                 // SAFETY: EnumWindows synchronously passes the original set pointer to this callback.
                 let pids = unsafe { &mut *(data as *mut HashSet<u32>) };
                 // SAFETY: The enumerator supplies a top-level window handle.
-                if unsafe { IsWindowVisible(window) } != 0 && let Some(pid) = owner(window) {
+                if unsafe { IsWindowVisible(window) } != 0 && let Some(pid) = app_owner(window) {
                     pids.insert(pid);
                 }
                 1
@@ -211,6 +262,13 @@ mod platform {
                     return;
                 }
                 // SAFETY: The worker has a live queue and publishes its own thread ID.
+                // SAFETY: Both hooks belong to this worker's message queue.
+                let list_hook = unsafe { SetWinEventHook(
+                    EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW, null_mut(), Some(window_changed), 0, 0, WINEVENT_OUTOFCONTEXT,
+                ) };
+                if list_hook.is_null() {
+                    warn!(error = %io::Error::last_os_error(), "window list hook unavailable; use Refresh app list");
+                }
                 let thread_id = unsafe { GetCurrentThreadId() };
                 if ready.send(Ok(thread_id)).is_ok() {
                     // SAFETY: message is writable; GetMessage dispatches thread-affine hooks.
@@ -222,6 +280,9 @@ mod platform {
                 }
                 // SAFETY: This thread installed and owns the live hook handle.
                 unsafe { UnhookWinEvent(handle) };
+                if !list_hook.is_null() {
+                    unsafe { UnhookWinEvent(list_hook) };
+                }
             })?;
             let thread_id = registered.recv().map_err(io::Error::other)??;
             Ok(Self { thread_id, thread: Some(thread) })
@@ -243,8 +304,31 @@ mod platform {
     ) {
         let at = Instant::now();
         if let Some(focus) = FOCUS.with(|state| state.borrow().clone()) {
-            focus.record(owner(window).and_then(app), at, "notification");
+            focus.record(foreground_app(window), at, "notification");
         }
+    }
+
+    unsafe extern "system" fn window_changed(
+        _: HWINEVENTHOOK, event: u32, window: HWND, object: i32, child: i32, _: u32, _: u32,
+    ) {
+        if window.is_null() || object != OBJID_WINDOW || child != 0 { return; }
+        // A destroyed HWND is no longer queryable. Include destroy events and debounce them.
+        if event == EVENT_OBJECT_SHOW && unsafe { GetAncestor(window, GA_ROOT) } != window { return; }
+        if let Some(focus) = FOCUS.with(|state| state.borrow().clone()) {
+            focus.apps_changed();
+        }
+    }
+
+    fn app_owner(window: HWND) -> Option<u32> {
+        let pid = owner(window)?;
+        let mut class = [0; 256];
+        // SAFETY: The buffer is writable and the count includes space for the terminator.
+        let len = unsafe { GetClassNameW(window, class.as_mut_ptr(), class.len() as i32) } as usize;
+        assignable_foreground(pid, std::process::id(), is_windows_shell_class(&class[..len])).then_some(pid)
+    }
+
+    fn foreground_app(window: HWND) -> Option<App> {
+        app_owner(window).and_then(app)
     }
 
     fn owner(window: HWND) -> Option<u32> {
@@ -286,7 +370,7 @@ mod platform {
         rust_connection::RustConnection,
     };
 
-    use super::{App, Focus};
+    use super::{App, Focus, assignable_foreground, is_linux_panel};
 
     pub struct Apps {
         x11: Option<X11>,
@@ -364,10 +448,14 @@ mod platform {
             // x11rb may have buffered events while reading a property reply.
             while let Some(event) = x.conn.poll_for_event()? {
                 if let Event::PropertyNotify(event) = event
-                    && event.window == x.root && event.atom == x.active
+                    && event.window == x.root
                 {
-                    let at = Instant::now();
-                    focus.record(x.foreground(), at, "notification");
+                    if event.atom == x.active {
+                        let at = Instant::now();
+                        focus.record(x.foreground(), at, "notification");
+                    } else if event.atom == x.clients {
+                        focus.apps_changed();
+                    }
                 }
             }
             match poll(&mut sockets, PollTimeout::NONE) {
@@ -389,6 +477,9 @@ mod platform {
         active: Atom,
         pid: Atom,
         clients: Atom,
+        window_type: Atom,
+        dock: Atom,
+        desktop: Atom,
     }
 
     impl X11 {
@@ -398,14 +489,23 @@ mod platform {
             let active = conn.intern_atom(false, b"_NET_ACTIVE_WINDOW")?.reply()?.atom;
             let pid = conn.intern_atom(false, b"_NET_WM_PID")?.reply()?.atom;
             let clients = conn.intern_atom(false, b"_NET_CLIENT_LIST")?.reply()?.atom;
-            Ok(Self { conn, root, active, pid, clients })
+            let window_type = conn.intern_atom(false, b"_NET_WM_WINDOW_TYPE")?.reply()?.atom;
+            let dock = conn.intern_atom(false, b"_NET_WM_WINDOW_TYPE_DOCK")?.reply()?.atom;
+            let desktop = conn.intern_atom(false, b"_NET_WM_WINDOW_TYPE_DESKTOP")?.reply()?.atom;
+            Ok(Self { conn, root, active, pid, clients, window_type, dock, desktop })
         }
 
         fn foreground(&self) -> Option<App> {
             let reply = self.conn.get_property(false, self.root, self.active, AtomEnum::WINDOW, 0, 1).ok()?.reply().ok()?;
             let xid = reply.value32()?.next()?;
             if xid == 0 { return None; }
-            app(self.pid(xid)?)
+            let pid = self.pid(xid)?;
+            let shell = self.conn.get_property(false, xid, self.window_type, AtomEnum::ATOM, 0, 32)
+                .ok().and_then(|cookie| cookie.reply().ok())
+                .and_then(|reply| reply.value32().map(|mut types| types.any(|ty| ty == self.dock || ty == self.desktop)))
+                .unwrap_or(false);
+            if !assignable_foreground(pid, std::process::id(), shell) { return None; }
+            app(pid)
         }
 
         fn pid(&self, xid: Window) -> Option<u32> {
@@ -420,6 +520,31 @@ mod platform {
     }
 
     fn app(pid: u32) -> Option<App> {
-        App::from_exe(&fs::read_link(format!("/proc/{pid}/exe")).ok()?)
+        let app = App::from_exe(&fs::read_link(format!("/proc/{pid}/exe")).ok()?)?;
+        assignable_foreground(pid, std::process::id(), is_linux_panel(&app.id)).then_some(app)
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn is_linux_panel(id: &str) -> bool {
+    matches!(id, "plasmashell" | "gnome-shell" | "xfce4-panel" | "mate-panel" | "lxpanel" | "lxqt-panel" | "cinnamon" | "budgie-panel")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_front_ignores_helper_windows_and_background_shells() {
+        assert!(!assignable_foreground(10, 10, false));
+        assert!(!assignable_foreground(20, 10, true));
+        assert!(assignable_foreground(20, 10, false));
+        for shell in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "Progman", "WorkerW"] {
+            assert!(is_windows_shell_class(&shell.encode_utf16().collect::<Vec<_>>()));
+        }
+        assert!(!is_windows_shell_class(&"CabinetWClass".encode_utf16().collect::<Vec<_>>()));
+        assert!(is_linux_panel("plasmashell"));
+        assert!(is_linux_panel("xfce4-panel"));
+        assert!(!is_linux_panel("dolphin"));
     }
 }

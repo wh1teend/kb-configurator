@@ -25,11 +25,13 @@ pub const ACK_WAIT: Duration = Duration::from_millis(200);
 const GET: u8 = 0x08;
 const SET: u8 = 0x07;
 const INFO: u8 = 0x74;
+const NAME: u8 = 0x75;
 const HOST_LAYER: u8 = 0x77;
 
 #[derive(Clone, Copy)]
 pub enum Command {
     Info,
+    Name(u8),
     Get,
     Set(u8),
 }
@@ -40,6 +42,7 @@ impl Command {
         // HIDAPI writes include an initial report ID (zero for this unnumbered QMK interface).
         match self {
             Self::Info => packet[1..4].copy_from_slice(&[GET, 0, INFO]),
+            Self::Name(layer) => packet[1..5].copy_from_slice(&[GET, 0, NAME, layer]),
             Self::Get => packet[1..4].copy_from_slice(&[GET, 0, HOST_LAYER]),
             Self::Set(layer) => packet[1..5].copy_from_slice(&[SET, 0, HOST_LAYER, layer]),
         }
@@ -53,9 +56,22 @@ impl Command {
         match self {
             Self::Info if report[2] == INFO => match report[0] {
                 GET if report[3] >= 2 && report[4] >= 1 && (1..=report[4]).contains(&report[5]) => {
-                    Some(Reply::Supported { max: report[4] })
+                    Some(Reply::Supported { max: report[4], visible: report[5] })
                 }
                 GET | 0xFF => Some(Reply::Unsupported),
+                _ => None,
+            },
+            Self::Name(layer) if report[2] == NAME && report[3] == layer => match report[0] {
+                GET => {
+                    let len = usize::from(report[4]);
+                    let name = if len <= 16 {
+                        std::str::from_utf8(&report[5..5 + len]).ok().map(str::trim)
+                            .filter(|name| !name.is_empty() && !name.chars().any(char::is_control))
+                            .map(str::to_owned)
+                    } else { None };
+                    Some(Reply::Name(name))
+                }
+                0xFF => Some(Reply::Name(None)),
                 _ => None,
             },
             Self::Get if report[0] == GET && report[2] == HOST_LAYER => Some(Reply::HostLayer(report[3])),
@@ -101,8 +117,9 @@ fn write_packet(device: &HidDevice, packet: &[u8]) -> HidResult<()> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
-    Supported { max: u8 },
+    Supported { max: u8, visible: u8 },
     Unsupported,
+    Name(Option<String>),
     HostLayer(u8),
     Applied,
     Rejected,
@@ -141,6 +158,62 @@ impl LayerSync {
     }
 }
 
+const CATALOG_REFRESH: Duration = Duration::from_secs(10);
+
+pub struct Catalog {
+    pub visible: u8,
+    names: Option<Vec<Option<String>>>,
+    index: u8,
+    pending: Option<(Command, Instant)>,
+    next: Instant,
+}
+
+impl Catalog {
+    pub fn new(visible: u8) -> Self {
+        Self {
+            visible, names: Some(vec![None; usize::from(visible)]), index: 0,
+            pending: None, next: Instant::now(),
+        }
+    }
+
+    pub fn tick(&mut self, device: &HidDevice) -> Option<Vec<Option<String>>> {
+        let now = Instant::now();
+        if self.pending.is_some_and(|(_, deadline)| now < deadline) { return None; }
+        self.pending = None;
+        if now < self.next { return None; }
+        let command = if let Some(names) = &self.names {
+            if usize::from(self.index) == names.len() {
+                self.next = now + CATALOG_REFRESH;
+                return self.names.take();
+            }
+            let layer = self.index;
+            self.index += 1;
+            Command::Name(layer)
+        } else {
+            self.next = now + CATALOG_REFRESH;
+            Command::Info
+        };
+        if command.write(device).is_ok() {
+            self.pending = Some((command, now + ACK_WAIT));
+        }
+        None
+    }
+
+    pub fn record(&mut self, report: &[u8]) {
+        let Some((command, _)) = self.pending else { return; };
+        let Some(reply) = command.reply(report) else { return; };
+        self.pending = None;
+        match (command, reply) {
+            (Command::Info, Reply::Supported { visible, .. }) => *self = Self::new(visible),
+            (Command::Name(layer), Reply::Name(name)) => {
+                if let Some(names) = &mut self.names {
+                    names[usize::from(layer)] = name;
+                }
+            }
+            _ => {}
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +221,7 @@ mod tests {
     #[test]
     fn host_layer_requests_use_the_via_channel_and_zero_report_id() {
         assert_eq!(&Command::Info.packet()[..5], &[0, 8, 0, 0x74, 0]);
+        assert_eq!(&Command::Name(3).packet()[..5], &[0, 8, 0, 0x75, 3]);
         assert_eq!(&Command::Get.packet()[..5], &[0, 8, 0, 0x77, 0]);
         assert_eq!(&Command::Set(3).packet()[..5], &[0, 7, 0, 0x77, 3]);
         assert_eq!(&Command::Set(NO_LAYER).packet()[..5], &[0, 7, 0, 0x77, 0xFF]);
@@ -160,11 +234,23 @@ mod tests {
         info[..7].copy_from_slice(&[8, 0, 0x74, 1, 8, 6, 16]);
         assert_eq!(Command::Info.reply(&info), Some(Reply::Unsupported));
         info[3] = 2;
-        assert_eq!(Command::Info.reply(&info), Some(Reply::Supported { max: 8 }));
+        assert_eq!(Command::Info.reply(&info), Some(Reply::Supported { max: 8, visible: 6 }));
         info[5] = 9;
         assert_eq!(Command::Info.reply(&info), Some(Reply::Unsupported));
         info[0] = 0xA7;
         assert_eq!(Command::Info.reply(&info), None);
+    }
+
+    #[test]
+    fn layer_names_must_match_the_requested_index_and_be_valid_utf8() {
+        let mut report = [0; REPORT_SIZE];
+        report[..8].copy_from_slice(&[GET, 0, NAME, 3, 3, b'W', b'e', b'b']);
+        assert_eq!(Command::Name(3).reply(&report), Some(Reply::Name(Some("Web".into()))));
+        assert_eq!(Command::Name(4).reply(&report), None);
+        report[5] = 0xFF;
+        assert_eq!(Command::Name(3).reply(&report), Some(Reply::Name(None)));
+        report[4] = 17;
+        assert_eq!(Command::Name(3).reply(&report), Some(Reply::Name(None)));
     }
 
     #[test]

@@ -19,7 +19,7 @@ use tracing::{debug, info, warn};
 
 use crate::{
     Event, api,
-    host_layers::{self, Command, LayerSync, Reply},
+    host_layers::{self, Catalog, Command, LayerSync, Reply},
     layers::{self, Keyboard, LayerChange, Layers, NO_LAYER, Rule},
     report::{REPORT_SIZE, Reports},
 };
@@ -36,6 +36,7 @@ pub struct Config {
     pub api_port: u16,
     pub allowed_origins: Vec<String>,
     pub app_layers: Vec<Rule>,
+    pub app_rules_revision: u64,
     #[cfg(target_os = "linux")]
     pub input_backend: crate::input::Backend,
 }
@@ -48,6 +49,7 @@ impl Default for Config {
             api_port: api::DEFAULT_PORT,
             allowed_origins: api::default_origins(),
             app_layers: Vec::new(),
+            app_rules_revision: 0,
             #[cfg(target_os = "linux")]
             input_backend: Default::default(),
         }
@@ -269,9 +271,9 @@ fn start_reader(
                 }
                 Ok(size)
             };
-            let max = match keyboard.as_ref() {
+            let mut catalog = match keyboard.as_ref() {
                 Some(_) => match Command::Info.exchange(&device, &mut read) {
-                    Ok(Some(Reply::Supported { max })) => Some(max),
+                    Ok(Some(Reply::Supported { visible, .. })) => Some(Catalog::new(visible)),
                     Ok(_) => None,
                     Err(err) => {
                         debug!(%err, "could not probe keyboard for app layers");
@@ -281,9 +283,12 @@ fn start_reader(
                 None => None,
             };
             let trace = std::env::var_os("TEXT_SLOTS_TRACE_LAYERS").is_some_and(|v| v == "1");
-            let changes = keyboard.as_ref().filter(|_| max.is_some()).map(|keyboard| {
+            let changes = keyboard.as_ref().zip(catalog.as_ref()).map(|(keyboard, catalog)| {
                 let (tx, rx) = std::sync::mpsc::channel();
                 keyboard.layers.subscribe(&keyboard.path, tx);
+                if keyboard.layers.set_keyboard_layers(&keyboard.path, vec![None; usize::from(catalog.visible)]) {
+                    notify(Event::KeyboardLayersChanged);
+                }
                 rx
             });
             let mut queued = None;
@@ -291,11 +296,19 @@ fn start_reader(
             let mut pending_set: Option<(u8, Instant)> = None;
             let mut pending_get = None;
             let mut observed = None;
+            let mut last_requested = None;
+            let mut last_visible = catalog.as_ref().map(|catalog| catalog.visible);
             let mut next_probe = Instant::now() + RESCAN;
             let mut failed = false;
             while !reader_stop.load(Relaxed) {
-                let change = queued.take().or_else(|| changes.as_ref()?.try_recv().ok());
-                let requested = change.zip(max).map(|(change, max)| host_layers::for_keyboard(change.layer, max));
+                let mut change = queued.take().or_else(|| changes.as_ref()?.try_recv().ok());
+                if let Some(change) = change { last_requested = Some(change.layer); }
+                let visible = catalog.as_ref().map(|catalog| catalog.visible);
+                if visible != last_visible && change.is_none() {
+                    change = last_requested.map(|layer| LayerChange { layer, started: Instant::now(), source: "catalog" });
+                }
+                last_visible = visible;
+                let requested = change.zip(visible).map(|(change, visible)| host_layers::for_keyboard(change.layer, visible));
                 if let Some(layer) = layer_sync.next(requested, observed.take()) {
                     let change = change.unwrap_or_else(|| LayerChange {
                         layer, started: Instant::now(), source: "reconcile",
@@ -308,7 +321,7 @@ fn start_reader(
                     pending_set = Some((layer, Instant::now() + host_layers::ACK_WAIT));
                     // An earlier GET cannot describe the state after this SET.
                     pending_get = None;
-                } else if max.is_some() && Instant::now() >= next_probe {
+                } else if catalog.is_some() && Instant::now() >= next_probe {
                     next_probe = Instant::now() + RESCAN;
                     // Don't wait for a GET reply: new foreground SETs keep their normal priority.
                     pending_get = match Command::Get.write(&device) {
@@ -319,6 +332,11 @@ fn start_reader(
                             None
                         }
                     };
+                } else if let Some((keyboard, catalog)) = keyboard.as_ref().zip(catalog.as_mut())
+                    && let Some(names) = catalog.tick(&device)
+                    && keyboard.layers.set_keyboard_layers(&keyboard.path, names)
+                {
+                    notify(Event::KeyboardLayersChanged);
                 }
                 let size = match read(&mut bytes, if changes.is_some() { 0 } else { 100 }) {
                     Ok(size) => size,
@@ -328,6 +346,7 @@ fn start_reader(
                         break;
                     }
                 };
+                if let Some(catalog) = &mut catalog { catalog.record(&bytes[..size]); }
                 if let Some((layer, deadline)) = pending_set {
                     if let Some(reply) = Command::Set(layer).reply(&bytes[..size]) {
                         pending_set = None;
@@ -358,11 +377,13 @@ fn start_reader(
                     queued = changes.recv_timeout(Duration::from_millis(8)).ok();
                 }
             }
-            if max.is_some() && !failed
+            if catalog.is_some() && !failed
                 && let Err(err) = Command::Set(NO_LAYER).write(&device)
             {
                 debug!(%err, "could not clear app layer on keyboard close");
             }
+            drop(keyboard);
+            if catalog.is_some() { notify(Event::KeyboardLayersChanged); }
         })
         .context("starting HID reader thread")?;
     Ok(Reader { stop, thread })

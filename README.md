@@ -38,6 +38,8 @@ SUBSYSTEM=="hidraw", ATTRS{idVendor}=="a8f8", TAG+="uaccess"
 
 If you configure other VID/PID pairs, add one rule per pair with both `ATTRS{idVendor}` and `ATTRS{idProduct}` in lower-case hexadecimal. Apply it with `sudo udevadm control --reload-rules`, then unplug and reconnect the keyboard. `uaccess` applies to a local session; an SSH/service-only account may need an administrator to assign an appropriate narrowly scoped group rule. Do not run the helper as root. For a downloaded binary, run `chmod +x text-slots-helper` if needed, then `./text-slots-helper` from your graphical session.
 
+Install `zenity` if you want to approve configurator websites from the graphical permission dialog. Without a graphical session or `zenity`, edit `allowed_origins` manually and restart the helper.
+
 - **X11:** Uses XTEST with a temporarily mapped spare keycode so characters do not depend on the active keyboard layout. The X server must support XTEST and have a free keycode.
 - **Wayland:** Tries Enigo’s Wayland backend first (requires a compositor that exposes the virtual keyboard protocol), then falls back to XWayland if it cannot initialize. XWayland can type only into X11/XWayland apps. Native GNOME Wayland apps are unsupported: Mutter does not expose the required virtual keyboard or background clipboard data-control protocols, and Enigo’s libei backend can inject only keys present in the compositor’s keymap, not arbitrary Unicode. Use an Xorg session, when available, or an XWayland app on GNOME. Wayland input support varies by compositor and is not hardware-tested here.
 
@@ -74,7 +76,11 @@ On Linux, add `input_backend = "x11"` or `input_backend = "wayland"` at the top 
 
 Run the helper normally or with `--headless`, connect a keyboard with layer metadata protocol v2 or newer, then open **Apps** in the Charybdis Configurator. Foreground changes apply immediately on macOS, Windows and X11. Each app can overlay one layer until it loses focus. Apps without a rule leave no overlay. Rules use macOS bundle IDs or lowercase executable filenames (including `.exe` on Windows); the optional `name` is a label.
 
-The running-app list is a snapshot taken when the helper starts. Use **Refresh app list** in the tray or **Refresh apps** in the configurator to find apps you opened since then. Refreshing the list is not needed for existing rules to apply. Every two seconds the helper checks the foreground app and verifies the overlay on connected v2 keyboards, restoring it if USB suspend cleared it. It also reapplies the desired overlay at reconnect.
+The helper updates the app list on macOS app launches and exits, Windows window show/destroy events (coalesced for about 300 ms), and X11 client-list changes. **Refresh app list** in the tray and **Refresh apps** in the configurator force a rescan. The app list contains app IDs and names, not window titles or executable paths.
+
+To assign a layer without opening the configurator, focus the app first, then choose **Layer for &lt;App&gt;** in the tray. The tray shows **In front: &lt;App&gt;** and checks the current assignment. It uses the attached keyboards’ visible layer names, falling back to **Layer N**; if several v2 keyboards are attached, it offers the layers visible on all of them. Choose **None** to remove a rule.
+
+Every two seconds the helper checks the foreground app and verifies the overlay on connected v2 keyboards, restoring it if USB suspend cleared it. It also reapplies the desired overlay at reconnect.
 
 You can also edit the configuration directly. Put `api_port` and `allowed_origins` before any `[[app_layers]]` or `[[devices]]` table. Restart the helper after editing the file.
 
@@ -94,10 +100,12 @@ To measure the host-side dispatch path without a v2 keyboard, launch with `TEXT_
 
 ### Local API
 
-The helper listens on `127.0.0.1:47613` by default. Keep the default port when using the configurator. `GET /v1/status` returns the foreground app, pause state, connected keyboards with their `hostLayers` support flag, and `appsRefreshedAt`. `GET /v1/apps` returns the cached `{ "apps": [...], "refreshedAt": "UTC RFC 3339 timestamp" }` snapshot. `appsRefreshedAt` is the snapshot's `refreshedAt`; clients can check it to know when to reload the cached list. Send `POST /v1/apps/refresh` with no body to update it and get the new snapshot.
+The helper only listens on loopback (`127.0.0.1:47613` by default) and rejects other Host headers. `GET /v1/status` returns the foreground app, pause state, connected keyboards with their `hostLayers` flag, `appsRefreshedAt`, and `rulesRevision`. `GET /v1/apps` returns the cached `{ "apps": [...], "refreshedAt": "UTC RFC 3339 timestamp" }` snapshot. `appsRefreshedAt` matches the snapshot timestamp. Send a bodyless `POST /v1/apps/refresh` for a new snapshot.
 
-`GET /v1/rules` returns an array. `PUT /v1/rules` accepts a JSON array of `{ "app": "id", "name": "Label", "layer": 3 }` entries and replaces the full list in `config.toml`; use `[]` to clear it. The limit is 256 rules and 64 KiB per request. A keyboard only applies valid visible layers; a rule outside its layer range leaves no overlay.
+`GET /v1/rules` returns `{ "revision": 0, "rules": [] }` with `ETag: "0"` (example). `PUT /v1/rules` accepts a JSON array of `{ "app": "id", "name": "Label", "layer": 3 }` and requires `If-Match` set to that quoted ETag. Use `[]` to clear all rules. A stale revision returns HTTP 409 with the current envelope and ETag, without saving. API and tray writes share one persistent revision in `config.toml`. The limit is 256 rules and 64 KiB per request.
 
-Requests with an `Origin` must match `allowed_origins` exactly, including scheme and port, with no trailing slash. Configuring this list replaces the defaults; only add web origins you trust to see your running apps and change keyboard rules. Local commands such as `curl` may call the API without an `Origin`.
+The default web origins are `http://localhost:3017` and `http://127.0.0.1:3017`. To trust another exact HTTPS origin or an HTTP origin on `localhost` or `127.0.0.1`, open the tray menu and choose **Allow a new site…**. Return to the configurator within two minutes. Only the first eligible unknown origin can open an **Allow** / **Deny** dialog; the window closes after the decision. Click **Allow** only if the dialog shows the exact site you intended. **Allow** persists the origin to `allowed_origins`; **Deny** is remembered for this helper run. You can cancel a waiting window from the tray or revoke an origin using **Trusted sites**. In `--headless` mode, edit `allowed_origins` and restart the helper instead.
+
+Unknown eligible sites receive a readable HTTP 403 with `error: "origin_not_allowed"` and `pairing: true` only while their dialog awaits a decision. Otherwise `pairing` is `false`. A valid CORS/private-network preflight can claim an explicitly opened window, but it returns no data and grants no permission. Ineligible origins cannot claim a window. Local commands such as `curl` may call the API without an `Origin`.
 
 VIA and Argos may take an unsolicited Text Slots report as a command reply if you press a slot key during a request. Avoid slot presses while those apps are reading or saving settings. The Charybdis Configurator recognizes and routes these reports separately.

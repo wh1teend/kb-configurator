@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use tracing::warn;
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
-    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, Submenu},
 };
 
 use crate::{
@@ -16,8 +16,9 @@ use crate::{
     devices::{Config, Watch},
     event_loop,
     input::TextInput,
-    layers::Layers,
+    layers::{Layers, TrayState},
     login::Login,
+    sites::PairingStatus,
 };
 
 const TITLE: &str = "Text Slots";
@@ -29,6 +30,12 @@ struct Tray {
     connected: MenuItem,
     foreground: MenuItem,
     app_layers: CheckMenuItem,
+    assignment: Submenu,
+    choices: Vec<(CheckMenuItem, Option<u8>)>,
+    trusted: Submenu,
+    sites: Vec<(MenuItem, String)>,
+    allow_site: MenuItem,
+    pairing: Option<PairingStatus>,
     refresh_apps: MenuItem,
     pause: MenuItem,
     login_item: CheckMenuItem,
@@ -41,7 +48,7 @@ struct Tray {
     input: TextInput,
     layers: Arc<Layers>,
     apps: apps::Watcher,
-    summary: Option<(String, bool)>,
+    summary: Option<TrayState>,
 }
 
 impl Tray {
@@ -56,8 +63,11 @@ impl Tray {
         let login = Login::new().and_then(|login| Ok((login.enabled()?, login)))
             .inspect_err(|err| warn!(%err, "login startup unavailable")).ok();
         let connected = MenuItem::new("0 keyboards connected", false, None);
-        let foreground = MenuItem::new("No foreground app", false, None);
+        let foreground = MenuItem::new("In front: No app", false, None);
         let app_layers = CheckMenuItem::new("Per-app layers", true, true, None);
+        let assignment = Submenu::new("Layer for app", false);
+        let trusted = Submenu::new("Trusted sites", false);
+        let allow_site = MenuItem::new("Allow a new site…", true, None);
         let refresh_apps = MenuItem::new("Refresh app list", true, None);
         let pause = MenuItem::new("Pause", true, None);
         let login_item = CheckMenuItem::new(
@@ -66,7 +76,7 @@ impl Tray {
         let open_log = MenuItem::new("Open log folder", true, None);
         let quit = MenuItem::new("Quit", true, None);
         let menu = Menu::with_items(&[
-            &connected, &foreground, &app_layers, &refresh_apps, &pause, &login_item, &open_log, &quit,
+            &connected, &foreground, &assignment, &app_layers, &refresh_apps, &allow_site, &trusted, &pause, &login_item, &open_log, &quit,
         ])?;
         let builder = TrayIconBuilder::new()
             .with_id(APP_NAME)
@@ -86,21 +96,69 @@ impl Tray {
         let api = api::Server::start(config.api_port, std::mem::take(&mut config.allowed_origins), Arc::clone(&layers), Arc::clone(&notify))?;
         let input = TextInput::new(&config);
         let watch = Watch::start(config, Some(Arc::clone(&layers)), text_tx, move |event| notify(event))?;
-        Ok(Self {
+        let mut tray = Self {
             _api: api, _watch: watch, icon,
             connected, foreground, app_layers, refresh_apps, pause, login_item, open_log, quit,
+            assignment, choices: Vec::new(), trusted, sites: Vec::new(),
+            allow_site, pairing: None,
             login: login.map(|(_, login)| login), log_dir, paused: false, texts, input,
             layers, apps, summary: None,
-        })
+        };
+        tray.refresh_menu();
+        tray.refresh_trusted();
+        Ok(tray)
     }
 
     fn refresh_menu(&mut self) {
-        let summary = self.layers.summary();
-        if self.summary.as_ref() != Some(&summary) {
-            self.foreground.set_text(summary.0.replace('&', "&&"));
-            self.app_layers.set_checked(summary.1);
-            self.summary = Some(summary);
+        let summary = self.layers.tray_state();
+        if self.summary.as_ref() == Some(&summary) { return; }
+        let name = summary.app.as_ref().map_or("No app", |app| app.name.as_str()).replace('&', "&&");
+        self.foreground.set_text(format!("In front: {name}"));
+        self.app_layers.set_checked(summary.enabled);
+        self.assignment.set_text(summary.app.as_ref().map_or_else(|| "Layer for app".into(), |_| format!("Layer for {name}")));
+        self.assignment.set_enabled(summary.app.is_some());
+        while self.assignment.remove_at(0).is_some() {}
+        self.choices.clear();
+        if summary.app.is_some() {
+            let labels = std::iter::once((None, "None".to_owned())).chain(
+                summary.names.iter().enumerate().map(|(layer, name)| (Some(layer as u8), name.replace('&', "&&")))
+            );
+            for (layer, label) in labels {
+                let item = CheckMenuItem::new(label, true, summary.assigned == layer, None);
+                match self.assignment.append(&item) {
+                    Ok(()) => self.choices.push((item, layer)),
+                    Err(err) => warn!(%err, "adding tray layer choice failed"),
+                }
+            }
         }
+        self.summary = Some(summary);
+    }
+
+    fn refresh_trusted(&mut self) {
+        while self.trusted.remove_at(0).is_some() {}
+        self.sites.clear();
+        for origin in self._api.sites.allowed() {
+            let item = MenuItem::new(format!("Remove {origin}"), true, None);
+            match self.trusted.append(&item) {
+                Ok(()) => self.sites.push((item, origin)),
+                Err(err) => warn!(%err, "adding trusted site to tray failed"),
+            }
+        }
+        self.trusted.set_enabled(!self.sites.is_empty());
+    }
+
+    fn refresh_pairing(&mut self) -> PairingStatus {
+        let status = self._api.sites.pairing();
+        if self.pairing != Some(status) {
+            self.allow_site.set_text(match status {
+                PairingStatus::Closed => "Allow a new site…",
+                PairingStatus::Waiting(_) => "Waiting for a site… (cancel)",
+                PairingStatus::Asking => "Confirm the site in the dialog",
+            });
+            self.allow_site.set_enabled(status != PairingStatus::Asking);
+            self.pairing = Some(status);
+        }
+        status
     }
 
 }
@@ -108,14 +166,23 @@ impl Tray {
 impl event_loop::App for Tray {
     fn tick(&mut self) -> Instant {
         let next = self.apps.tick();
-        self.refresh_menu();
-        next
+        if let PairingStatus::Waiting(deadline) = self.refresh_pairing() {
+            next.min(deadline)
+        } else {
+            next
+        }
     }
 
     fn event(&mut self, event: Event) -> bool {
         match event {
             Event::Quit => return false,
-            Event::ForegroundChanged => self.refresh_menu(),
+            Event::ForegroundChanged | Event::RulesChanged | Event::KeyboardLayersChanged => self.refresh_menu(),
+            Event::AppsChanged => self.apps.apps_changed(),
+            Event::TrustChanged => {
+                self.refresh_pairing();
+                self.refresh_trusted();
+            }
+            Event::AskSite(origin) => self._api.sites.prompt(origin),
             Event::RefreshApps(done) => {
                 self.apps.refresh_apps();
                 let _ = done.send(());
@@ -137,6 +204,10 @@ impl event_loop::App for Tray {
             }
             Event::Menu(menu) if menu.id == *self.quit.id() => return false,
             Event::Menu(menu) if menu.id == *self.refresh_apps.id() => self.apps.refresh_apps(),
+            Event::Menu(menu) if menu.id == *self.allow_site.id() => {
+                self._api.sites.toggle_pairing();
+                self.refresh_pairing();
+            }
             Event::Menu(menu) if menu.id == *self.pause.id() => {
                 self.paused = !self.paused;
                 self.layers.pause(self.paused);
@@ -170,7 +241,23 @@ impl event_loop::App for Tray {
                     warn!(%err, "opening log folder failed");
                 }
             }
-            Event::Menu(_) => {}
+            Event::Menu(menu) => {
+                if let Some((_, layer)) = self.choices.iter().find(|(item, _)| *item.id() == menu.id)
+                    && let Some(app) = self.summary.as_ref().and_then(|summary| summary.app.as_ref())
+                {
+                    if let Err(err) = self.layers.assign(app, *layer) {
+                        warn!(%err, "saving tray rule failed");
+                    }
+                    // Native menu items optimistically toggle even if persistence fails.
+                    self.summary = None;
+                    self.refresh_menu();
+                } else if let Some((_, origin)) = self.sites.iter().find(|(item, _)| *item.id() == menu.id) {
+                    if let Err(err) = self._api.sites.remove(origin) {
+                        warn!(%err, "removing trusted site failed");
+                    }
+                    self.refresh_trusted();
+                }
+            }
         }
         true
     }

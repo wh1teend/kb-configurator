@@ -8,6 +8,7 @@ mod host_layers;
 mod input;
 mod layers;
 mod login;
+mod sites;
 mod report;
 mod tray;
 #[cfg(target_os = "linux")]
@@ -41,6 +42,11 @@ type Notify = Arc<dyn Fn(Event) + Send + Sync>;
 enum Event {
     Input,
     ForegroundChanged,
+    AppsChanged,
+    AskSite(String),
+    TrustChanged,
+    RulesChanged,
+    KeyboardLayersChanged,
     RefreshApps(tokio::sync::oneshot::Sender<()>),
     Connected(usize),
     Menu(tray_icon::menu::MenuEvent),
@@ -132,7 +138,7 @@ fn run(mode: Mode) -> Result<()> {
 
     let mut config = devices::Config::read(&config_path)?;
     let layers = (mode != Mode::Print).then(|| {
-        Arc::new(layers::Layers::new(config_path, std::mem::take(&mut config.app_layers)))
+        Arc::new(layers::Layers::new(config_path, std::mem::take(&mut config.app_layers), config.app_rules_revision))
     });
     if let Some(layers) = &layers
         && env::var_os("TEXT_SLOTS_TRACE_LAYERS").is_some_and(|v| v == "1")
@@ -189,6 +195,8 @@ impl event_loop::App for Headless {
                     self.input.type_text(&text);
                 }
             }
+            Event::AppsChanged => self.apps.apps_changed(),
+            Event::AskSite(origin) => self._api.sites.prompt(origin),
             Event::RefreshApps(done) => {
                 self.apps.refresh_apps();
                 let _ = done.send(());

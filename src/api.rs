@@ -10,7 +10,7 @@ use axum::{
     Router,
     body::to_bytes,
     extract::{Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, Uri, header},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
@@ -18,8 +18,7 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tracing::{info, warn};
 
-use crate::{Event, Notify};
-use crate::layers::{self, Layers, Rule};
+use crate::{Event, Notify, layers::{self, Layers, Rule, RulesSnapshot}, sites::{self, Access, Sites}};
 
 pub const DEFAULT_PORT: u16 = 47613;
 const MAX_BODY: usize = 64 * 1024;
@@ -29,24 +28,17 @@ pub fn default_origins() -> Vec<String> {
     ORIGINS.into_iter().map(str::to_owned).collect()
 }
 
-fn valid_origin(origin: &str) -> bool {
-    origin.split_once("://").is_some_and(|(scheme, authority)| {
-        matches!(scheme, "http" | "https")
-            && !authority.contains(['/', '?', '#', '@', '*', ','])
-            && authority.parse::<axum::http::uri::Authority>().is_ok()
-            && origin.parse::<Uri>().is_ok()
-    })
-}
 
 #[derive(Clone)]
 struct Api {
     layers: Arc<Layers>,
     notify: Notify,
-    origins: Vec<String>,
+    sites: Arc<Sites>,
     hosts: [String; 2],
 }
 
 pub struct Server {
+    pub sites: Arc<Sites>,
     stop: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
 }
@@ -54,13 +46,13 @@ pub struct Server {
 impl Server {
     pub fn start(port: u16, origins: Vec<String>, layers: Arc<Layers>, notify: Notify) -> Result<Self> {
         ensure!(port != 0, "api_port must be nonzero");
-        ensure!(origins.iter().all(|origin| valid_origin(origin)), "allowed_origins must be exact HTTP(S) origins (no path, wildcard, or trailing slash)");
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .with_context(|| format!("binding helper API to 127.0.0.1:{port}"))?;
         listener.set_nonblocking(true)?;
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let (stop, stopped) = oneshot::channel();
-        let state = Api { layers, notify, origins, hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")] };
+        let sites = Arc::new(Sites::new(origins, Arc::clone(&layers), Arc::clone(&notify))?);
+        let state = Api { layers, notify, sites: Arc::clone(&sites), hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")] };
         let thread = thread::Builder::new().name("app-layer-api".into()).spawn(move || {
             runtime.block_on(async move {
                 let task = tokio::spawn(async move {
@@ -78,7 +70,7 @@ impl Server {
                 task.abort();
             });
         })?;
-        Ok(Self { stop: Some(stop), thread: Some(thread) })
+        Ok(Self { sites, stop: Some(stop), thread: Some(thread) })
     }
 }
 
@@ -99,14 +91,6 @@ fn one_header(headers: &HeaderMap, name: HeaderName) -> Result<Option<&HeaderVal
     if all.next().is_some() { Err(()) } else { Ok(first) }
 }
 
-fn matching_origin<'a>(origins: &[String], headers: &'a HeaderMap) -> Result<Option<&'a HeaderValue>, ()> {
-    let origin = one_header(headers, header::ORIGIN)?;
-    if origin.is_none_or(|value| origins.iter().any(|allowed| value == allowed.as_str())) {
-        Ok(origin)
-    } else {
-        Err(())
-    }
-}
 
 async fn request(State(state): State<Api>, request: Request) -> Response {
     // Only our literal loopback address is served, including for requests without Origin.
@@ -116,19 +100,43 @@ async fn request(State(state): State<Api>, request: Request) -> Response {
     {
         return failure(StatusCode::FORBIDDEN, "invalid Host");
     }
-    let Ok(origin) = matching_origin(&state.origins, request.headers()) else {
-        return failure(StatusCode::FORBIDDEN, "origin not allowlisted");
+    let Ok(origin) = one_header(request.headers(), header::ORIGIN) else {
+        return failure(StatusCode::FORBIDDEN, "invalid Origin");
     };
     let origin = origin.cloned();
-    let mut response = route(&state, request, origin.is_some()).await;
+    let mut response = match origin.as_ref() {
+        None => route(&state, request, false).await,
+        Some(value) => match state.sites.request(value.to_str().unwrap_or_default()) {
+            Access::Allowed => route(&state, request, true).await,
+            Access::Denied { pairing } => {
+                let eligible = value.to_str().is_ok_and(sites::eligible);
+                if eligible && request.method() == axum::http::Method::OPTIONS {
+                    // Browsers never expose a failed preflight's body. Permit only preflight,
+                    // leaving the actual request to return the readable permission state.
+                    route(&state, request, true).await
+                } else {
+                    let mut denied = (StatusCode::FORBIDDEN, axum::Json(json!({ "error": "origin_not_allowed", "pairing": pairing }))).into_response();
+                    response_headers(&mut denied, origin.filter(|_| eligible), false);
+                    return denied;
+                }
+            }
+        },
+    };
+    response_headers(&mut response, origin, true);
+    response
+}
+
+fn response_headers(response: &mut Response, origin: Option<HeaderValue>, preflight: bool) {
     let headers = response.headers_mut();
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(header::VARY, HeaderValue::from_static("Origin, Access-Control-Request-Method, Access-Control-Request-Headers, Access-Control-Request-Private-Network"));
     if let Some(origin) = origin {
         headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
-        headers.insert("access-control-allow-private-network", HeaderValue::from_static("true"));
+        if preflight {
+            headers.insert("access-control-allow-private-network", HeaderValue::from_static("true"));
+            headers.insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, HeaderValue::from_static("ETag"));
+        }
     }
-    response
 }
 
 async fn route(state: &Api, request: Request, has_origin: bool) -> Response {
@@ -150,7 +158,7 @@ async fn route(state: &Api, request: Request, has_origin: bool) -> Response {
                 Err(_) => failure(StatusCode::SERVICE_UNAVAILABLE, "app tracker unavailable"),
             }
         }
-        ("GET", "/v1/rules") => serialized(state.layers.rules_json()),
+        ("GET", "/v1/rules") => rules_response(StatusCode::OK, state.layers.rules()),
         ("PUT", "/v1/rules") => put(state, request).await,
         ("OPTIONS", _) if has_origin => preflight(request.headers(), allowed_methods),
         _ => failure(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
@@ -161,7 +169,11 @@ fn preflight(headers: &HeaderMap, allowed_methods: &'static str) -> Response {
     let method = one_header(headers, header::ACCESS_CONTROL_REQUEST_METHOD).ok().flatten();
     let valid_method = method.is_some_and(|m| allowed_methods.split(", ").any(|allowed| m == allowed));
     let valid_headers = one_header(headers, header::ACCESS_CONTROL_REQUEST_HEADERS).is_ok_and(|value| {
-        value.is_none_or(|value| value.to_str().is_ok_and(|value| value.split(',').all(|s| s.trim().eq_ignore_ascii_case("content-type"))))
+        value.is_none_or(|value| value.to_str().is_ok_and(|value| value.split(',').all(|s| {
+            let name = s.trim();
+            name.eq_ignore_ascii_case("content-type")
+                || (allowed_methods == "GET, PUT" && name.eq_ignore_ascii_case("if-match"))
+        })))
     });
     if !valid_method || !valid_headers {
         return failure(StatusCode::FORBIDDEN, "preflight method or headers not allowed");
@@ -169,7 +181,9 @@ fn preflight(headers: &HeaderMap, allowed_methods: &'static str) -> Response {
     let mut response = StatusCode::NO_CONTENT.into_response();
     let headers = response.headers_mut();
     headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static(allowed_methods));
-    headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("Content-Type"));
+    headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static(
+        if allowed_methods == "GET, PUT" { "Content-Type, If-Match" } else { "Content-Type" }
+    ));
     response
 }
 
@@ -193,6 +207,14 @@ fn is_json(headers: &HeaderMap) -> bool {
 }
 
 async fn put(state: &Api, request: Request) -> Response {
+    let expected = match one_header(request.headers(), header::IF_MATCH) {
+        Ok(None) => return failure(StatusCode::PRECONDITION_REQUIRED, "If-Match is required"),
+        Ok(Some(value)) => match value.to_str().ok().and_then(parse_revision) {
+            Some(revision) => revision,
+            None => return failure(StatusCode::BAD_REQUEST, "If-Match must be a quoted rule revision"),
+        },
+        Err(()) => return failure(StatusCode::BAD_REQUEST, "duplicate If-Match"),
+    };
     if !is_json(request.headers()) {
         return failure(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Content-Type must be application/json");
     }
@@ -202,8 +224,11 @@ async fn put(state: &Api, request: Request) -> Response {
         Err(_) => return failure(StatusCode::REQUEST_TIMEOUT, "reading the body timed out"),
     };
     match parse_rules(&body) {
-        Ok(rules) => match state.layers.save(rules) {
-            Ok(json) => serialized(Ok(json)),
+        Ok(rules) => match state.layers.save(expected, rules) {
+            Ok((saved, snapshot)) => {
+                if saved { (state.notify)(Event::RulesChanged); }
+                rules_response(if saved { StatusCode::OK } else { StatusCode::CONFLICT }, snapshot)
+            }
             Err(err) => {
                 warn!(error = %format_args!("{err:#}"), "PUT /v1/rules failed");
                 failure(StatusCode::INTERNAL_SERVER_ERROR, "could not save config.toml; check the helper log")
@@ -211,6 +236,18 @@ async fn put(state: &Api, request: Request) -> Response {
         },
         Err(err) => failure(StatusCode::BAD_REQUEST, &err.to_string()),
     }
+}
+
+fn parse_revision(value: &str) -> Option<u64> {
+    let digits = value.strip_prefix('"')?.strip_suffix('"')?;
+    if !digits.bytes().all(|byte| byte.is_ascii_digit()) { return None; }
+    let revision = digits.parse().ok()?;
+    if digits.starts_with('0') && digits.len() > 1 { return None; }
+    Some(revision)
+}
+
+fn rules_response(status: StatusCode, snapshot: Arc<RulesSnapshot>) -> Response {
+    (status, [(header::ETAG, format!("\"{}\"", snapshot.revision))], axum::Json(snapshot.as_ref())).into_response()
 }
 
 fn serialized(json: serde_json::Result<Vec<u8>>) -> Response {
@@ -229,20 +266,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn exact_origin_allowlist_rejects_null_lookalikes_and_duplicates() {
-        let origins = default_origins();
-        let mut headers = HeaderMap::new();
-        assert_eq!(matching_origin(&origins, &headers), Ok(None));
-        for value in ["null", "http://localhost:3017/", "http://localhost:3017.example.com", "http://127.0.0.1:3018"] {
-            headers.insert(header::ORIGIN, HeaderValue::from_static(value));
-            assert_eq!(matching_origin(&origins, &headers), Err(()));
+    fn pairing_preflight_claims_one_origin_and_only_the_approved_origin_gets_data() {
+        use axum::body::Body;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir = tempfile::tempdir().unwrap();
+        let layers = Arc::new(Layers::new(dir.path().join("config.toml"), Vec::new(), 0));
+        let asks = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&asks);
+        let notify: Notify = Arc::new(move |event| {
+            if matches!(event, Event::AskSite(_)) { count.fetch_add(1, Ordering::Relaxed); }
+        });
+        let sites = Arc::new(Sites::new(default_origins(), Arc::clone(&layers), Arc::clone(&notify)).unwrap());
+        let state = Api { layers, notify, sites: Arc::clone(&sites), hosts: ["127.0.0.1:47613".into(), "localhost:47613".into()] };
+        let call = |method: &'static str, origin: &'static str| request(State(state.clone()),
+            Request::builder().method(method).uri("/v1/status")
+                .header(header::HOST, "127.0.0.1:47613").header(header::ORIGIN, origin)
+                .header(header::ACCESS_CONTROL_REQUEST_METHOD, "GET").body(Body::empty()).unwrap());
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        runtime.block_on(async {
+            const FIRST: &str = "https://first.example";
+            const OTHER: &str = "https://other.example";
+            let body = |response: Response| async move {
+                let bytes = to_bytes(response.into_body(), MAX_BODY).await.unwrap();
+                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()
+            };
+            let before = call("GET", FIRST).await;
+            assert_eq!(before.status(), StatusCode::FORBIDDEN);
+            assert_eq!(body(before).await["pairing"], false);
+            assert_eq!(asks.load(Ordering::Relaxed), 0);
+            sites.toggle_pairing();
+            let preflight = call("OPTIONS", FIRST).await;
+            assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+            assert_eq!(preflight.headers()["access-control-allow-private-network"], "true");
+            let pending = call("GET", FIRST).await;
+            assert_eq!(pending.status(), StatusCode::FORBIDDEN);
+            assert_eq!(body(pending).await, json!({ "error": "origin_not_allowed", "pairing": true }));
+            assert_eq!(body(call("GET", OTHER).await).await["pairing"], false);
+            assert_eq!(asks.load(Ordering::Relaxed), 1);
+            assert_eq!(call("GET", ORIGINS[0]).await.status(), StatusCode::OK);
+        });
+    }
+
+    #[test]
+    fn if_match_requires_a_single_strong_quoted_revision() {
+        assert_eq!(parse_revision("\"0\""), Some(0));
+        assert_eq!(parse_revision("\"123\""), Some(123));
+        for invalid in ["0", "*", "W/\"0\"", "\"1\",\"2\"", "\"\"", "\"01\"", "\"+1\""] {
+            assert_eq!(parse_revision(invalid), None, "{invalid}");
         }
-        headers.insert(header::ORIGIN, HeaderValue::from_static(ORIGINS[0]));
-        assert!(matching_origin(&origins, &headers).is_ok());
-        headers.append(header::ORIGIN, HeaderValue::from_static(ORIGINS[1]));
-        assert_eq!(matching_origin(&origins, &headers), Err(()));
-        assert!(!valid_origin("https://site.example/path"));
-        assert!(!valid_origin("https://login@site.example"));
     }
 
     #[test]

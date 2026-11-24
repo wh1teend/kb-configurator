@@ -76,6 +76,11 @@ pub fn native<A: App>(build: impl FnOnce(Notify) -> Result<A>) -> Result<()> {
                 event_loop.exit();
             }
         }
+        fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+            if let Some(app) = &mut self.app {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(app.tick()));
+            }
+        }
     }
 
     let mut builder = EventLoop::<Event>::with_user_event();
