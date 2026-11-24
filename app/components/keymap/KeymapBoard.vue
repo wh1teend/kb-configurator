@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import KbKeyboard from '~/components/kb/KbKeyboard.vue'
 import KbLayerList from '~/components/kb/KbLayerList.vue'
+import { Alert, AlertDescription } from '~/components/ui/alert'
+import { Skeleton } from '~/components/ui/skeleton'
 
 const props = defineProps<{
   busy?: boolean; disabledSlots?: ReadonlySet<string>; selected?: string | null; pointerDpi?: number; manageLayers?: boolean
@@ -10,6 +12,7 @@ const layer = defineModel<number>({ required: true })
 const { session, layout, status } = useKeyboard()
 const { layers, layerNames, layerMetadata, loadLayer } = useKeymap()
 const { notify } = useNotify()
+const { t } = useI18n()
 const layerData = computed(() => layers.value.get(layer.value))
 const readError = ref('')
 const lock = computed(() => props.busy || status.value !== 'connected')
@@ -27,16 +30,17 @@ watch([session, layout, layer, status], async ([current, board, index, connectio
   } catch (error) {
     if (!active) return
     readError.value = error instanceof Error ? error.message : String(error)
-    notify.error(`Could not read the keymap: ${readError.value}`)
+    notify.error(t('keymap.errorDetail', { message: t('keymap.readError'), reason: readError.value }))
   }
 }, { immediate: true })
 </script>
 
 <template>
-  <div v-if="layout && session" class="flex items-start gap-2 bg-base-200/50 p-2 sm:gap-4 sm:p-4">
+  <div v-if="layout && session" class="flex items-start gap-2 rounded-xl border bg-card p-2 sm:gap-4 sm:p-4">
     <KbLayerList
       v-model="layer" :names="layerNames" :disabled="lock" class="shrink-0"
-      :manage="manageLayers" :name-max="layerMetadata?.nameMax" :local-only="localNames" :can-add="canAdd" :can-delete="canDelete"
+      :manage="manageLayers" :name-max="layerMetadata?.nameMax" :stored-names="layerMetadata?.names"
+      :local-only="localNames" :can-add="canAdd" :can-delete="canDelete"
       @rename="(index, name) => emit('rename', index, name)" @add="emit('add')" @delete="emit('delete', $event)"
     />
     <fieldset :disabled="lock" class="min-w-0 flex-1">
@@ -48,8 +52,13 @@ watch([session, layout, layer, status], async ([current, board, index, connectio
       >
         <template v-if="$slots.inspector" #inspector><slot name="inspector" /></template>
       </KbKeyboard>
-      <p v-else-if="readError" class="mt-2 text-sm text-error" role="alert">{{ readError }}</p>
-      <p v-else-if="status === 'connected'" class="mt-2 text-sm text-base-content/75" role="status">Reading keymap…</p>
+      <Alert v-else-if="readError" variant="destructive" role="alert">
+        <AlertDescription>{{ t('keymap.errorDetail', { message: t('keymap.readError'), reason: readError }) }}</AlertDescription>
+      </Alert>
+      <div v-else-if="status === 'connected'" role="status">
+        <span class="sr-only">{{ t('keymap.reading') }}</span>
+        <Skeleton class="h-48 w-full" />
+      </div>
     </fieldset>
   </div>
 </template>

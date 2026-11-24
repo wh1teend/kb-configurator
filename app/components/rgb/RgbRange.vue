@@ -1,30 +1,32 @@
 <script setup lang="ts">
+import { Field, FieldLabel } from '~/components/ui/field'
+import { Slider } from '~/components/ui/slider'
+import { cn } from '~/lib/utils'
+
 defineProps<{ label: string; value: number; hue?: boolean; disabled?: boolean }>()
 const emit = defineEmits<{ input: [value: number] }>()
+const labelId = useId()
 </script>
 
 <template>
-  <label class="grid gap-1 text-sm">
-    <span class="flex justify-between gap-2">
-      <span>{{ label }}</span>
-      <span aria-hidden="true" class="tabular-nums text-base-content/65">{{ value }}</span>
-    </span>
-    <input
-      type="range" min="0" max="255" :value="value" :aria-label="label" :disabled="disabled"
-      class="range range-sm w-full" :class="{ 'hue-range': hue }"
-      @input="emit('input', ($event.currentTarget as HTMLInputElement).valueAsNumber)"
-    >
-  </label>
+  <Field class="gap-1" :data-disabled="disabled">
+    <div class="flex justify-between gap-2">
+      <FieldLabel :id="labelId">{{ label }}</FieldLabel>
+      <span aria-hidden="true" class="text-sm text-muted-foreground tabular-nums">{{ value }}</span>
+    </div>
+    <Slider
+      :min="0" :max="255" :model-value="[value]" :thumb-labelledby="labelId" :disabled="disabled"
+      :class="cn('min-h-4', hue && 'hue-slider')"
+      @update:model-value="$event?.[0] !== undefined && emit('input', $event[0])"
+    />
+  </Field>
 </template>
 
 <style scoped>
-.hue-range {
-  --range-fill: 0;
-}
-.hue-range::-webkit-slider-runnable-track {
+.hue-slider :deep([data-slot='slider-track']) {
   background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
 }
-.hue-range::-moz-range-track {
-  background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00);
+.hue-slider :deep([data-slot='slider-range']) {
+  background: transparent;
 }
 </style>

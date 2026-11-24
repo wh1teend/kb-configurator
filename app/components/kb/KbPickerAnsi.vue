@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { Button } from '~/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
 import { keyLegend } from '~/lib/legends'
 
 const { disabled } = defineProps<{ disabled?: boolean }>()
 const emit = defineEmits<{ pick: [code: number] }>()
 const { language } = useKeyboardLanguage()
+const { t } = useI18n()
 
 type Key = number | [code: number | null, width: number]
 const ranges = (first: number, last: number) => Array.from({ length: last - first + 1 }, (_, index) => first + index)
@@ -19,23 +22,28 @@ const nav: Key[][] = [ranges(0x46, 0x48), ranges(0x49, 0x4b), ranges(0x4c, 0x4e)
 
 const rows = computed(() => [main, nav].map(cluster => cluster.map(row => row.map(key => {
   const [code, width] = typeof key === 'number' ? [key, 1] : key
-  return { code, width, face: code === null ? undefined : keyLegend(code, language.value) }
+  return { code, width, face: code === null ? undefined : keyLegend(code, language.value, undefined, undefined, t) }
 }))))
 </script>
 
 <template>
-  <div class="ansi-frame" role="group" aria-label="ANSI keyboard keycodes">
+  <div class="ansi-frame" role="group" :aria-label="t('picker.ansiLabel')">
     <div class="ansi-board">
       <div v-for="(group, n) in rows" :key="n">
         <div v-for="(row, r) in group" :key="r" class="ansi-row" :class="{ 'ansi-function-row': r === 0 }">
           <template v-for="(key, k) in row" :key="k">
-            <button
-              v-if="key.code !== null && key.face" type="button" class="btn ansi-key"
-              :style="{ '--w': key.width }" :title="key.face.title" :aria-label="key.face.title"
-              :disabled="disabled" @click="emit('pick', key.code)"
-            >
-              <span>{{ key.face.label }}<sup v-if="key.face.shift"> {{ key.face.shift }}</sup></span>
-            </button>
+            <Tooltip v-if="key.code !== null && key.face">
+              <TooltipTrigger as-child>
+                <Button
+                  type="button" variant="secondary" class="ansi-key"
+                  :style="{ '--w': key.width }" :aria-label="key.face.label"
+                  :disabled="disabled" @click="emit('pick', key.code)"
+                >
+                  <span>{{ key.face.label }}<sup v-if="key.face.shift"> {{ key.face.shift }}</sup></span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>{{ key.face.title }}</TooltipContent>
+            </Tooltip>
             <span v-else class="ansi-gap" :style="{ '--w': key.width }" />
           </template>
         </div>
@@ -53,19 +61,14 @@ const rows = computed(() => [main, nav].map(cluster => cluster.map(row => row.ma
   width: max-content;
   padding-block: 2px;
 }
-.ansi-row { display: flex; height: var(--unit); }
+.ansi-row { display: flex; gap: 4px; height: var(--unit); }
 .ansi-function-row { margin-bottom: calc(var(--unit) * .5); }
 .ansi-key, .ansi-gap {
   width: calc(var(--unit) * var(--w) - 4px);
-  margin-inline-end: 4px;
 }
 .ansi-key {
   height: calc(var(--unit) - 4px);
-  min-height: 0;
-  padding: 1px;
-  border: 0;
-  background: color-mix(in oklab, var(--color-base-content) 11%, var(--color-base-200));
-  box-shadow: none;
+  padding-inline: 1px;
   font-size: clamp(.6rem, calc(var(--unit) * .26), .8125rem);
   font-weight: 500;
   line-height: 1.05;
@@ -73,6 +76,5 @@ const rows = computed(() => [main, nav].map(cluster => cluster.map(row => row.ma
   white-space: normal;
   overflow-wrap: break-word;
 }
-.ansi-key:not(:disabled):hover { background: var(--color-primary); color: var(--color-primary-content); }
 .ansi-key sup { font-size: .82em; }
 </style>

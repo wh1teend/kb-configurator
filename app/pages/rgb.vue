@@ -1,31 +1,36 @@
 <script setup lang="ts">
+import { Info } from '@lucide/vue'
 import KbKeyboard from '~/components/kb/KbKeyboard.vue'
 import KbLayerList from '~/components/kb/KbLayerList.vue'
 import RgbGlobal from '~/components/rgb/RgbGlobal.vue'
 import RgbRange from '~/components/rgb/RgbRange.vue'
+import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
+import { Button } from '~/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '~/components/ui/card'
+import { FieldGroup } from '~/components/ui/field'
+import { Progress } from '~/components/ui/progress'
+import { Spinner } from '~/components/ui/spinner'
 import { ledIndexAt } from '~/data/lighting/profiles'
 import { layoutEncoderIndices } from '~/lib/keyboards'
 import type { ArgosLed } from '~/lib/protocol/argos'
 
 type Color = Pick<ArgosLed, 'r' | 'g' | 'b'>
-type Mode = 'color' | 'passthrough' | 'off'
-const tools = [
-  { mode: 'color', key: 'Assign color to key', layer: 'Assign color to entire layer' },
-  { mode: 'passthrough', key: 'Set key to passthrough', layer: 'Make layer passthrough' },
-  { mode: 'off', key: 'Turn key off', layer: 'Turn layer off' },
-] as const
+const modes = ['color', 'passthrough', 'off'] as const
+type Mode = typeof modes[number]
 
 const { layout, session, status } = useKeyboard()
 const { layers, layerNames, loadLayer } = useKeymap()
 const { confirm } = useConfirm()
 const { notify } = useNotify()
+const { t } = useI18n()
 const layer = ref(0)
 const selected = ref<string | null>(null)
 const leds = shallowRef(new Map<number, ArgosLed>())
 const reading = ref(false)
 const working = ref(false)
 const progress = ref<number>()
-const problem = ref('')
+const errorState = shallowRef<{ key: string; params: Record<string, string | number> }>()
+const problem = computed(() => errorState.value ? t(errorState.value.key, errorState.value.params) : '')
 const inspected = ref(false)
 const hue = ref(17)
 const saturation = ref(255)
@@ -67,9 +72,9 @@ const swatch = computed(() => hexColor(color.value))
 const inspectedMode = computed(() => {
   const led = selectedIndex.value === undefined ? undefined : leds.value.get(selectedIndex.value)
   if (!inspected.value || !led) return ''
-  if (!led.custom) return 'This key follows the global effect.'
-  if (!led.on) return 'This key is off.'
-  return led.passthrough ? 'This key is set to passthrough.' : `Key color: ${hexColor(led)}`
+  if (!led.custom) return t('rgb.keyGlobal')
+  if (!led.on) return t('rgb.keyOff')
+  return led.passthrough ? t('rgb.keyPassthrough') : t('rgb.keyColor', { color: hexColor(led) })
 })
 
 let active = true
@@ -84,7 +89,7 @@ watch([session, status, layer], ([current, connection, index], _, onCleanup) => 
   let cancelled = false
   onCleanup(() => { cancelled = true })
   void loadLayer(index).catch(error => {
-    if (!cancelled) notify.error(`Could not read keymap: ${error instanceof Error ? error.message : String(error)}`)
+    if (!cancelled) notify.error(t('rgb.errors.readKeymap', { error: error instanceof Error ? error.message : String(error) }))
   })
 }, { immediate: true })
 
@@ -92,7 +97,7 @@ const refresh = ref(0)
 watch([session, status, layer, refresh], async ([current, connection, targetLayer], _, onCleanup) => {
   leds.value = new Map()
   reading.value = false
-  problem.value = ''
+  errorState.value = undefined
   inspected.value = false
   const count = ledCount.value
   if (!current?.argos || !count || targetLayer >= rgbLayerCount.value || connection !== 'connected') return
@@ -108,14 +113,14 @@ watch([session, status, layer, refresh], async ([current, connection, targetLaye
     }
     leds.value = next
   } catch (error) {
-    if (!cancelled) report('Could not read layer colors', error)
+    if (!cancelled) report('rgb.errors.readLayer', error)
   } finally {
     if (!cancelled) reading.value = false
   }
 }, { immediate: true })
 
-function report(message: string, error: unknown) {
-  problem.value = `${message}: ${error instanceof Error ? error.message : String(error)}`
+function report(key: string, error: unknown, params?: Record<string, number>) {
+  errorState.value = { key, params: { ...params, error: error instanceof Error ? error.message : String(error) } }
   notify.error(problem.value)
 }
 
@@ -157,7 +162,7 @@ function override(mode: Mode): ArgosLed {
 }
 
 function run(operation: () => Promise<void>) {
-  problem.value = ''
+  errorState.value = undefined
   inspected.value = false
   working.value = true
   action = operation().finally(() => { working.value = false; action = undefined })
@@ -186,22 +191,26 @@ function editKey(mode: Mode | 'inspect') {
         triggerRef(leds)
       }
     } catch (error) {
-      if (active) report(mode === 'inspect' ? 'Could not inspect key color' : 'Could not update key color', error)
+      if (active) report(mode === 'inspect' ? 'rgb.errors.inspectKey' : 'rgb.errors.updateKey', error)
     }
   })
 }
 
-async function editLayer(tool: typeof tools[number]) {
+async function editLayer(mode: Mode) {
   const argos = session.value?.argos
   const targetLayer = layer.value
   const count = ledCount.value
   if (!argos || toolsDisabled.value) return
-  const led = override(tool.mode)
+  const led = override(mode)
   working.value = true
   const accepted = await confirm({
-    title: tool.layer,
-    message: `This replaces all ${count} LED settings on layer ${targetLayer} (${layerNames.value[targetLayer]}).`,
-    confirmLabel: 'Apply to layer',
+    title: t(`rgb.layerActions.${mode}`),
+    message: t('rgb.replaceLayer', {
+      count,
+      layer: targetLayer,
+      name: layerNames.value[targetLayer] ?? t('keymap.layerNumber', { index: targetLayer }),
+    }, count),
+    confirmLabel: t('rgb.applyToLayer'),
     danger: true,
   })
   working.value = false
@@ -217,9 +226,9 @@ async function editLayer(tool: typeof tools[number]) {
         leds.value.set(completed, led)
         progress.value = completed + 1
       }
-      notify.success(`Updated ${count} LEDs on layer ${targetLayer}`)
+      notify.success(t('rgb.layerUpdated', { count, layer: targetLayer }, count))
     } catch (error) {
-      if (active) report(`Layer update stopped after ${completed} of ${count} LEDs`, error)
+      if (active) report('rgb.errors.updateLayer', error, { completed, count })
     } finally {
       triggerRef(leds)
       progress.value = undefined
@@ -229,12 +238,12 @@ async function editLayer(tool: typeof tools[number]) {
 </script>
 
 <template>
-  <section v-if="session && !hasRgb" class="alert alert-soft" role="status">
-    <Icon name="lucide:info" class="size-5 shrink-0" aria-hidden="true" />
-    <h1 class="font-semibold">This keyboard has no RGB lighting</h1>
-  </section>
-  <div v-else-if="session" class="@container space-y-4">
-    <h1 class="sr-only">RGB configuration</h1>
+  <Alert v-if="session && !hasRgb" role="status">
+    <Info aria-hidden="true" />
+    <AlertTitle><h1>{{ t('rgb.noLighting') }}</h1></AlertTitle>
+  </Alert>
+  <div v-else-if="session" class="@container flex flex-col gap-4">
+    <h1 class="sr-only">{{ t('rgb.title') }}</h1>
     <div v-if="layout" class="flex items-start gap-4">
       <KbLayerList v-model="layer" class="shrink-0" :names="layerNames" :disabled="working" />
       <div class="min-w-0 flex-1 overflow-x-auto pb-2">
@@ -244,57 +253,74 @@ async function editLayer(tool: typeof tools[number]) {
         />
       </div>
     </div>
-    <div class="grid gap-4 @min-[30rem]:grid-cols-2 @min-[56rem]:grid-cols-4">
+    <div class="grid items-start gap-4 @min-[30rem]:grid-cols-2 @min-[56rem]:grid-cols-4">
       <RgbGlobal />
-      <section class="card bg-base-300">
-        <div class="card-body gap-4 p-6">
-          <h2 class="text-balance text-base font-semibold">RGB color picker</h2>
-          <div class="grid gap-3">
-            <RgbRange label="Hue" hue :value="hue" :disabled="working" @input="setColor('hue', $event)" />
-            <RgbRange label="Saturation" :value="saturation" :disabled="working" @input="setColor('saturation', $event)" />
+      <Card class="min-w-0">
+        <CardHeader>
+          <CardTitle class="text-balance"><h2>{{ t('rgb.colorPicker') }}</h2></CardTitle>
+        </CardHeader>
+        <CardContent>
+          <FieldGroup class="gap-4">
+            <RgbRange :label="t('rgb.hue')" hue :value="hue" :disabled="working" @input="setColor('hue', $event)" />
+            <RgbRange :label="t('rgb.saturation')" :value="saturation" :disabled="working" @input="setColor('saturation', $event)" />
             <div class="flex items-center gap-3">
-              <span class="size-10 rounded-field border border-base-content/25" :style="{ backgroundColor: swatch }" aria-hidden="true" />
-              <output aria-label="RGB hex value" class="font-mono text-sm">{{ swatch }}</output>
+              <span class="size-10 rounded-md border border-border" :style="{ backgroundColor: swatch }" aria-hidden="true" />
+              <output :aria-label="t('rgb.hexValue')" class="font-mono text-sm">{{ swatch }}</output>
             </div>
-          </div>
-        </div>
-      </section>
-      <section class="card bg-base-300">
-        <div class="card-body gap-4 p-6">
-          <h2 class="text-balance text-base font-semibold">Per key tools</h2>
+          </FieldGroup>
+        </CardContent>
+      </Card>
+      <Card class="min-w-0">
+        <CardHeader>
+          <CardTitle class="text-balance"><h2>{{ t('rgb.keyTools') }}</h2></CardTitle>
+        </CardHeader>
+        <CardContent class="flex flex-col gap-3">
           <div class="grid gap-2">
-            <template v-for="tool in tools" :key="tool.mode">
-              <button type="button" class="btn justify-start whitespace-normal" :disabled="keyDisabled" @click="editKey(tool.mode)">{{ tool.key }}</button>
-              <button v-if="tool.mode === 'color'" type="button" class="btn justify-start" :disabled="keyDisabled" @click="editKey('inspect')">Inspect key color</button>
+            <template v-for="mode in modes" :key="mode">
+              <Button variant="outline" type="button" class="h-auto min-h-8 justify-start py-1.5 whitespace-normal text-start" :disabled="keyDisabled" @click="editKey(mode)">
+                {{ t(`rgb.keyActions.${mode}`) }}
+              </Button>
+              <Button v-if="mode === 'color'" variant="outline" type="button" class="h-auto min-h-8 justify-start py-1.5 whitespace-normal text-start" :disabled="keyDisabled" @click="editKey('inspect')">
+                {{ t('rgb.inspectKeyColor') }}
+              </Button>
             </template>
           </div>
           <p v-if="inspectedMode" class="text-sm text-pretty" role="status">{{ inspectedMode }}</p>
-          <p v-else-if="!available" class="text-sm text-pretty text-base-content/70">Per-key overrides require supported Argos firmware.</p>
-          <p v-else-if="!supportedLayer" class="text-sm text-pretty text-base-content/70">Argos RGB overrides are available on layers 0–{{ rgbLayerCount - 1 }}.</p>
-          <p v-else-if="reading" class="text-sm text-base-content/70" role="status">Reading layer colors…</p>
-          <p v-else-if="selected === null" class="text-sm text-pretty text-base-content/70">Select a key to edit its color.</p>
-          <p v-else-if="selectedIndex === undefined" class="text-sm text-pretty text-base-content/70">This key has no addressable LED.</p>
-        </div>
-      </section>
-      <section class="card bg-base-300">
-        <div class="card-body gap-4 p-6">
-          <h2 class="text-balance text-base font-semibold">Layer tools</h2>
+          <p v-else-if="!available" class="text-sm text-pretty text-muted-foreground">{{ t('rgb.requiresArgos') }}</p>
+          <p v-else-if="!supportedLayer" class="text-sm text-pretty text-muted-foreground">{{ t('rgb.supportedLayers', { last: rgbLayerCount - 1 }) }}</p>
+          <p v-else-if="reading" class="flex items-center gap-2 text-sm text-muted-foreground" role="status">
+            <Spinner aria-hidden="true" /> {{ t('rgb.readingLayer') }}
+          </p>
+          <p v-else-if="selected === null" class="text-sm text-pretty text-muted-foreground">{{ t('rgb.selectKey') }}</p>
+          <p v-else-if="selectedIndex === undefined" class="text-sm text-pretty text-muted-foreground">{{ t('rgb.noAddressableLed') }}</p>
+        </CardContent>
+      </Card>
+      <Card class="min-w-0">
+        <CardHeader>
+          <CardTitle class="text-balance"><h2>{{ t('rgb.layerTools') }}</h2></CardTitle>
+        </CardHeader>
+        <CardContent class="flex flex-col gap-3">
           <div class="grid gap-2">
-            <button
-              v-for="tool in tools" :key="tool.mode" type="button" class="btn h-auto min-h-10 justify-start whitespace-normal"
-              :disabled="toolsDisabled" @click="editLayer(tool)"
-            >{{ tool.layer }}</button>
+            <Button
+              v-for="mode in modes" :key="mode" variant="outline" type="button"
+              class="h-auto min-h-8 justify-start py-1.5 whitespace-normal text-start"
+              :disabled="toolsDisabled" @click="editLayer(mode)"
+            >{{ t(`rgb.layerActions.${mode}`) }}</Button>
           </div>
-          <div v-if="progress !== undefined" class="space-y-2">
-            <p class="text-sm tabular-nums" aria-live="polite">{{ progress }} / {{ ledCount }} LEDs updated</p>
-            <progress class="progress progress-primary w-full" :value="progress" :max="ledCount" aria-label="Layer update progress" />
+          <div v-if="progress !== undefined" class="flex flex-col gap-2">
+            <p class="text-sm tabular-nums" aria-live="polite">{{ t('rgb.progress', { completed: progress, count: ledCount }) }}</p>
+            <Progress :model-value="100 * progress / ledCount" :aria-label="t('rgb.progressLabel')" />
           </div>
-        </div>
-      </section>
+        </CardContent>
+      </Card>
     </div>
-    <div v-if="problem" class="alert alert-error alert-soft">
-      <p role="alert">{{ problem }}</p>
-      <button v-if="available && status === 'connected'" class="btn btn-sm" type="button" :disabled="working || reading" @click="refresh++">Read layer colors</button>
-    </div>
+    <Alert v-if="problem" variant="destructive">
+      <AlertDescription class="flex flex-wrap items-center justify-between gap-2">
+        <span class="min-w-0 wrap-break-word">{{ problem }}</span>
+        <Button v-if="available && status === 'connected'" variant="outline" size="sm" type="button" :disabled="working || reading" @click="refresh++">
+          {{ t('rgb.readLayer') }}
+        </Button>
+      </AlertDescription>
+    </Alert>
   </div>
 </template>

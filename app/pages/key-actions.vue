@@ -1,18 +1,15 @@
 <script setup lang="ts">
+import { TriangleAlertIcon } from '@lucide/vue'
 import ActionEditor from '~/components/actions/ActionEditor.vue'
 import KbPicker from '~/components/kb/KbPicker.vue'
 import KeymapBoard from '~/components/keymap/KeymapBoard.vue'
+import { Alert, AlertDescription } from '~/components/ui/alert'
 import { decodeKeycode } from '~/lib/keycodes'
 import type { ArgosTapDance, ArgosTapDanceActions } from '~/lib/protocol/argos'
 
 type Action = keyof ArgosTapDanceActions
 // The action order is part of the Argos wire protocol.
-const actions = [
-  { key: 'onTap', label: 'Single tap' },
-  { key: 'onHold', label: 'Hold' },
-  { key: 'onDoubleTap', label: 'Double tap' },
-  { key: 'onTapHold', label: 'Tap + hold' },
-] as const
+const actions = ['onTap', 'onHold', 'onDoubleTap', 'onTapHold'] as const
 const tapDanceBase = 0x5700
 const onlyTap = (onTap: number): ArgosTapDance => ({ onTap, onHold: 0, onDoubleTap: 0, onTapHold: 0, tappingTerm: 0 })
 
@@ -20,6 +17,7 @@ const { session, layout, status } = useKeyboard()
 const { layers, layerNames, loadLayer, setKey, setEncoder, invalidate } = useKeymap()
 const { notify } = useNotify()
 const { confirm } = useConfirm()
+const { t } = useI18n()
 const route = useRoute()
 const layer = ref(0)
 const selected = ref<string | null>(null)
@@ -62,10 +60,10 @@ const currentCode = computed(() => selected.value === null ? undefined : codeAt(
 const currentName = computed(() => currentCode.value === undefined ? '' : decodeKeycode(currentCode.value).text)
 const editorDisabled = computed(() => busy.value || reading.value || !saved.value || status.value !== 'connected')
 const invalidTerm = computed(() => typeof term.value !== 'number' || !Number.isInteger(term.value) || term.value < 0 || term.value > 65535)
-const firstAction = computed(() => actions.findIndex(({ key }) => draft.value[key] !== 0))
+const firstAction = computed(() => actions.findIndex(action => draft.value[action] !== 0))
 const dirty = computed(() => {
   const baseline = saved.value
-  return baseline !== null && (baseline.tappingTerm !== term.value || actions.some(({ key }) => draft.value[key] !== baseline[key]))
+  return baseline !== null && (baseline.tappingTerm !== term.value || actions.some(action => draft.value[action] !== baseline[action]))
 })
 const canSave = computed(() => !editorDisabled.value && !invalidTerm.value && dirty.value && firstAction.value >= 0)
 const canRemove = computed(() => currentCode.value !== undefined && indexOf(currentCode.value) !== undefined)
@@ -106,7 +104,7 @@ watch([() => route.query, session, status], async ([query, board, connection], _
     const code = codeAt(query.key)
     if (code !== undefined && indexOf(code) === dance) await selectKey(query.key)
   } catch (error) {
-    if (active && selection === version) reportError('Could not open the tap dance', error)
+    if (active && selection === version) reportError(t('actions.openError'), error)
   }
 }, { immediate: true })
 
@@ -134,14 +132,14 @@ async function selectKey(id: string) {
     const dance = await argos.getTapDance(index)
     if (version === selection) useDance(dance)
   } catch (error) {
-    if (version === selection) reportError('Could not read the tap dance; select the key to retry', error)
+    if (version === selection) reportError(t('actions.readRetryError'), error)
   } finally {
     if (version === selection) reading.value = false
   }
 }
 
 function reportError(message: string, error: unknown) {
-  notify.error(`${message}: ${error instanceof Error ? error.message : String(error)}`)
+  notify.error(t('actions.errorDetail', { message, reason: error instanceof Error ? error.message : String(error) }))
 }
 
 function pick(code: number) {
@@ -167,16 +165,16 @@ async function save() {
     if (!encoder) {
       // The allocator addresses matrix keys only. Encoder dances are already assigned.
       const [row, col] = id.split(',').map(Number) as [number, number]
-      const assignment = await argos.setTapDanceKeycode(layerIndex, row, col, dance[action.key], firstAction.value)
+      const assignment = await argos.setTapDanceKeycode(layerIndex, row, col, dance[action], firstAction.value)
       if (session.value !== board) return
       index = assignment.index
-      if (indexOf(assignment.assignedKeycode) !== index) throw new Error('The firmware did not assign a tap dance to the key')
+      if (indexOf(assignment.assignedKeycode) !== index) throw new Error(t('actions.allocationError'))
     }
     if (index === undefined) return
     await argos.setTapDance(index, dance)
     written = true
   } catch (error) {
-    reportError('Could not save the tap dance', error)
+    reportError(t('actions.saveError'), error)
   } finally {
     if (session.value === board) {
       invalidate()
@@ -185,7 +183,7 @@ async function save() {
         if (session.value === board) {
           if (written) {
             useDance(dance)
-            notify.success('Tap dance saved.')
+            notify.success(t('actions.saved'))
           } else if (currentCode.value !== undefined) {
             // 0x13 may have updated the key even if the rest of the save failed.
             const index = indexOf(currentCode.value)
@@ -198,7 +196,7 @@ async function save() {
       } catch (error) {
         if (session.value === board) {
           saved.value = null
-          reportError('Could not reload the key after saving', error)
+          reportError(t('actions.reloadError'), error)
         }
       }
     }
@@ -221,9 +219,9 @@ async function remove() {
   let restored = false
   try {
     const accepted = await confirm({
-      title: 'Remove tap dance?',
-      message: `This key will be restored to ${decodeKeycode(onTap).text}, its saved single-tap action.`,
-      confirmLabel: 'Remove tap dance',
+      title: t('actions.removeTitle'),
+      message: t('actions.removeWarning', { key: decodeKeycode(onTap).text }),
+      confirmLabel: t('actions.remove'),
       danger: true,
     })
     if (!accepted || session.value !== board || status.value !== 'connected') return
@@ -257,9 +255,9 @@ async function remove() {
       active.value = 'onTap'
     }
     if (!shared) await argos.setTapDance(index, onlyTap(0))
-    notify.success('Tap dance removed.')
+    notify.success(t('actions.removed'))
   } catch (error) {
-    reportError(restored ? 'Key restored, but the unused slot could not be cleared' : 'Could not remove the tap dance', error)
+    reportError(t(restored ? 'actions.clearSlotError' : 'actions.removeError'), error)
   } finally {
     busy.value = false
   }
@@ -267,14 +265,14 @@ async function remove() {
 </script>
 
 <template>
-  <section v-if="session && layout" class="space-y-2" aria-label="Key actions">
-    <div v-if="!session.argos" class="alert alert-warning" role="status">
-      <Icon name="lucide:triangle-alert" class="size-5" aria-hidden="true" />
-      Key actions require Argos firmware.
-    </div>
+  <section v-if="session && layout" class="flex min-w-0 flex-col gap-3" :aria-label="t('actions.title')">
+    <Alert v-if="!session.argos" role="status">
+      <TriangleAlertIcon aria-hidden="true" />
+      <AlertDescription>{{ t('actions.requiresArgos') }}</AlertDescription>
+    </Alert>
     <template v-else>
       <KeymapBoard v-model="layer" :selected="selected" :busy="busy" :disabled-slots="disabledSlots" @select="selectKey" />
-      <div class="grid items-start gap-2 lg:grid-cols-[15rem_minmax(0,1fr)]">
+      <div class="grid min-w-0 items-start gap-3 lg:grid-cols-[17rem_minmax(0,1fr)]">
         <ActionEditor
           v-model:active="active" v-model:term="term" :actions="actions" :codes="draft"
           :layer-names="layerNames" :disabled="editorDisabled" :can-save="canSave" :can-remove="canRemove"

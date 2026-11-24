@@ -1,8 +1,16 @@
 <script setup lang="ts">
+import { ArrowLeftIcon, FileUpIcon, Trash2Icon } from '@lucide/vue'
+import { Alert, AlertDescription } from '~/components/ui/alert'
+import { Button } from '~/components/ui/button'
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '~/components/ui/card'
+import { Empty, EmptyDescription, EmptyHeader } from '~/components/ui/empty'
+import { Field, FieldDescription, FieldGroup, FieldLabel } from '~/components/ui/field'
+import { Spinner } from '~/components/ui/spinner'
 import KbKeyboard from '~/components/kb/KbKeyboard.vue'
-import { definitionKey, parseCustomDefinition } from '~/lib/customDefinitions'
+import { DefinitionError, definitionKey, parseCustomDefinition } from '~/lib/customDefinitions'
 import { parseLayout, type KeyboardDefinition } from '~/lib/keyboards'
 
+const { t } = useI18n()
 const { session } = useKeyboard()
 const { definitions, save, remove } = useCustomDefinitions()
 const { confirm } = useConfirm()
@@ -11,7 +19,17 @@ const preview = shallowRef<ReturnType<typeof parseCustomDefinition>>()
 const pendingSave = ref(false)
 const selectedKey = ref<string>()
 const fileName = ref('')
-const fileError = ref('')
+const fileInput = useTemplateRef<HTMLInputElement>('definition-file')
+const fileFailure = shallowRef<{ kind: 'read' | 'save'; cause: unknown }>()
+const fileError = computed(() => {
+  const failure = fileFailure.value
+  if (!failure) return ''
+  const { kind, cause } = failure
+  if (kind === 'read' && cause instanceof DefinitionError) return t(`design.errors.${cause.key}`, cause.params)
+  return t(kind === 'read' ? 'design.errors.read' : 'design.errors.save', {
+    detail: cause instanceof Error ? cause.message : String(cause),
+  })
+})
 const reading = ref(false)
 const keycodes = new Map<string, number>()
 const previewId = computed(() => preview.value && definitionKey(Number(preview.value.definition.vendorId), Number(preview.value.definition.productId)))
@@ -23,12 +41,12 @@ async function loadFile(file?: File) {
   pendingSave.value = false
   selectedKey.value = undefined
   fileName.value = file.name
-  fileError.value = ''
+  fileFailure.value = undefined
   try {
     preview.value = parseCustomDefinition(await file.text())
     pendingSave.value = true
   } catch (cause) {
-    fileError.value = cause instanceof Error ? cause.message : String(cause)
+    fileFailure.value = { kind: 'read', cause }
   } finally {
     reading.value = false
   }
@@ -51,100 +69,135 @@ async function savePreview() {
   const id = previewId.value
   if (!candidate || !id || !pendingSave.value) return
   if (definitions.value[id] && !await confirm({
-    title: `Replace the definition for ${id}?`,
-    message: `“${candidate.definition.name}” will be used the next time this keyboard connects.`,
-    confirmLabel: 'Replace definition',
+    title: t('design.replaceTitle', { id }),
+    message: t('design.replaceMessage', { name: candidate.definition.name }),
+    confirmLabel: t('design.replace'),
     danger: true,
   })) return
   if (preview.value !== candidate) return
   try {
     save(candidate.definition)
     pendingSave.value = false
-    notify.success('Definition saved. It will be used the next time this keyboard connects.')
+    fileFailure.value = undefined
+    notify.success(t('design.saved'))
   } catch (cause) {
-    fileError.value = `Could not save the definition: ${cause instanceof Error ? cause.message : String(cause)}`
+    fileFailure.value = { kind: 'save', cause }
   }
 }
 
 async function removeSaved(id: string, name: string) {
-  if (!await confirm({ title: `Remove “${name}”?`, confirmLabel: 'Remove definition', danger: true })) return
+  if (!await confirm({ title: t('design.removeTitle', { name }), confirmLabel: t('design.remove'), danger: true })) return
   try {
     remove(id)
     if (previewId.value === id && !pendingSave.value) preview.value = undefined
-    notify.success('Definition removed.')
+    notify.success(t('design.removed'))
   } catch (cause) {
-    notify.error(`Could not remove the definition: ${cause instanceof Error ? cause.message : String(cause)}`)
+    notify.error(t('design.errors.remove', { detail: cause instanceof Error ? cause.message : String(cause) }))
   }
 }
 </script>
 
 <template>
-  <section class="mx-auto grid w-full max-w-5xl gap-6 py-4" aria-labelledby="design-title">
-    <header>
-      <NuxtLink v-if="!session" to="/" class="link link-hover mb-3 inline-flex items-center gap-2 text-sm">
-        <Icon name="lucide:arrow-left" class="size-4" aria-hidden="true" />
-        Back to Connect
-      </NuxtLink>
-      <h1 id="design-title" class="text-2xl font-bold text-balance">Design</h1>
-      <p class="mt-1 max-w-prose text-pretty text-base-content/75">
-        Load and preview a VIA v3 keyboard definition. Saved definitions stay in this browser and take priority over built-in layouts on the next connection.
-      </p>
+  <section class="mx-auto grid w-full min-w-0 max-w-5xl gap-6 py-4" aria-labelledby="design-title">
+    <header class="flex flex-col items-start gap-2">
+      <Button v-if="!session" as-child variant="link" size="sm" class="px-0">
+        <NuxtLink to="/">
+          <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
+          {{ t('design.back') }}
+        </NuxtLink>
+      </Button>
+      <h1 id="design-title" class="text-2xl font-semibold text-balance">{{ t('shell.nav.design') }}</h1>
+      <p class="max-w-prose text-sm text-pretty text-muted-foreground">{{ t('design.description') }}</p>
     </header>
 
-    <div
-      class="flex flex-wrap items-center justify-between gap-3 rounded-box border border-dashed border-base-content/30 bg-base-200 p-4 sm:p-6"
+    <Card
+      class="border border-dashed border-border ring-0"
       @dragover.prevent
       @drop.prevent="loadFile($event.dataTransfer?.files[0])"
     >
-      <div>
-        <label for="via-definition-file" class="font-semibold">Load a VIA v3 definition</label>
-        <p class="mt-1 text-sm text-base-content/75">Choose a JSON file or drop it here.</p>
-      </div>
-      <input
-        id="via-definition-file"
-        type="file"
-        accept=".json,application/json"
-        class="file-input file-input-sm max-w-full"
-        :disabled="reading"
-        :aria-describedby="fileError ? 'definition-error' : undefined"
-        @change="chooseFile"
-      >
-      <p v-if="reading" class="basis-full text-sm" role="status">Reading {{ fileName }}…</p>
-      <p v-if="fileError" id="definition-error" role="alert" class="alert alert-error alert-soft basis-full wrap-anywhere">
-        {{ fileName ? `${fileName}: ` : '' }}{{ fileError }}
-      </p>
-    </div>
+      <CardContent>
+        <FieldGroup>
+          <Field class="gap-3" :data-invalid="!!fileError" :data-disabled="reading">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div class="flex min-w-0 flex-col gap-1">
+                <FieldLabel for="choose-definition">{{ t('design.load') }}</FieldLabel>
+                <FieldDescription id="definition-hint">{{ t('design.chooseHint') }}</FieldDescription>
+              </div>
+              <Button
+                id="choose-definition"
+                type="button"
+                variant="outline"
+                :disabled="reading"
+                :aria-invalid="!!fileError"
+                :aria-describedby="fileError ? 'definition-hint definition-error' : 'definition-hint'"
+                @click="fileInput?.click()"
+              >
+                <FileUpIcon data-icon="inline-start" aria-hidden="true" />
+                {{ t('design.chooseFile') }}
+              </Button>
+              <input ref="definition-file" hidden type="file" accept=".json,application/json" :disabled="reading" @change="chooseFile">
+            </div>
+            <p v-if="reading" class="flex items-center gap-2 text-sm wrap-anywhere" role="status">
+              <Spinner aria-hidden="true" />
+              {{ t('design.reading', { name: fileName }) }}
+            </p>
+            <Alert v-if="fileError" id="definition-error" variant="destructive">
+              <AlertDescription class="wrap-anywhere">
+                {{ fileName ? t('design.fileError', { name: fileName, error: fileError }) : fileError }}
+              </AlertDescription>
+            </Alert>
+          </Field>
+        </FieldGroup>
+      </CardContent>
+    </Card>
 
-    <section v-if="preview" class="min-w-0 space-y-4 rounded-box bg-base-200 p-4 sm:p-6" aria-labelledby="definition-preview">
-      <div class="flex flex-wrap items-start justify-between gap-3">
-        <div class="min-w-0">
-          <h2 id="definition-preview" class="text-lg font-semibold text-balance">{{ preview.definition.name }}</h2>
-          <p class="mt-1 text-sm text-base-content/75 tabular-nums">
-            {{ previewId }} · {{ preview.definition.matrix.rows }} × {{ preview.definition.matrix.cols }} matrix · {{ preview.layout.keys.length }} keys
+    <section v-if="preview" class="min-w-0" aria-labelledby="definition-preview">
+      <Card>
+        <CardHeader class="flex flex-wrap items-start justify-between gap-3">
+          <div class="flex min-w-0 flex-col gap-1">
+            <CardTitle><h2 id="definition-preview" class="wrap-anywhere">{{ preview.definition.name }}</h2></CardTitle>
+            <CardDescription class="tabular-nums">
+              {{ t('design.summary', {
+                id: previewId,
+                rows: preview.definition.matrix.rows,
+                cols: preview.definition.matrix.cols,
+                keys: t('design.keys', preview.layout.keys.length),
+              }) }}
+            </CardDescription>
+          </div>
+          <Button v-if="pendingSave" type="button" size="sm" @click="savePreview">{{ t('design.save') }}</Button>
+        </CardHeader>
+        <CardContent>
+          <KbKeyboard :layout="preview.layout" :keycodes="keycodes" :selected="selectedKey" @select="selectedKey = $event" />
+        </CardContent>
+        <CardFooter class="justify-center">
+          <p class="text-center text-sm text-muted-foreground tabular-nums" aria-live="polite">
+            {{ selectedKey ? t('design.position', { position: selectedKey }) : t('design.selectKey') }}
           </p>
-        </div>
-        <button v-if="pendingSave" type="button" class="btn btn-primary btn-sm" @click="savePreview">Save definition</button>
-      </div>
-      <KbKeyboard :layout="preview.layout" :keycodes="keycodes" :selected="selectedKey" @select="selectedKey = $event" />
-      <p class="text-center text-sm text-base-content/75 tabular-nums" aria-live="polite">
-        {{ selectedKey ? `Position: ${selectedKey}` : 'Select a key to see its matrix position.' }}
-      </p>
+        </CardFooter>
+      </Card>
     </section>
 
-    <section class="space-y-2" aria-labelledby="saved-definitions">
-      <h2 id="saved-definitions" class="text-lg font-semibold">Saved definitions</h2>
-      <ul v-if="Object.keys(definitions).length" class="divide-y divide-base-content/10 rounded-box border border-base-content/10 bg-base-200">
-        <li v-for="(definition, id) in definitions" :key="id" class="flex items-center justify-between gap-3 px-4 py-2">
-          <button type="button" class="link link-hover min-w-0 py-1 text-left" @click="openSaved(definition)">
-            <span class="block font-semibold wrap-anywhere">{{ definition.name }}</span>
-            <span class="block text-xs text-base-content/75 tabular-nums">{{ id }}</span>
-          </button>
-          <button type="button" class="btn btn-ghost btn-sm btn-square" :aria-label="`Remove ${definition.name}`" @click="removeSaved(id, definition.name)">
-            <Icon name="lucide:trash-2" class="size-4" aria-hidden="true" />
-          </button>
-        </li>
-      </ul>
-      <p v-else class="text-sm text-base-content/75">No custom definitions saved yet.</p>
+    <section class="grid min-w-0 gap-2" aria-labelledby="saved-definitions">
+      <h2 id="saved-definitions" class="text-lg font-semibold">{{ t('design.savedDefinitions') }}</h2>
+      <Card v-if="Object.keys(definitions).length" class="py-0">
+        <ul class="divide-y divide-border">
+          <li v-for="(definition, id) in definitions" :key="id" class="flex items-center justify-between gap-3 px-4 py-2">
+            <Button type="button" variant="ghost" class="h-auto min-w-0 flex-col items-start gap-1 whitespace-normal text-left" @click="openSaved(definition)">
+              <span class="font-semibold wrap-anywhere">{{ definition.name }}</span>
+              <span class="text-xs text-muted-foreground tabular-nums">{{ id }}</span>
+            </Button>
+            <Button type="button" variant="ghost" size="icon-sm" :aria-label="t('design.removeLabel', { name: definition.name })" @click="removeSaved(id, definition.name)">
+              <Trash2Icon aria-hidden="true" />
+            </Button>
+          </li>
+        </ul>
+      </Card>
+      <Empty v-else class="border">
+        <EmptyHeader>
+          <EmptyDescription>{{ t('design.empty') }}</EmptyDescription>
+        </EmptyHeader>
+      </Empty>
     </section>
   </section>
 </template>

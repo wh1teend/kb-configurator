@@ -1,9 +1,14 @@
 <script setup lang="ts">
+import { CopyIcon, Redo2Icon, Undo2Icon } from '@lucide/vue'
 import KbPicker from '~/components/kb/KbPicker.vue'
 import KeymapBoard from '~/components/keymap/KeymapBoard.vue'
 import KeymapKeyInfo from '~/components/keymap/KeymapKeyInfo.vue'
 import KeymapTextEditor from '~/components/keymap/KeymapTextEditor.vue'
 import SettingsTrackball from '~/components/settings/SettingsTrackball.vue'
+import { Button } from '~/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '~/components/ui/dialog'
+import { Field, FieldGroup, FieldLabel } from '~/components/ui/field'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { decodeKeycode } from '~/lib/keycodes'
 import type { AddLayerPlan } from '~/lib/layerOps'
 import { textSlotIndex } from '~/lib/legends'
@@ -18,14 +23,17 @@ const {
 } = useKeymap()
 const { notify } = useNotify()
 const { confirm } = useConfirm()
+const { t } = useI18n()
 const { cache: textSlots, load: loadTextSlots, save: saveTextSlot } = useTextSlots()
 const layer = ref(0)
 const selected = ref<string | null>(null)
-const copyTarget = ref<number>()
+const copyTarget = ref<number | null>(null)
 const busy = ref(false)
-const layerOperation = ref('')
+const layerOperation = ref<'checkingNext' | 'adding' | 'checkingAffected' | 'moving' | ''>('')
 const addPreview = shallowRef<AddLayerPlan>()
-const addDialog = useTemplateRef<HTMLDialogElement>('addDialog')
+const copyTargetId = useId()
+const addCancel = useTemplateRef<InstanceType<typeof Button>>('addCancel')
+let addTrigger: Element | null = null
 
 const data = computed(() => layers.value.get(layer.value))
 const locked = computed(() => busy.value || status.value !== 'connected')
@@ -47,19 +55,13 @@ const copyTargets = computed(() => layerNames.value.flatMap((name, index) => ind
 watch(session, () => {
   layer.value = 0
   selected.value = null
-  copyTarget.value = undefined
+  copyTarget.value = null
   if (addPreview.value) cancelAdd()
 })
 watch(layer, () => {
   selected.value = null
-  copyTarget.value = undefined
+  copyTarget.value = null
 }, { flush: 'sync' })
-watch(addPreview, preview => {
-  const dialog = addDialog.value
-  if (!dialog) return
-  if (preview && !dialog.open) dialog.showModal()
-  else if (!preview && dialog.open) dialog.close()
-}, { flush: 'post' })
 
 onBeforeRouteLeave(async () => {
   if (busy.value && session.value) return false
@@ -67,7 +69,7 @@ onBeforeRouteLeave(async () => {
 })
 
 function reportError(message: string, error: unknown) {
-  notify.error(`${message}: ${error instanceof Error ? error.message : String(error)}`)
+  notify.error(t('keymap.errorDetail', { message, reason: error instanceof Error ? error.message : String(error) }))
 }
 
 async function pick(code: number) {
@@ -79,7 +81,7 @@ async function pick(code: number) {
   try {
     await assignWithHistory(layer.value, id, before, code)
   } catch (error) {
-    reportError('Could not write the keycode', error)
+    reportError(t('keymap.writeError'), error)
   } finally {
     busy.value = false
   }
@@ -87,13 +89,13 @@ async function pick(code: number) {
 
 function inspectTextSlots(board: NonNullable<typeof session.value>) {
   const matrix = board.info.matrix ?? definition.value?.matrix
-  if (!matrix) throw new Error('The keyboard matrix size is unknown.')
+  if (!matrix) throw new Error(t('keymap.unknownMatrix'))
   return readTextSlotUsage(board, matrix, layout.value, layerNames.value, () => session.value === board && status.value === 'connected')
 }
 
 async function textSlotReferenceCount(slot: number) {
   const board = session.value
-  if (!board) throw new Error('No keyboard connected.')
+  if (!board) throw new Error(t('keymap.noKeyboard'))
   return (await inspectTextSlots(board)).get(slot)?.length ?? 0
 }
 
@@ -102,17 +104,17 @@ async function submitText(text: string, mode: 'assign' | 'edit' | 'split', clear
   const id = selected.value
   const before = current.value
   const targetLayer = layer.value
-  if (pickerDisabled.value || !board?.textSlots || !id || before === undefined) throw new Error('Select a key or encoder to edit.')
+  if (pickerDisabled.value || !board?.textSlots || !id || before === undefined) throw new Error(t('keymap.selectTextTarget'))
   const previous = textSlotIndex(before)
-  if (previous === undefined && mode !== 'assign') throw new Error('This key no longer has a text slot.')
+  if (previous === undefined && mode !== 'assign') throw new Error(t('keymap.textSlotMissing'))
   const sameTarget = () => session.value === board && status.value === 'connected' && layer.value === targetLayer && selected.value === id
 
   busy.value = true
   try {
     await loadTextSlots()
     const state = textSlots.value
-    if (!state?.info || state.texts.size !== state.info.slotCount) throw new Error(state?.error || 'Could not read the text slots.')
-    if (!sameTarget()) throw new Error('The selected key changed.')
+    if (!state?.info || state.texts.size !== state.info.slotCount) throw new Error(state?.error || t('keymap.textSlotsReadError'))
+    if (!sameTarget()) throw new Error(t('keymap.textTargetChanged'))
     let pinned = pinnedTextSlots()
     let usage: TextSlotUsage | undefined
     let slot: number
@@ -120,7 +122,7 @@ async function submitText(text: string, mode: 'assign' | 'edit' | 'split', clear
       slot = previous
     } else {
       usage = await inspectTextSlots(board)
-      if (!sameTarget()) throw new Error('The selected key changed.')
+      if (!sameTarget()) throw new Error(t('keymap.textTargetChanged'))
       const { slotCount } = state.info
       const splitFrom = mode === 'split' ? previous : undefined
       try {
@@ -137,13 +139,13 @@ async function submitText(text: string, mode: 'assign' | 'edit' | 'split', clear
         texts: state.texts, pinned,
         readUsage: async () => usage ?? await inspectTextSlots(board),
         write: async (index, value) => {
-          if (!sameTarget() || textSlots.value !== state) throw new Error('The selected key changed.')
+          if (!sameTarget() || textSlots.value !== state) throw new Error(t('keymap.textTargetChanged'))
           await saveTextSlot(index, value)
         },
       })
     }
     if (mode === 'edit') return
-    if (!sameTarget()) throw new Error('The selected key changed.')
+    if (!sameTarget()) throw new Error(t('keymap.textTargetChanged'))
     const code = TEXT_SLOT_KEYCODE_BASE + slot
     if (code !== before) await assignWithHistory(targetLayer, id, before, code)
   } finally {
@@ -157,7 +159,7 @@ async function rename(index: number, name: string) {
   try {
     await renameLayer(index, name)
   } catch (error) {
-    reportError('Could not rename layer', error)
+    reportError(t('keymap.renameError'), error)
   } finally {
     busy.value = false
   }
@@ -166,15 +168,16 @@ async function rename(index: number, name: string) {
 async function startAdd() {
   if (locked.value) return
   const board = session.value
+  addTrigger = document.activeElement
   busy.value = true
-  layerOperation.value = 'Checking the next layer…'
+  layerOperation.value = 'checkingNext'
   try {
     const preview = await prepareAddLayer()
     if (session.value !== board) return
     if (preview.hasOldAssignments || preview.leds.length || preview.rgbUnavailable) addPreview.value = preview
     else await applyAdd(preview, false)
   } catch (error) {
-    reportError('Could not add layer', error)
+    reportError(t('keymap.addError'), error)
   } finally {
     layerOperation.value = ''
     if (!addPreview.value) busy.value = false
@@ -184,15 +187,15 @@ async function startAdd() {
 async function applyAdd(preview: AddLayerPlan, keep: boolean) {
   const board = session.value
   addPreview.value = undefined
-  layerOperation.value = 'Adding layer…'
+  layerOperation.value = 'adding'
   try {
     await addLayer(preview, keep)
     if (session.value === board) {
       layer.value = preview.index
-      notify.success('Layer added. Keymap undo history was cleared.')
+      notify.success(t('keymap.added'))
     }
   } catch (error) {
-    reportError('Could not add layer', error)
+    reportError(t('keymap.addError'), error)
   } finally {
     layerOperation.value = ''
     busy.value = false
@@ -204,46 +207,66 @@ function cancelAdd() {
   busy.value = false
 }
 
+function focusAddCancel(event: Event) {
+  const button = addCancel.value?.$el
+  if (!(button instanceof HTMLElement)) return
+  event.preventDefault()
+  button.focus()
+}
+
+function restoreAddFocus(event: Event) {
+  if (!(addTrigger instanceof HTMLElement)) return
+  event.preventDefault()
+  addTrigger.focus()
+}
+
 async function removeLayer(index: number) {
   const board = session.value
   if (locked.value || !board?.layerMeta) return
   busy.value = true
-  layerOperation.value = 'Checking affected layers…'
+  layerOperation.value = 'checkingAffected'
   try {
     await trackball.value?.flushWrites()
     const plan = await prepareDeleteLayer(index)
     const following = layerNames.value.slice(index + 1).map((name, offset) => `${name} → ${index + offset}`)
     const move = following.length > 4
-      ? `Move layers ${index + 1}–${plan.visibleCount} down one position.`
-      : following.length ? `Move layers down: ${following.join(', ')}.` : ''
+      ? t('keymap.moveRange', { first: index + 1, last: plan.visibleCount })
+      : following.length ? t('keymap.moveList', { layers: following.join(', ') }) : ''
     const message = [
       move,
-      `Clear the old layer ${plan.visibleCount} and hide it. References to the deleted layer become KC_NO; higher references move down.`,
-      `Affected keymap references: ${plan.keyReferences} matrix, ${plan.encoderReferences} encoder.`,
-      plan.combos.length ? `Combos: ${plan.combos.map(change => `#${change.index}${change.after.keys.length === 0 && change.before.keys.some(Boolean) ? ' (remove)' : ''}`).join(', ')}.` : '',
-      plan.tapDances.length ? `Tap dances: ${plan.tapDances.map(change => `TD(${change.index})`).join(', ')}.` : '',
-      plan.pointerModes.length ? `Pointing modes: ${plan.pointerModes.map(change => trackball.value?.modeNames[change.index] ?? `#${change.index}`).join(', ')}.` : '',
-      plan.rgbUnavailable ? 'Per-key RGB overrides could not be read from this firmware and will stay at their existing layer numbers.'
-        : plan.leds.length ? `Move and clear per-key RGB overrides (${plan.leds.length} LED records will change).` : '',
-      plan.autoMouse ? `The firmware’s auto mouse layer stays at index ${plan.autoMouse.index}, which ${plan.autoMouse.name ? `will now be ${plan.autoMouse.name}` : 'will be hidden'}.` : '',
-      'This clears keymap undo history.',
+      t('keymap.clearLayer', { index: plan.visibleCount }),
+      t('keymap.affectedReferences', { keys: plan.keyReferences, encoders: plan.encoderReferences }),
+      plan.combos.length ? t('keymap.affectedCombos', {
+        combos: plan.combos.map(change => change.after.keys.length === 0 && change.before.keys.some(Boolean)
+          ? t('keymap.removedCombo', { index: change.index }) : `#${change.index}`).join(', '),
+      }) : '',
+      plan.tapDances.length ? t('keymap.affectedDances', {
+        dances: plan.tapDances.map(change => `TD(${change.index})`).join(', '),
+      }) : '',
+      plan.pointerModes.length ? t('keymap.affectedPointerModes', {
+        modes: plan.pointerModes.map(change => trackball.value?.modeNames[change.index] ?? `#${change.index}`).join(', '),
+      }) : '',
+      plan.rgbUnavailable ? t('keymap.deleteRgbUnavailable')
+        : plan.leds.length ? t('keymap.affectedLeds', plan.leds.length) : '',
+      plan.autoMouse ? t(plan.autoMouse.name ? 'keymap.autoMouseMoved' : 'keymap.autoMouseHidden', plan.autoMouse) : '',
+      t('keymap.clearUndo'),
     ].filter(Boolean).join(' ')
     layerOperation.value = ''
     if (session.value !== board || !await confirm({
-      title: `Delete layer ${index} · ${layerNames.value[index]}?`,
-      message, confirmLabel: 'Delete layer', danger: true,
+      title: t('keymap.deleteTitle', { index, name: layerNames.value[index] }),
+      message, confirmLabel: t('keymap.deleteLayer'), danger: true,
     }) || session.value !== board) return
 
-    layerOperation.value = 'Moving and updating affected layers…'
+    layerOperation.value = 'moving'
     await deleteLayer(plan)
     if (session.value !== board) return
     layer.value = Math.min(layer.value > index ? layer.value - 1 : layer.value, plan.visibleCount - 1)
     selected.value = null
-    copyTarget.value = undefined
+    copyTarget.value = null
     await trackball.value?.load()
-    notify.success('Layer deleted. Keymap undo history was cleared.')
+    notify.success(t('keymap.deleted'))
   } catch (error) {
-    reportError('Could not delete layer', error)
+    reportError(t('keymap.deleteError'), error)
   } finally {
     layerOperation.value = ''
     busy.value = false
@@ -254,15 +277,15 @@ async function copyLayer() {
   const board = session.value
   const source = layer.value
   const target = copyTarget.value
-  if (locked.value || !board || !data.value || target === undefined || target === source) return
+  if (locked.value || !board || !data.value || target === null || target === source) return
 
   const destination = `${target} ${layerNames.value[target]}`
   busy.value = true
   try {
     const accepted = await confirm({
-      title: `Copy layer to ${destination}?`,
-      message: 'This overwrites all keys and encoder assignments on the destination layer.',
-      confirmLabel: 'Copy layer',
+      title: t('keymap.copyTitle', { destination }),
+      message: t('keymap.copyWarning'),
+      confirmLabel: t('keymap.copyLayer'),
       danger: true,
     })
     if (!accepted || session.value !== board || status.value !== 'connected') return
@@ -270,9 +293,9 @@ async function copyLayer() {
     await copyWithHistory(source, target)
     if (session.value !== board) return
     layer.value = target
-    notify.success(`Copied to ${destination}.`)
+    notify.success(t('keymap.copied', { destination }))
   } catch (error) {
-    reportError('Layer copy failed', error)
+    reportError(t('keymap.copyError'), error)
   } finally {
     busy.value = false
   }
@@ -287,7 +310,7 @@ async function replay(direction: 'undo' | 'redo') {
     layer.value = restored.layer
     selected.value = restored.id
   } catch (error) {
-    reportError(direction === 'undo' ? 'Could not undo keymap edit' : 'Could not redo keymap edit', error)
+    reportError(t(direction === 'undo' ? 'keymap.undoError' : 'keymap.redoError'), error)
   } finally {
     busy.value = false
   }
@@ -299,7 +322,8 @@ function deselect() {
 
 function onShortcut(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing) return
-  if (event.key === 'Escape' && selected.value && !locked.value && !document.querySelector('dialog[open], :popover-open')) {
+  if (event.key === 'Escape' && selected.value && !locked.value
+    && !document.querySelector('[data-state="open"][role="dialog"], [data-state="open"][role="alertdialog"], [data-slot="select-content"][data-state="open"], :popover-open')) {
     if (document.activeElement?.closest('[data-key-inspector]')) {
       document.querySelector<HTMLElement>(`[data-key-id="${CSS.escape(selected.value)}"]`)?.focus({ preventScroll: true })
     }
@@ -320,7 +344,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
 </script>
 
 <template>
-  <section v-if="session && layout" class="space-y-2" aria-label="Keymap">
+  <section v-if="session && layout" class="flex min-w-0 flex-col gap-3" :aria-label="t('keymap.title')">
     <KeymapBoard
       v-model="layer" :selected="selected" :busy="busy" :pointer-dpi="trackball?.normalDpi" manage-layers
       @select="selected = $event" @blank="deselect" @rename="rename" @add="startAdd" @delete="removeLayer"
@@ -331,43 +355,56 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
             <KeymapTextEditor
               :target="editTarget" :slot="textSlot" :disabled="pickerDisabled"
               :inspect="textSlotReferenceCount" :submit="submitText"
-              trigger-class="btn btn-sm w-full bg-base-content/10 hover:bg-base-content/15"
+              trigger-class="w-full"
             />
           </template>
         </KeymapKeyInfo>
       </template>
     </KeymapBoard>
-    <div class="flex flex-wrap items-center justify-between gap-2 px-2">
-      <p class="text-sm text-base-content/75" aria-live="polite">
-        <span v-if="layerOperation">{{ layerOperation }}</span>
-        <code v-else-if="currentCode" class="font-mono">{{ currentCode }}</code>
-        <span v-else-if="pointerSelected">Pointing device settings</span>
-        <template v-else>{{ session.info.encoders ? 'Select a key or encoder slot to edit.' : 'Select a key to edit.' }}</template>
+    <div class="flex flex-wrap items-center justify-between gap-2 px-1">
+      <p class="min-w-0 text-sm text-muted-foreground" aria-live="polite">
+        <span v-if="layerOperation">{{ t(`keymap.operation.${layerOperation}`) }}</span>
+        <code v-else-if="currentCode" class="wrap-anywhere font-mono">{{ currentCode }}</code>
+        <span v-else-if="pointerSelected">{{ t('keymap.pointerSettings') }}</span>
+        <template v-else>{{ t(session.info.encoders ? 'keymap.selectKeyOrEncoder' : 'keymap.selectKey') }}</template>
       </p>
       <div class="flex flex-wrap items-center gap-2">
-        <div class="join" role="group" aria-label="Edit history">
-          <button
-            type="button" class="btn btn-sm btn-square join-item" aria-label="Undo" title="Undo (Ctrl / ⌘ Z)"
+        <div class="flex items-center gap-1" role="group" :aria-label="t('keymap.history')">
+          <Button
+            type="button" variant="outline" size="icon"
+            :aria-label="t('keymap.undo')" :title="t('keymap.undoShortcut')"
             aria-keyshortcuts="Control+Z Meta+Z" :disabled="locked || !canUndo" @click="replay('undo')"
           >
-            <Icon name="lucide:undo-2" aria-hidden="true" />
-          </button>
-          <button
-            type="button" class="btn btn-sm btn-square join-item" aria-label="Redo" title="Redo (Ctrl / ⌘ Shift Z or Ctrl Y)"
+            <Undo2Icon aria-hidden="true" />
+          </Button>
+          <Button
+            type="button" variant="outline" size="icon"
+            :aria-label="t('keymap.redo')" :title="t('keymap.redoShortcut')"
             aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" :disabled="locked || !canRedo" @click="replay('redo')"
           >
-            <Icon name="lucide:redo-2" aria-hidden="true" />
-          </button>
+            <Redo2Icon aria-hidden="true" />
+          </Button>
         </div>
-        <form v-if="copyTargets.length" class="join" @submit.prevent="copyLayer">
-          <select v-model="copyTarget" class="select select-sm join-item w-auto" aria-label="Copy to layer" :disabled="locked || !data">
-            <option :value="undefined" disabled>Copy to…</option>
-            <option v-for="{ name, index } in copyTargets" :key="index" :value="index">{{ index }} {{ name }}</option>
-          </select>
-          <button type="submit" class="btn btn-sm join-item" :disabled="locked || !data || copyTarget === undefined">
-            <Icon name="lucide:copy" aria-hidden="true" />
-            Copy layer
-          </button>
+        <form v-if="copyTargets.length" class="flex flex-wrap items-center gap-1" @submit.prevent="copyLayer">
+          <FieldGroup class="w-36 max-w-full sm:w-40">
+            <Field orientation="horizontal">
+              <FieldLabel :for="copyTargetId" class="sr-only">{{ t('keymap.copyTarget') }}</FieldLabel>
+              <Select v-model="copyTarget" :disabled="locked || !data">
+                <SelectTrigger :id="copyTargetId" class="w-full" :aria-label="t('keymap.copyTarget')">
+                  <SelectValue :placeholder="t('keymap.copyTo')" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem v-for="{ name, index } in copyTargets" :key="index" :value="index">{{ index }} {{ name }}</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+          </FieldGroup>
+          <Button type="submit" variant="secondary" :disabled="locked || !data || copyTarget === null">
+            <CopyIcon data-icon="inline-start" aria-hidden="true" />
+            {{ t('keymap.copyLayer') }}
+          </Button>
         </form>
       </div>
     </div>
@@ -383,29 +420,35 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
         <KeymapTextEditor
           :target="editTarget" :disabled="pickerDisabled"
           :inspect="textSlotReferenceCount" :submit="submitText"
-          trigger-class="btn border-0 bg-base-content/10 px-3 font-medium shadow-none hover:bg-primary hover:text-primary-content"
         />
       </template>
     </KbPicker>
-    <dialog ref="addDialog" class="modal" aria-labelledby="add-layer-title" @cancel.prevent="cancelAdd">
-      <div v-if="addPreview" class="modal-box">
-        <h2 id="add-layer-title" class="text-lg font-bold text-balance">
-          {{ addPreview.hasOldAssignments ? `Layer ${addPreview.index} has old assignments` : `Add layer ${addPreview.index}?` }}
-        </h2>
-        <p v-if="addPreview.hasOldAssignments" class="mt-2 text-sm text-pretty">
-          Keep its keys and encoder assignments or clear them to transparent before adding the layer.
-        </p>
-        <p v-if="addPreview.leds.length" class="mt-2 text-sm">Its per-key RGB overrides will be cleared.</p>
-        <p v-else-if="addPreview.rgbUnavailable" class="mt-2 text-sm">This firmware’s per-key RGB overrides could not be read and will not be reset.</p>
-        <p class="mt-2 text-sm">This clears keymap undo history.</p>
-        <div class="modal-action flex-wrap">
-          <button type="button" class="btn" autofocus @click="cancelAdd">Cancel</button>
-          <button v-if="addPreview.hasOldAssignments" type="button" class="btn" @click="applyAdd(addPreview, true)">Keep assignments</button>
-          <button type="button" class="btn" :class="addPreview.hasOldAssignments ? 'btn-error' : 'btn-primary'" @click="applyAdd(addPreview, false)">
-            {{ addPreview.hasOldAssignments ? 'Clear and add' : 'Add layer' }}
-          </button>
-        </div>
-      </div>
-    </dialog>
+    <Dialog :open="!!addPreview" @update:open="open => { if (!open) cancelAdd() }">
+      <DialogContent
+        v-if="addPreview" :show-close-button="false" class="sm:max-w-md"
+        @open-auto-focus="focusAddCancel" @close-auto-focus="restoreAddFocus" @pointer-down-outside.prevent
+      >
+        <DialogHeader>
+          <DialogTitle class="text-balance">
+            {{ t(addPreview.hasOldAssignments ? 'keymap.addOldAssignmentsTitle' : 'keymap.addTitle', { index: addPreview.index }) }}
+          </DialogTitle>
+          <DialogDescription as="div" class="flex flex-col gap-2 text-pretty">
+            <p v-if="addPreview.hasOldAssignments">{{ t('keymap.addOldAssignmentsWarning') }}</p>
+            <p v-if="addPreview.leds.length">{{ t('keymap.addClearsRgb') }}</p>
+            <p v-else-if="addPreview.rgbUnavailable">{{ t('keymap.addRgbUnavailable') }}</p>
+            <p>{{ t('keymap.clearUndo') }}</p>
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter class="sm:flex-wrap">
+          <Button ref="addCancel" type="button" variant="outline" @click="cancelAdd">{{ t('common.cancel') }}</Button>
+          <Button v-if="addPreview.hasOldAssignments" type="button" variant="secondary" @click="applyAdd(addPreview, true)">
+            {{ t('keymap.keepAssignments') }}
+          </Button>
+          <Button type="button" :variant="addPreview.hasOldAssignments ? 'destructive' : 'default'" @click="applyAdd(addPreview, false)">
+            {{ t(addPreview.hasOldAssignments ? 'keymap.clearAndAdd' : 'keymap.addLayer') }}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </section>
 </template>

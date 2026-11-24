@@ -4,10 +4,13 @@ import type { LayerSnapshot } from './layerOps'
 import { openSession } from './protocol/session'
 import { TextSlotOutOfSpaceError, TEXT_SLOT_KEYCODE_BASE as TS } from './protocol/textSlots'
 import { createSimulatedDevice } from './sim/device'
-import { allocateTextSlot, readTextSlotUsage, textSlotsInHistory, TextSlotsFull, writeTextSlotWithReclaim, type TextSlotUsage } from './textSlotAllocation'
+import { allocateTextSlot, readTextSlotUsage, textSlotsInHistory, TextSlotsFull, writeTextSlotWithReclaim, type TextSlotLocation, type TextSlotUsage } from './textSlotAllocation'
 
 const texts = new Map([[0, ''], [1, 'Shared'], [2, 'Unused old text'], [3, '']])
-const usage: TextSlotUsage = new Map([[0, ['Inactive layer key']], [1, ['Encoder CW', 'Combo result']]])
+const usage = new Map<number, TextSlotLocation[]>([
+  [0, [{ kind: 'key', layer: 1, row: 0, col: 0 }]],
+  [1, [{ kind: 'encoder', layer: 0, encoder: 0, direction: 'cw' }, { kind: 'comboResult', index: 0 }]],
+])
 
 describe('allocateTextSlot', () => {
   it('reuses exact text even when its slot is shared', () => {
@@ -20,7 +23,7 @@ describe('allocateTextSlot', () => {
   })
 
   it('reports all occupied locations when the device has no free slots', () => {
-    const allUsed = new Map(Array.from({ length: 32 }, (_, slot) => [slot, [`Layer 0, key 0,${slot}`]]))
+    const allUsed: TextSlotUsage = new Map(Array.from({ length: 32 }, (_, slot) => [slot, [{ kind: 'key', layer: 0, row: 0, col: slot }]]))
     expect(() => allocateTextSlot('New', 32, texts, allUsed)).toThrow('All 32 text slots are in use')
     try {
       allocateTextSlot('New', 32, texts, allUsed)
@@ -82,7 +85,7 @@ describe('text slots reserved by keymap history', () => {
     const reserved = textSlotsInHistory(history.reachableSteps())
     expect(reserved).toEqual(new Set([0, 1, 2, 3, 4, 5]))
 
-    const live = new Map([[0, ['Live key']]])
+    const live: TextSlotUsage = new Map([[0, [{ kind: 'key', layer: 0, row: 0, col: 0 }]]])
     const saved = new Map([[0, 'Text A'], [1, 'Text B']])
     expect(allocateTextSlot('Text B', 2, saved, live, undefined, reserved)).toBe(1)
     expect(() => allocateTextSlot('Text C', 2, saved, live, undefined, reserved))
@@ -107,8 +110,8 @@ describe('pooled Text Slots v2 storage', () => {
       const info = await client.info()
       expect(info).toMatchObject({ slotCount: 256, maxLen: 1024, heapFree: 0 })
 
-      const live = new Map(Array.from({ length: 254 }, (_, index) => [
-        index === 0 ? 0 : index + 1, [`Live key ${index}`],
+      const live: TextSlotUsage = new Map(Array.from({ length: 254 }, (_, index) => [
+        index === 0 ? 0 : index + 1, [{ kind: 'key', layer: 0, row: 0, col: index }],
       ]))
       const pinned = new Set([1])
       const text = 'é'.repeat(200)
@@ -129,7 +132,7 @@ describe('pooled Text Slots v2 storage', () => {
 
   it('propagates heap exhaustion after one retry without clearing the live or pinned text', async () => {
     const saved = new Map([[0, 'assigned'], [1, 'historical'], [2, 'unused'], [3, '']])
-    const readUsage = vi.fn(async () => new Map([[0, ['Live key']]]))
+    const readUsage = vi.fn(async (): Promise<TextSlotUsage> => new Map([[0, [{ kind: 'key', layer: 0, row: 0, col: 0 }]]]))
     const write = vi.fn(async (_: number, text: string) => {
       if (text) throw new TextSlotOutOfSpaceError()
     })
@@ -152,14 +155,18 @@ it('finds TS references from hidden matrix positions, encoder slots, combos, key
     await session.pointer!.setCustomMode(9, { left: TS + 7, right: 0, up: 0, down: 0 })
     const references = await readTextSlotUsage(session, info.matrix!, null, ['Base'], () => true)
     expect(references).toEqual(new Map([
-      [0, ['Layer 4 (hidden), key 0,0']],
-      [1, ['Layer 4 (hidden), encoder 0 CCW', 'Layer 4 (hidden), encoder 0 CW', 'Combo 0, result']],
-      [2, ['Combo 0, trigger 1']],
-      [3, ['Tap Dance 0, tap']],
-      [4, ['Tap Dance 0, hold']],
-      [5, ['Tap Dance 0, double tap']],
-      [6, ['Tap Dance 0, tap and hold']],
-      [7, ['Pointer mode 9, left']],
+      [0, [{ kind: 'key', layer: 4, layerName: undefined, row: 0, col: 0 }]],
+      [1, [
+        { kind: 'encoder', layer: 4, layerName: undefined, encoder: 0, direction: 'ccw' },
+        { kind: 'encoder', layer: 4, layerName: undefined, encoder: 0, direction: 'cw' },
+        { kind: 'comboResult', index: 0 },
+      ]],
+      [2, [{ kind: 'comboTrigger', index: 0, trigger: 1 }]],
+      [3, [{ kind: 'tapDance', index: 0, action: 'tap' }]],
+      [4, [{ kind: 'tapDance', index: 0, action: 'hold' }]],
+      [5, [{ kind: 'tapDance', index: 0, action: 'doubleTap' }]],
+      [6, [{ kind: 'tapDance', index: 0, action: 'tapHold' }]],
+      [7, [{ kind: 'pointer', mode: 9, direction: 'left' }]],
     ]))
   } finally {
     await session.close()

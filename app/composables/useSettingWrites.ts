@@ -3,6 +3,7 @@ import type { PointerModeInfo } from '~/lib/protocol/pointer'
 export function useSettingWrites(blocked: Readonly<Ref<boolean>>) {
   const { session } = useKeyboard()
   const { notify } = useNotify()
+  const { t } = useI18n()
   const pending = reactive(new Set<string>())
   const scheduled = new Map<string, { timer: ReturnType<typeof setTimeout>; run: () => void; rollback: () => void }>()
   let queue = Promise.resolve()
@@ -25,7 +26,7 @@ export function useSettingWrites(blocked: Readonly<Ref<boolean>>) {
           else rollback()
         } catch (error) {
           rollback()
-          if (session.value === current) notify.error(`Could not save setting: ${error instanceof Error ? error.message : String(error)}`)
+          if (session.value === current) notify.error(t('settings.saveError', { error: error instanceof Error ? error.message : String(error) }))
         } finally {
           pending.delete(id)
         }

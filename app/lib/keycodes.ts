@@ -226,6 +226,39 @@ export function decodeKeycode(code: number): DecodedKeycode {
   return { code, text: hex(code), label: hex(code), sub: '', kind: 'unknown' }
 }
 
+export type KeycodeTranslate = (key: string, params: Record<string, string | number>) => string
+
+export function keycodeDescription(decoded: DecodedKeycode, t: KeycodeTranslate, legend?: string): string {
+  const { code } = decoded
+  const entry = lookup(code)
+  const key = legend || decoded.label
+  const describe = (name: string, params: Record<string, string | number> = {}) => t(`keycodes.description.${name}`, params)
+  const slot = code - TEXT_SLOT_KEYCODE_BASE
+  if (slot >= 0 && slot < TEXT_SLOT_COUNT) return describe('textSlot', { index: slot })
+  if (code >= QK_MACRO && code <= QK_MACRO_MAX) return describe('macro', { index: code - QK_MACRO })
+  if (entry) {
+    if (/^KC_(?:[A-Z0-9]|F\d+)$/.test(entry.name) || (code >= 0x2d && code <= 0x38 && code !== 0x32)) return describe('key', { key })
+    if (entry.name.startsWith('KC_KP_')) return describe('keypad', { key })
+    if (entry.name.startsWith('QK_MIDI_NOTE_')) return describe('midiNote', { key })
+    const numbered = /^(KC_INTERNATIONAL|KC_LANGUAGE|QK_(?:USER|JOYSTICK_BUTTON|PROGRAMMABLE_BUTTON|MOUSE_BUTTON|MOUSE_ACCELERATION|MIDI_(?:OCTAVE|TRANSPOSE|VELOCITY|CHANNEL)|BLUETOOTH_PROFILE))_?(N?\d+)$/.exec(entry.name)
+    if (numbered) {
+      const index = entry.label.match(/[+-]?\d+$/)?.[0] ?? numbered[2]!
+      return describe(numbered[1]!, { index })
+    }
+    return describe(entry.name)
+  }
+  switch (decoded.kind) {
+    case 'mods': return describe('holdModifiers', { key, mods: decoded.sub })
+    case 'mod-tap': return describe('modTap', { key, mods: decoded.sub })
+    case 'layer-tap': return describe('layerTap', { key, layer: (code >> 8) & 0xf })
+    case 'layer': return describe(decoded.text.split('(')[0]!, { layer: code & 0x1f })
+    case 'layer-mod': return describe('layerMod', { mods: decoded.sub, layer: (code >> 5) & 0xf })
+    case 'one-shot-mod': return describe('oneShotMod', { mods: decoded.sub })
+    case 'tap-dance': return describe('tapDance', { index: code - QK_TAP_DANCE })
+    default: return describe('unknown', { key: decoded.text })
+  }
+}
+
 function wrapMods(mask: number, inner: string): string {
   if (mask === 0x0f) return `HYPR(${inner})`
   if (mask === 0x07) return `MEH(${inner})`
@@ -240,7 +273,11 @@ function wrapMods(mask: number, inner: string): string {
 
 // ---- Parsing -------------------------------------------------------------
 
-export class KeycodeParseError extends Error {}
+export class KeycodeParseError extends Error {
+  constructor(readonly reason: string, readonly params: Record<string, string | number> = {}) {
+    super(reason)
+  }
+}
 
 /**
  * Parses the QMK source form of a keycode: names and aliases, `0x1234`,
@@ -249,17 +286,17 @@ export class KeycodeParseError extends Error {}
  */
 export function parseKeycode(input: string): number {
   const src = input.trim()
-  if (!src) throw new KeycodeParseError('Empty keycode')
+  if (!src) throw new KeycodeParseError('empty')
   const pos = { i: 0 }
   const code = parseExpr(src.replace(/\s+/g, ''), pos)
-  if (pos.i !== src.replace(/\s+/g, '').length) throw new KeycodeParseError(`Unexpected input in "${input}"`)
-  if (code < 0 || code > 0xffff) throw new KeycodeParseError(`Out of range: ${input}`)
+  if (pos.i !== src.replace(/\s+/g, '').length) throw new KeycodeParseError('unexpected', { input })
+  if (code < 0 || code > 0xffff) throw new KeycodeParseError('outOfRange', { input })
   return code
 }
 
 function parseExpr(s: string, pos: { i: number }): number {
   const m = /^[A-Za-z_][A-Za-z0-9_]*|^0[xX][0-9a-fA-F]+|^\d+/.exec(s.slice(pos.i))
-  if (!m) throw new KeycodeParseError(`Expected a keycode at "${s.slice(pos.i)}"`)
+  if (!m) throw new KeycodeParseError('expectedKeycode', { input: s.slice(pos.i) })
   const tok = m[0]
   pos.i += tok.length
   if (s[pos.i] !== '(') return atom(tok)
@@ -278,7 +315,7 @@ function parseExpr(s: string, pos: { i: number }): number {
       start = pos.i + 1
     }
   }
-  if (s[pos.i] !== ')') throw new KeycodeParseError(`Missing ")" after ${tok}(`)
+  if (s[pos.i] !== ')') throw new KeycodeParseError('missingParen', { name: tok })
   args.push(s.slice(start, pos.i))
   pos.i++
   return applyFn(tok.toUpperCase(), args)
@@ -291,13 +328,13 @@ function atom(tok: string): number {
   if (named !== undefined) return named
   const macro = /^QK_MACRO_(\d+)$/i.exec(tok)
   if (macro) return QK_MACRO + int(macro[1]!, QK_MACRO_MAX - QK_MACRO)
-  throw new KeycodeParseError(`Unknown keycode "${tok}"`)
+  throw new KeycodeParseError('unknownCode', { name: tok })
 }
 
 function sub(arg: string): number {
   const pos = { i: 0 }
   const v = parseExpr(arg, pos)
-  if (pos.i !== arg.length) throw new KeycodeParseError(`Unexpected input in "${arg}"`)
+  if (pos.i !== arg.length) throw new KeycodeParseError('unexpected', { input: arg })
   return v
 }
 
@@ -305,32 +342,32 @@ function modMask(arg: string): number {
   let mask = 0
   for (const part of arg.split('|')) {
     const v = MOD_NAMES[part.toUpperCase()]
-    if (v === undefined) throw new KeycodeParseError(`Unknown modifier "${part}"`)
+    if (v === undefined) throw new KeycodeParseError('unknownModifier', { name: part })
     mask |= v
   }
   return mask
 }
 
 function int(arg: string, max: number): number {
-  if (!/^\d+$/.test(arg)) throw new KeycodeParseError(`Expected a number, got "${arg}"`)
+  if (!/^\d+$/.test(arg)) throw new KeycodeParseError('expectedNumber', { input: arg })
   const n = Number(arg)
-  if (n > max) throw new KeycodeParseError(`${n} is above ${max}`)
+  if (n > max) throw new KeycodeParseError('aboveLimit', { number: n, max })
   return n
 }
 
 function basicArg(arg: string): number {
   const kc = sub(arg)
-  if (kc > 0xff) throw new KeycodeParseError(`${arg} is not a basic keycode`)
+  if (kc > 0xff) throw new KeycodeParseError('notBasic', { input: arg })
   return kc
 }
 
 function applyFn(fn: string, args: string[]): number {
   const one = () => {
-    if (args.length !== 1) throw new KeycodeParseError(`${fn} takes one argument`)
+    if (args.length !== 1) throw new KeycodeParseError('oneArgument', { name: fn })
     return args[0]!
   }
   const two = () => {
-    if (args.length !== 2) throw new KeycodeParseError(`${fn} takes two arguments`)
+    if (args.length !== 2) throw new KeycodeParseError('twoArguments', { name: fn })
     return args as [string, string]
   }
   const wrapper = MOD_WRAPPERS[fn]
@@ -339,9 +376,9 @@ function applyFn(fn: string, args: string[]): number {
     // Nested wrappers OR their mods; the side bit must agree.
     const innerMods = inner >= QK_MODS && inner <= QK_MODS_MAX ? (inner >> 8) & 0x1f : 0
     const kc = innerMods ? inner & 0xff : inner
-    if (kc > 0xff) throw new KeycodeParseError(`${fn}() needs a basic keycode`)
+    if (kc > 0xff) throw new KeycodeParseError('needsBasic', { name: fn })
     if (innerMods && (innerMods & MOD.RIGHT) !== (wrapper & MOD.RIGHT)) {
-      throw new KeycodeParseError('Cannot mix left and right modifiers')
+      throw new KeycodeParseError('mixedModifiers')
     }
     return ((wrapper | innerMods) << 8) | kc
   }
@@ -365,5 +402,5 @@ function applyFn(fn: string, args: string[]): number {
     case 'TD':
       return QK_TAP_DANCE | int(one(), 255)
   }
-  throw new KeycodeParseError(`Unknown function ${fn}()`)
+  throw new KeycodeParseError('unknownFunction', { name: fn })
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseMacroBuffer, serializeMacros } from './macros'
+import { MacroFormatError, MAX_MACRO_DELAY, parseMacroBuffer, serializeMacros } from './macros'
 
 const enter = 0x28
 const shift = 0xe1
@@ -69,5 +69,17 @@ describe('QMK dynamic macro stream', () => {
     expect(() => serializeMacros([[{ kind: 'text', text: 'a\0b' }]])).toThrow('ASCII text')
     expect(() => serializeMacros([[{ kind: 'text', text: 'é' }]])).toThrow('ASCII text')
     expect(() => serializeMacros([[{ kind: 'tap', keycode: 0 }]])).toThrow('8-bit keycode')
+  })
+
+  it('exposes translation keys and parameters without changing diagnostics', () => {
+    const missingTerminator = () => parseMacroBuffer(Uint8Array.of(0, 65), 2)
+    expect(missingTerminator).toThrow(MacroFormatError)
+    expect(missingTerminator).toThrow(expect.objectContaining({
+      message: 'Macro 1 is missing its NUL terminator.',
+      issue: { code: 'missingTerminator', slot: 1 },
+    }))
+    expect(() => serializeMacros([[], [{ kind: 'delay', ms: -1 }]])).toThrow(expect.objectContaining({
+      issue: { code: 'delay', slot: 1, step: 1, max: MAX_MACRO_DELAY },
+    }))
   })
 })

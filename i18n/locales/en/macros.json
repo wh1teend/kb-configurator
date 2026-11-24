@@ -1,3 +1,59 @@
 {
-  "macros": {}
+  "macros": {
+    "title": "Macros",
+    "loading": "Reading macro memory…",
+    "noSlots": "This keyboard reports no macro slots.",
+    "readError": "Could not read macros: {error}",
+    "interrupted": "A previous write was interrupted. The keyboard won’t run these macros until you review and save them again.",
+    "slotCount": "{count} macro slot | {count} macro slots",
+    "slotLabel": "Macro slot",
+    "slotOption": "Macro {index}",
+    "saving": "Saving…",
+    "incomplete": "Finish editing steps to save",
+    "save": "Save",
+    "saved": "Macros saved to keyboard",
+    "saveError": "Could not save macros: {error}",
+    "deleteStep": "Delete step",
+    "clear": "Clear macro",
+    "clearTitle": "Clear macro {index}?",
+    "clearDescription": "This removes all its steps. Save to update the keyboard.",
+    "trigger": "Trigger: {code}",
+    "empty": "This macro is empty.",
+    "steps": "Macro steps",
+    "step": "Step {index}: {kind} {value}",
+    "stepKind": {
+      "down": "Down",
+      "up": "Up",
+      "tap": "Tap",
+      "text": "Text",
+      "delay": "Delay",
+      "raw": "Raw bytes"
+    },
+    "delaySummary": "{ms} ms",
+    "bytesSummary": "{count} B",
+    "reorder": "Reorder selected step",
+    "moveLeft": "Move step left",
+    "moveRight": "Move step right",
+    "textLabel": "Text to type",
+    "textPlaceholder": "Type a message",
+    "delayLabel": "Delay (ms)",
+    "preservedBytes": "Preserved bytes: {bytes}",
+    "addAction": "Add action:",
+    "action": {
+      "down": "Key down",
+      "up": "Key up",
+      "tap": "Tap key",
+      "text": "Text",
+      "delay": "Delay"
+    },
+    "capacityError": "Macros use {used} / {capacity} bytes. Remove steps or shorten text to fit.",
+    "invalidKey": "{keycode} cannot be used here. Choose an 8-bit keycode (0x01–0xFF).",
+    "format": {
+      "missingTerminator": "Macro {slot} is missing its NUL terminator.",
+      "mustStayLast": "Macro {slot}: step {step} uses the slot terminator and must stay last.",
+      "asciiOnly": "Macro {slot}: use ASCII text, tabs or line breaks.",
+      "keycode": "Macro {slot}: choose an 8-bit keycode from 0x01 to 0xFF.",
+      "delay": "Macro {slot}: use a whole delay from 0 to {max} ms."
+    }
+  }
 }

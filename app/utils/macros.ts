@@ -5,6 +5,17 @@ export type MacroAction =
   | { kind: 'delay'; ms: number; original?: Uint8Array; endsMacro?: true }
   | { kind: 'raw'; bytes: Uint8Array; endsMacro?: true }
 
+type MacroFormatIssue =
+  | { code: 'missingTerminator'; slot: number }
+  | { code: 'asciiOnly' | 'keycode' | 'mustStayLast'; slot: number; step: number }
+  | { code: 'delay'; slot: number; step: number; max: number }
+
+export class MacroFormatError extends Error {
+  constructor(message: string, readonly issue: MacroFormatIssue) {
+    super(message)
+  }
+}
+
 const PREFIX = 0x01
 const DELAY = 0x04
 const PIPE = 0x7c
@@ -79,7 +90,9 @@ export function parseMacroBuffer(bytes: Uint8Array, count: number) {
   let offset = 0
   for (let slot = 0; slot < count; slot++) {
     const end = bytes.indexOf(0, offset)
-    if (end < 0) throw new Error(`Macro ${slot} is missing its NUL terminator.`)
+    if (end < 0) {
+      throw new MacroFormatError(`Macro ${slot} is missing its NUL terminator.`, { code: 'missingTerminator', slot })
+    }
     macros.push(parseMacro(bytes.subarray(offset, end)))
     offset = end + 1
   }
@@ -91,13 +104,16 @@ export function serializeMacros(macros: readonly (readonly MacroAction[])[]): Ui
   for (const [slot, actions] of macros.entries()) {
     for (const [index, action] of actions.entries()) {
       if ('endsMacro' in action && action.endsMacro && index !== actions.length - 1) {
-        throw new Error(`Macro ${slot}: action ${index + 1} uses the slot terminator and must stay last.`)
+        const step = index + 1
+        throw new MacroFormatError(`Macro ${slot}: action ${step} uses the slot terminator and must stay last.`, { code: 'mustStayLast', slot, step })
       }
       switch (action.kind) {
         case 'text':
           for (let i = 0; i < action.text.length; i++) {
             const byte = action.text.charCodeAt(i)
-            if (!isTextByte(byte)) throw new Error(`Macro ${slot}: use ASCII text, tabs or line breaks.`)
+            if (!isTextByte(byte)) {
+              throw new MacroFormatError(`Macro ${slot}: use ASCII text, tabs or line breaks.`, { code: 'asciiOnly', slot, step: index + 1 })
+            }
             bytes.push(byte)
           }
           break
@@ -105,13 +121,15 @@ export function serializeMacros(macros: readonly (readonly MacroAction[])[]): Ui
         case 'down':
         case 'up':
           if (!Number.isInteger(action.keycode) || action.keycode < 1 || action.keycode > 0xff) {
-            throw new Error(`Macro ${slot}: choose an 8-bit keycode from 0x01 to 0xFF.`)
+            throw new MacroFormatError(`Macro ${slot}: choose an 8-bit keycode from 0x01 to 0xFF.`, { code: 'keycode', slot, step: index + 1 })
           }
           bytes.push(PREFIX, keyKinds.indexOf(action.kind) + 1, action.keycode)
           break
         case 'delay':
           if (!Number.isInteger(action.ms) || action.ms < 0 || action.ms > MAX_MACRO_DELAY) {
-            throw new Error(`Macro ${slot}: use a whole delay from 0 to ${MAX_MACRO_DELAY} ms.`)
+            throw new MacroFormatError(`Macro ${slot}: use a whole delay from 0 to ${MAX_MACRO_DELAY} ms.`, {
+              code: 'delay', slot, step: index + 1, max: MAX_MACRO_DELAY,
+            })
           }
           if (action.original) {
             for (const byte of action.original) bytes.push(byte)

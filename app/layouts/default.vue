@@ -83,8 +83,7 @@ async function reconnectKeyboard() {
         </Alert>
       </div>
 
-      <!-- Keep daisyUI's local theme variables on existing pages during the migration. -->
-      <div class="flex-1" :class="{ 'px-4 pt-3 pb-4': !onConnectPage }" :data-theme="onConnectPage ? undefined : 'dim'">
+      <div class="flex-1" :class="{ 'px-4 pt-3 pb-4': !onConnectPage }">
         <slot />
       </div>
     </SidebarInset>

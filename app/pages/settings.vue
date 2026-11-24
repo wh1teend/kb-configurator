@@ -1,26 +1,38 @@
 <script setup lang="ts">
+import { Download, Info, Upload } from '@lucide/vue'
 import SettingsRange from '~/components/settings/SettingsRange.vue'
 import SettingsTrackball from '~/components/settings/SettingsTrackball.vue'
+import { Alert, AlertDescription } from '~/components/ui/alert'
+import { Badge } from '~/components/ui/badge'
+import { Button } from '~/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '~/components/ui/card'
+import { FieldGroup } from '~/components/ui/field'
+import { Progress } from '~/components/ui/progress'
+import { Skeleton } from '~/components/ui/skeleton'
+import { Spinner } from '~/components/ui/spinner'
 import { exportConfig, importConfig } from '~/lib/backup'
 import type { ArgosClient } from '~/lib/protocol/argos'
 import { invalidateStoredMacros } from '~/lib/storedMacros'
 
-const { session, status, definition, layout, definitionSource, modelName, hardwareKey } = useKeyboard()
+const { session, status, layout, definitionSource, modelName, hardwareKey } = useKeyboard()
 const { invalidate, invalidateLayerMeta } = useKeymap()
 const { invalidate: invalidateTextSlots } = useTextSlots()
 const { notify } = useNotify()
 const { confirm } = useConfirm()
+const { t, locale } = useI18n()
+const importFile = useTemplateRef<HTMLInputElement>('importFile')
 const trackball = useTemplateRef('trackball')
 const termFields = [
-  { key: 'combo', label: 'Combo term', max: 200, write: (a: ArgosClient, value: number) => a.setGlobalComboTerm(value) },
-  { key: 'tapping', label: 'Tapping term', max: 250, write: (a: ArgosClient, value: number) => a.setGlobalTappingTerm(value) },
-  { key: 'flow', label: 'Flow tap term', max: 500, write: (a: ArgosClient, value: number) => a.setFlowTapTerm(value) },
-  { key: 'quick', label: 'Quick tap term', max: 200, write: (a: ArgosClient, value: number) => a.setQuickTapTerm(value) },
+  { key: 'combo', max: 200, write: (a: ArgosClient, value: number) => a.setGlobalComboTerm(value) },
+  { key: 'tapping', max: 250, write: (a: ArgosClient, value: number) => a.setGlobalTappingTerm(value) },
+  { key: 'flow', max: 500, write: (a: ArgosClient, value: number) => a.setFlowTapTerm(value) },
+  { key: 'quick', max: 200, write: (a: ArgosClient, value: number) => a.setQuickTapTerm(value) },
 ] as const
 type Term = typeof termFields[number]['key']
 const terms = ref<Record<Term, number> | null>(null)
 const termMax = ref<Record<Term, number> | null>(null)
 const termError = ref('')
+const argosVersion = computed(() => session.value?.info.argos?.protocolVersion.toString(16).padStart(3, '0').toUpperCase())
 const backupTask = ref<'export' | 'import' | null>(null)
 const progress = ref<{ completed: number; total: number; section: string } | null>(null)
 const blocked = computed(() => status.value !== 'connected' || backupTask.value !== null)
@@ -29,6 +41,69 @@ let revision = 0
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
+}
+
+// The backup API supplies diagnostic labels; keep their localized presentation here.
+const backupSections: Record<string, string> = {
+  Keymap: 'keymap',
+  'Text slots': 'textSlots',
+  'Layer metadata': 'layerMetadata',
+  Encoders: 'encoders',
+  Macros: 'macros',
+  Combos: 'combos',
+  'Tap dances': 'tapDances',
+  'Terms and Argos preferences': 'terms',
+  'Pointing settings': 'pointer',
+  'Global RGB': 'globalRgb',
+  'Per-LED RGB': 'perLedRgb',
+}
+const skipReasons: Record<string, string> = {
+  'not supported by this firmware': 'unsupported',
+  'no matching encoder indices': 'encoderIndices',
+  'encoder placement differs': 'encoderPlacement',
+  'pointing device type differs': 'pointerType',
+  'confirm the keyboard hardware': 'confirmHardware',
+  'unknown hardware profile': 'unknownHardware',
+}
+const backupErrors: Record<string, string> = {
+  'The keyboard matrix size is unknown.': 'matrixUnknown',
+  'The macro buffer has an unfinished write. Save or reset macros before exporting.': 'macroWrite',
+  'Invalid configuration: not valid JSON.': 'invalidJson',
+  'Invalid configuration: expected a JSON object.': 'invalidJsonObject',
+  'Invalid configuration: unsupported backup version.': 'unsupportedVersion',
+  'Invalid configuration: backup version 1 does not record handedness or layout; export a new backup from the source keyboard.': 'backupV1',
+  'Invalid configuration: backup version 2 does not record the vendor ID; export a new backup from the source keyboard.': 'backupV2',
+  'Invalid configuration: vendor ID does not match this keyboard.': 'vendorMismatch',
+  'Invalid configuration: product ID does not match this keyboard.': 'productMismatch',
+  'Invalid configuration: matrix dimensions do not match this keyboard.': 'matrixMismatch',
+  'Invalid configuration: handedness does not match this keyboard.': 'handednessMismatch',
+  'Invalid configuration: layout fingerprint does not match this keyboard.': 'layoutMismatch',
+}
+
+function backupSection(label: string) {
+  const key = backupSections[label]
+  return key ? t(`settings.backup.sections.${key}`) : label
+}
+
+function skippedSection(label: string) {
+  const [, section, reason] = /^([^()]+) \((.+)\)$/.exec(label) ?? []
+  if (!section || !reason) return backupSection(label)
+  const count = /^LED count differs: backup (\d+), keyboard (\d+)$/.exec(reason)
+  const key = skipReasons[reason]
+  const detail = count
+    ? t('settings.backup.skip.ledCount', { backup: count[1], keyboard: count[2] })
+    : key ? t(`settings.backup.skip.${key}`) : reason
+  return t('settings.backup.skippedSection', { section: backupSection(section), detail })
+}
+
+function backupError(error: unknown) {
+  const message = errorText(error)
+  const key = backupErrors[message]
+  if (key) return t(`settings.backup.errors.${key}`)
+  const prefix = 'Invalid configuration: '
+  return message.startsWith(prefix)
+    ? t('settings.backup.errors.invalidField', { detail: message.slice(prefix.length) })
+    : message
 }
 
 async function loadTerms() {
@@ -52,7 +127,7 @@ async function loadTerms() {
   } catch (error) {
     if (revision === request) {
       termError.value = errorText(error)
-      notify.error(`Could not read terms: ${termError.value}`)
+      notify.error(t('settings.terms.readError', { error: termError.value }))
     }
   }
 }
@@ -100,9 +175,9 @@ async function download() {
     link.download = `${model}-${stamp}.json`
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-    notify.success('Configuration exported.')
+    notify.success(t('settings.backup.exported'))
   } catch (error) {
-    notify.error(`Could not export configuration: ${errorText(error)}`)
+    notify.error(t('settings.backup.exportError', { error: backupError(error) }))
   } finally {
     backupTask.value = null
   }
@@ -115,14 +190,14 @@ async function upload(event: Event) {
   input.value = ''
   if (!file || !current || blocked.value) return
   if (file.size > 1024 * 1024) {
-    notify.error('The configuration file is too large (limit: 1 MiB).')
+    notify.error(t('settings.backup.sizeLimit'))
     return
   }
-  const textSlotWarning = current.textSlots ? '' : ' This firmware does not support text slots; any saved text will be skipped.'
   const accepted = await confirm({
-    title: 'Overwrite keyboard configuration?',
-    message: `Importing ${file.name} replaces the settings in the backup on this keyboard. Export your current configuration first if you want to keep it.${textSlotWarning}`,
-    confirmLabel: 'Import configuration',
+    title: t('settings.backup.confirmTitle'),
+    message: t('settings.backup.confirmMessage', { file: file.name })
+      + (current.textSlots ? '' : ` ${t('settings.backup.textSlotWarning')}`),
+    confirmLabel: t('settings.backup.confirmAction'),
     danger: true,
   })
   const activeLayout = layout.value
@@ -135,10 +210,21 @@ async function upload(event: Event) {
       started = true
       progress.value = value
     }, hardwareKey.value)
-    notify.success(`Configuration imported.${summary.skipped.length ? ` Skipped: ${summary.skipped.join(', ')}.` : ''}`)
+    if (summary.skipped.length) {
+      const sections = new Intl.ListFormat(locale.value).format(summary.skipped.map(skippedSection))
+      notify.success(t('settings.backup.importedWithSkips', { sections }))
+    } else {
+      notify.success(t('settings.backup.imported'))
+    }
   } catch (error) {
-    const cause = error instanceof Error && error.cause ? ` ${errorText(error.cause)}` : ''
-    notify.error(`Could not import configuration: ${errorText(error)}${cause}`)
+    if (progress.value && error instanceof Error && error.cause) {
+      notify.error(t('settings.backup.restoreError', {
+        section: backupSection(progress.value.section),
+        error: errorText(error.cause),
+      }))
+    } else {
+      notify.error(t('settings.backup.importError', { error: backupError(error) }))
+    }
   } finally {
     if (started && session.value === current) {
       invalidate()
@@ -154,53 +240,81 @@ async function upload(event: Event) {
 </script>
 
 <template>
-  <div v-if="session" class="mx-auto max-w-[800px] space-y-4 pb-4 text-sm">
-    <section class="space-y-2 rounded-box bg-base-200 p-4 sm:p-6">
-      <h1 class="text-lg font-bold text-balance">About your keyboard</h1>
-      <p>{{ modelName ?? 'Charybdis' }}<template v-if="session.info.argos"> running Argos 0x{{ session.info.argos.protocolVersion.toString(16).padStart(3, '0').toUpperCase() }}</template></p>
-    </section>
+  <div v-if="session" class="mx-auto flex max-w-[800px] flex-col gap-4 pb-4 text-sm">
+    <Card>
+      <CardHeader>
+        <CardTitle><h1 class="text-lg font-semibold text-balance">{{ t('settings.about') }}</h1></CardTitle>
+      </CardHeader>
+      <CardContent class="flex flex-wrap items-center gap-2">
+        <p>{{ modelName ?? 'Charybdis' }}</p>
+        <Badge v-if="argosVersion" variant="secondary" class="tabular-nums">
+          {{ t('settings.argosVersion', { version: argosVersion }) }}
+        </Badge>
+      </CardContent>
+    </Card>
 
-    <SettingsTrackball v-if="session.pointer" ref="trackball" :blocked="blocked" />
+    <SettingsTrackball v-if="session.pointer" id="trackball-heading" ref="trackball" :blocked="blocked" />
 
-    <section v-if="session.argos" class="space-y-3 rounded-box bg-base-200 p-4 sm:p-6" aria-labelledby="terms-heading">
-      <h2 id="terms-heading" class="text-lg font-bold text-balance">Term settings</h2>
-      <div class="rounded-box bg-info/10 px-4 py-3 text-pretty text-info">
-        <p>Combo term sets how far apart you can press the keys of a combo and still trigger it.</p>
-        <p>Tapping term is the time that separates a tap from a hold. This firmware stores the global value but uses its built-in default unless a tap dance has its own tapping term.</p>
-        <p>Flow tap treats tap-hold keys as taps during fast typing so home-row modifiers don’t trigger by accident. Set it to 0 to disable it.</p>
-        <p>Quick tap term sets how soon after a tap you can hold the same key to repeat the tap instead of activating its hold action. Set it to 0 to disable quick tap. It applies to mod-tap and layer-tap keys.</p>
-      </div>
-      <p v-if="termError" role="alert" class="alert alert-error alert-soft">{{ termError }}</p>
-      <div v-else-if="!terms || !termMax" role="status" class="skeleton mt-5 h-32" aria-label="Reading term settings" />
-      <div v-else class="mx-auto grid max-w-[43rem] items-center gap-x-6 gap-y-4 py-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-        <SettingsRange
-          v-for="field in termFields" :key="field.key" :label="field.label" :value="terms[field.key]"
-          :min="0" :max="termMax[field.key]" :step="1" unit="ms" :disabled="blocked || pending.has(field.key)"
-          @change="value => changeTerm(field, value)"
-        />
-      </div>
-    </section>
-
-    <section class="space-y-3 rounded-box bg-base-200 p-4 sm:p-6" aria-labelledby="backup-heading">
-      <h2 id="backup-heading" class="text-lg font-bold text-balance">Export / Import configuration</h2>
-      <p>Version 1 and 2 backups lack required keyboard identification. Export a new backup from the source keyboard.</p>
-      <div class="grid grid-cols-[max-content_minmax(0,15rem)] items-center justify-center gap-x-4 gap-y-2">
-        <span>Export</span>
-        <button type="button" class="btn" :disabled="blocked" @click="download">
-          {{ backupTask === 'export' ? 'Exporting…' : 'Export' }}
-        </button>
-        <label for="import-config">Import</label>
-        <input id="import-config" type="file" class="file-input w-full" accept=".json,application/json" :disabled="blocked" @change="upload">
-        <div v-if="backupTask" class="col-span-2 space-y-1 text-center" role="status">
-          <p v-if="backupTask === 'export'">Reading configuration…</p>
-          <p v-else-if="progress">Restoring {{ progress.section.toLowerCase() }} ({{ progress.completed }}/{{ progress.total }})…</p>
-          <p v-else>Validating configuration…</p>
-          <progress
-            class="progress progress-primary w-full" :value="progress?.completed" :max="progress?.total ?? 1"
-            :aria-label="backupTask === 'import' ? 'Import progress' : 'Export progress'"
+    <Card v-if="session.argos" role="region" aria-labelledby="terms-heading">
+      <CardHeader>
+        <CardTitle><h2 id="terms-heading" class="text-lg font-semibold text-balance">{{ t('settings.terms.title') }}</h2></CardTitle>
+      </CardHeader>
+      <CardContent class="flex flex-col gap-4">
+        <Alert role="note" class="border-border">
+          <Info aria-hidden="true" />
+          <AlertDescription>
+            <ul class="flex max-w-prose flex-col gap-2 text-pretty">
+              <li v-for="field in termFields" :key="field.key">{{ t(`settings.terms.${field.key}.description`) }}</li>
+            </ul>
+          </AlertDescription>
+        </Alert>
+        <Alert v-if="termError" variant="destructive">
+          <AlertDescription>{{ t('settings.terms.readError', { error: termError }) }}</AlertDescription>
+        </Alert>
+        <Skeleton v-else-if="!terms || !termMax" role="status" class="h-32" :aria-label="t('settings.terms.loading')" />
+        <FieldGroup v-else class="@container gap-4">
+          <SettingsRange
+            v-for="field in termFields" :key="field.key"
+            :label="t(`settings.terms.${field.key}.label`)" :value="terms[field.key]"
+            :min="0" :max="termMax[field.key]" :step="1" :unit="t('settings.milliseconds')"
+            :disabled="blocked || pending.has(field.key)" @change="value => changeTerm(field, value)"
           />
+        </FieldGroup>
+      </CardContent>
+    </Card>
+
+    <Card role="region" aria-labelledby="backup-heading">
+      <CardHeader>
+        <CardTitle><h2 id="backup-heading" class="text-lg font-semibold text-balance">{{ t('settings.backup.title') }}</h2></CardTitle>
+      </CardHeader>
+      <CardContent class="flex flex-col gap-4">
+        <Alert role="note" class="border-border">
+          <Info aria-hidden="true" />
+          <AlertDescription>{{ t('settings.backup.compatibility') }}</AlertDescription>
+        </Alert>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" :disabled="blocked" @click="download">
+            <Download data-icon="inline-start" aria-hidden="true" />
+            {{ t(backupTask === 'export' ? 'settings.backup.exporting' : 'settings.backup.export') }}
+          </Button>
+          <Button type="button" variant="outline" :disabled="blocked" @click="importFile?.click()">
+            <Upload data-icon="inline-start" aria-hidden="true" />
+            {{ t('settings.backup.import') }}
+          </Button>
+          <input ref="importFile" type="file" hidden accept=".json,application/json" :disabled="blocked" @change="upload">
         </div>
-      </div>
-    </section>
+        <div v-if="backupTask" class="flex flex-col gap-2" role="status">
+          <p class="flex items-center gap-2 text-muted-foreground tabular-nums">
+            <Spinner v-if="!progress" aria-hidden="true" />
+            <span v-if="backupTask === 'export'">{{ t('settings.backup.reading') }}</span>
+            <span v-else-if="progress">{{ t('settings.backup.restoring', {
+              section: backupSection(progress.section), completed: progress.completed, total: progress.total,
+            }) }}</span>
+            <span v-else>{{ t('settings.backup.validating') }}</span>
+          </p>
+          <Progress v-if="progress" :model-value="Math.round(progress.completed * 100 / progress.total)" :aria-label="t('settings.backup.importProgress')" />
+        </div>
+      </CardContent>
+    </Card>
   </div>
 </template>

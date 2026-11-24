@@ -1,3 +1,36 @@
 {
-  "actions": {}
+  "actions": {
+    "title": "Действия клавиш",
+    "requiresArgos": "Для настройки действий нужна прошивка Argos.",
+    "editorTitle": "Действие → Результат",
+    "actionResult": "{action}: {result}",
+    "clearAction": "Сбросить действие «{action}»",
+    "noAction": "Действие не задано",
+    "gesture": {
+      "onTap": "Одиночное нажатие",
+      "onHold": "Удержание",
+      "onDoubleTap": "Двойное нажатие",
+      "onTapHold": "Нажатие + удержание"
+    },
+    "tappingTerm": "Порог нажатия",
+    "invalidTerm": "Введите целое число от 0 до 65 535 мс.",
+    "defaultTerm": "0 — использовать порог по умолчанию.",
+    "needsAction": "Задайте хотя бы одно действие.",
+    "reading": "Читаем действия клавиши…",
+    "selectKey": "Выберите клавишу, чтобы настроить её действия.",
+    "remove": "Удалить Tap Dance",
+    "removeTitle": "Удалить Tap Dance?",
+    "removeWarning": "Клавиша снова будет выполнять {key} — сохранённое действие одиночного нажатия.",
+    "saved": "Tap Dance сохранён.",
+    "removed": "Tap Dance удалён.",
+    "errorDetail": "{message}: {reason}",
+    "openError": "Не удалось открыть Tap Dance",
+    "readError": "Не удалось прочитать Tap Dance",
+    "readRetryError": "Не удалось прочитать Tap Dance. Чтобы повторить попытку, выберите клавишу ещё раз",
+    "allocationError": "Прошивка не назначила Tap Dance на эту клавишу",
+    "saveError": "Не удалось сохранить Tap Dance",
+    "reloadError": "Не удалось перечитать назначение клавиши после сохранения",
+    "clearSlotError": "Клавиша восстановлена, но не удалось очистить освободившийся слот",
+    "removeError": "Не удалось удалить Tap Dance"
+  }
 }

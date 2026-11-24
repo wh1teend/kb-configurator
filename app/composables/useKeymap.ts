@@ -5,7 +5,7 @@
 import { definitionKey } from '~/lib/customDefinitions'
 import { EditHistory } from '~/lib/history'
 import { layoutEncoderIndices, type Layout } from '~/lib/keyboards'
-import { effectiveLayerName, planAddLayer, planDeleteLayer, type AddLayerPlan, type DeleteLayerPlan, type LayerSnapshot } from '~/lib/layerOps'
+import { planAddLayer, planDeleteLayer, type AddLayerPlan, type DeleteLayerPlan, type LayerSnapshot } from '~/lib/layerOps'
 import type { ArgosComboDefinition, ArgosLed } from '~/lib/protocol/argos'
 import { HidUnsupportedError } from '~/lib/protocol/bytes'
 import { LAYER_NAME_MAX_BYTES } from '~/lib/protocol/layerMeta'
@@ -86,6 +86,7 @@ function slotId(row: number, col: number) {
 export function useKeymap() {
   const { session, layout, definition, status } = useKeyboard()
   const { notify } = useNotify()
+  const { t } = useI18n()
   const metadata = computed(() => session.value ? layerMetadataCache(session.value).data.value : null)
   const defaultNames = computed(() => {
     const info = session.value?.info
@@ -93,7 +94,8 @@ export function useKeymap() {
   })
   const layerNames = computed(() => {
     const data = metadata.value
-    return data ? Array.from({ length: data.visibleCount }, (_, index) => effectiveLayerName(index, data.names[index], defaultNames.value)) : []
+    return data ? Array.from({ length: data.visibleCount }, (_, index) =>
+      data.names[index] || defaultNames.value[index] || t('keymap.layerNumber', { index })) : []
   })
 
   function loadLayerMeta(s: KeyboardSession) {
@@ -101,7 +103,7 @@ export function useKeymap() {
     const client = s.layerMeta
     if (!client || cache.data.value || cache.loading) return cache.loading
     const request = client.info().then(async info => {
-      if (info.maxLayers !== s.info.layerCount) throw new Error('The VIA and layer metadata capacities do not match')
+      if (info.maxLayers !== s.info.layerCount) throw new Error(t('keymap.layerCapacityMismatch'))
       const names: string[] = []
       for (let index = 0; index < info.maxLayers; index++) {
         if (session.value !== s || cache.loading !== request) return
@@ -110,7 +112,9 @@ export function useKeymap() {
       if (session.value === s && cache.loading === request) cache.data.value = { ...info, names }
     }).catch(error => {
       if (session.value === s && cache.loading === request) {
-        notify.error(`Could not read layer names: ${error instanceof Error ? error.message : String(error)}`)
+        notify.error(t('keymap.errorDetail', {
+          message: t('keymap.layerNamesReadError'), reason: error instanceof Error ? error.message : String(error),
+        }))
       }
     }).finally(() => {
       if (cache.loading === request) cache.loading = undefined
@@ -136,8 +140,8 @@ export function useKeymap() {
     const s = ensureSession()
     const cache = layerMetadataCache(s)
     const current = cache.data.value
-    if (!current || index < 0 || index >= current.visibleCount) throw new Error('Layer is not visible')
-    if (textEncoder.encode(name).length > current.nameMax) throw new Error(`Layer names are limited to ${current.nameMax} UTF-8 bytes`)
+    if (!current || index < 0 || index >= current.visibleCount) throw new Error(t('keymap.layerNotVisible'))
+    if (textEncoder.encode(name).length > current.nameMax) throw new Error(t('keymap.layerNameLimit', { max: current.nameMax }))
     const names = [...current.names]
     names[index] = name
     if (s.layerMeta) await s.layerMeta.setName(index, name)
@@ -167,7 +171,7 @@ export function useKeymap() {
 
   function ensureSession(): KeyboardSession {
     const s = session.value
-    if (!s) throw new Error('No keyboard connected')
+    if (!s) throw new Error(t('keymap.noKeyboard'))
     if (cachedFor !== s) {
       cachedFor = s
       layers.value = new Map()
@@ -178,7 +182,7 @@ export function useKeymap() {
 
   function matrix() {
     const m = session.value?.info.matrix ?? definition.value?.matrix
-    if (!m) throw new Error('Unknown matrix size')
+    if (!m) throw new Error(t('keymap.unknownMatrix'))
     return m
   }
 
@@ -244,8 +248,8 @@ export function useKeymap() {
 
   async function setEncoder(layer: number, index: number, clockwise: boolean, code: number) {
     const s = ensureSession()
-    if (!s.info.encoders) throw new Error('Keyboard does not support encoder mapping')
-    if (s.info.encoderCount !== undefined && index >= s.info.encoderCount) throw new Error('Encoder is outside the firmware map')
+    if (!s.info.encoders) throw new Error(t('keymap.noEncoderMapping'))
+    if (s.info.encoderCount !== undefined && index >= s.info.encoderCount) throw new Error(t('keymap.encoderOutOfRange'))
     await s.via.setEncoder(layer, index, clockwise, code)
     if (session.value !== s) return
     const data = layers.value.get(layer)
@@ -271,14 +275,14 @@ export function useKeymap() {
   }
 
   async function replaceLayer(s: KeyboardSession, layer: number, before: LayerSnapshot, after: LayerSnapshot) {
-    if (session.value !== s) throw new Error('Keyboard disconnected')
+    if (session.value !== s) throw new Error(t('keymap.keyboardDisconnected'))
     const { rows, cols } = matrix()
     const board = layout.value
     const matrixChanged = before.keys.some((code, index) => code !== after.keys[index])
     const encoderWrites: { index: number; clockwise: boolean; before: number; after: number }[] = []
     for (const [index, codes] of after.encoders) {
       const prev = before.encoders.get(index)
-      if (!prev) throw new Error('Encoder layout changed')
+      if (!prev) throw new Error(t('keymap.encoderLayoutChanged'))
       if (prev.ccw !== codes.ccw) encoderWrites.push({ index, clockwise: false, before: prev.ccw, after: codes.ccw })
       if (prev.cw !== codes.cw) encoderWrites.push({ index, clockwise: true, before: prev.cw, after: codes.cw })
     }
@@ -308,7 +312,7 @@ export function useKeymap() {
           if (status.value === 'connected') await loadLayer(layer).catch(() => {})
         }
         const reason = error instanceof Error ? error.message : String(error)
-        throw new Error(`${reason}. The destination layer may be partially overwritten.`)
+        throw new Error(t('keymap.partialCopy', { reason }))
       }
       if (session.value === s) {
         pending.delete(layer)
@@ -316,7 +320,7 @@ export function useKeymap() {
       }
       throw error
     }
-    if (session.value !== s) throw new Error('Keyboard disconnected')
+    if (session.value !== s) throw new Error(t('keymap.keyboardDisconnected'))
     pending.delete(layer)
     commit(layer, visibleLayer(after, cols, board))
     return matrixChanged || encoderWrites.length > 0
@@ -326,7 +330,7 @@ export function useKeymap() {
     const s = ensureSession()
     const edits = history.value
     const after = await readLayer(s, source)
-    if (session.value !== s) throw new Error('Keyboard disconnected')
+    if (session.value !== s) throw new Error(t('keymap.keyboardDisconnected'))
     const before = await readLayer(s, target)
     if (await replaceLayer(s, target, before, after)) edits?.record({ layer: target, id: null, before, after })
   }
@@ -337,7 +341,7 @@ export function useKeymap() {
       const side = direction === 'undo' ? 'before' : 'after'
       if (edit.id !== null) {
         await loadLayer(edit.layer)
-        if (session.value !== s) throw new Error('Keyboard disconnected')
+        if (session.value !== s) throw new Error(t('keymap.keyboardDisconnected'))
         await assign(edit.layer, edit.id, edit[side])
       } else {
         const current = await readLayer(s, edit.layer)
@@ -351,7 +355,7 @@ export function useKeymap() {
     const s = ensureSession()
     const client = s.layerMeta
     const data = metadata.value
-    if (!client || !data || status.value !== 'connected') throw new Error('Layer metadata is not available')
+    if (!client || !data || status.value !== 'connected') throw new Error(t('keymap.layerMetadataUnavailable'))
     return { s, client, data }
   }
 
@@ -366,7 +370,7 @@ export function useKeymap() {
       for (let layer = first; layer < limit; layer++) {
         const leds: ArgosLed[] = []
         for (let index = 0; index < ledCount; index++) {
-          if (session.value !== s) throw new Error('Keyboard disconnected')
+          if (session.value !== s) throw new Error(t('keymap.keyboardDisconnected'))
           leds.push(await argos.getLed(layer, index))
         }
         layers.push(leds)
@@ -380,7 +384,7 @@ export function useKeymap() {
 
   async function prepareAddLayer() {
     const { s, data } = requireLayerMeta()
-    if (data.visibleCount >= data.maxLayers) throw new Error('All firmware layers are visible')
+    if (data.visibleCount >= data.maxLayers) throw new Error(t('keymap.allLayersVisible'))
     const before = await readLayer(s, data.visibleCount)
     const leds = await readLayerLeds(s, data.visibleCount, data.visibleCount + 1)
     return planAddLayer(data.visibleCount, before, leds === null ? null : leds?.[0])
@@ -388,11 +392,11 @@ export function useKeymap() {
 
   async function prepareDeleteLayer(index: number) {
     const { s, data } = requireLayerMeta()
-    if (index < 1 || index >= data.visibleCount) throw new Error('Select a visible layer other than layer 0')
+    if (index < 1 || index >= data.visibleCount) throw new Error(t('keymap.selectDeletableLayer'))
     async function readAll<T>(count: number, read: (index: number) => Promise<T>) {
       const values: T[] = []
       for (let i = 0; i < count; i++) {
-        if (session.value !== s) throw new Error('Keyboard disconnected')
+        if (session.value !== s) throw new Error(t('keymap.keyboardDisconnected'))
         values.push(await read(i))
       }
       return values
@@ -417,14 +421,14 @@ export function useKeymap() {
       while (remaining) {
         await argos.setCombo(index, { result: 0, keys: [] })
         const count = (await argos.getCombo(index)).keys.filter(Boolean).length
-        if (count >= remaining) throw new Error(`Could not clear triggers for combo ${index}`)
+        if (count >= remaining) throw new Error(t('keymap.comboClearError', { index }))
         remaining = count
       }
     }
     await argos.setCombo(index, value)
     const stored = await argos.getCombo(index)
     if (stored.result !== value.result || stored.keys.some((key, i) => key !== (value.keys[i] ?? 0))) {
-      throw new Error(`Incorrect keycode readback for combo ${index}`)
+      throw new Error(t('keymap.comboReadbackError', { index }))
     }
   }
 
@@ -432,11 +436,11 @@ export function useKeymap() {
     let attempted = 0
     try {
       for (const { apply } of writes) {
-        if (session.value !== s || status.value !== 'connected') throw new Error('Keyboard disconnected')
+        if (session.value !== s || status.value !== 'connected') throw new Error(t('keymap.keyboardDisconnected'))
         attempted++
         await apply()
       }
-      if (session.value !== s) throw new Error('Keyboard disconnected')
+      if (session.value !== s) throw new Error(t('keymap.keyboardDisconnected'))
       layerMetadataCache(s).data.value = next
       histories.get(s)?.clear()
     } catch (error) {
@@ -451,7 +455,7 @@ export function useKeymap() {
         invalidateLayerMeta()
       }
       const reason = error instanceof Error ? error.message : String(error)
-      throw new Error(`${reason}. Some changes could not be rolled back; reconnect and check the keyboard.`)
+      throw new Error(t('keymap.partialRollback', { reason }))
     }
   }
 
@@ -466,7 +470,7 @@ export function useKeymap() {
 
   async function addLayer(plan: AddLayerPlan, keep: boolean) {
     const { s, client, data } = requireLayerMeta()
-    if (plan.index !== data.visibleCount || plan.index >= data.maxLayers) throw new Error('The visible layer count changed')
+    if (plan.index !== data.visibleCount || plan.index >= data.maxLayers) throw new Error(t('keymap.visibleLayersChanged'))
     const writes: StructuralWrite[] = []
     if (!keep && plan.hasOldAssignments) writes.push({
       apply: () => replaceLayer(s, plan.index, plan.before, plan.clear),
@@ -479,7 +483,7 @@ export function useKeymap() {
 
   async function deleteLayer(plan: DeleteLayerPlan) {
     const { s, client, data } = requireLayerMeta()
-    if (plan.visibleCount + 1 !== data.visibleCount) throw new Error('The visible layer count changed')
+    if (plan.visibleCount + 1 !== data.visibleCount) throw new Error(t('keymap.visibleLayersChanged'))
     const names = [...data.names]
     const writes: StructuralWrite[] = plan.layers.map(({ index, before, after }) => ({
       apply: () => replaceLayer(s, index, before, after),

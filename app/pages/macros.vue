@@ -1,23 +1,27 @@
 <script setup lang="ts">
+import { ArrowLeftIcon, ArrowRightIcon, CircleAlertIcon, TriangleAlertIcon } from '@lucide/vue'
+import { Alert, AlertDescription } from '~/components/ui/alert'
+import { Button } from '~/components/ui/button'
+import { Card, CardContent, CardDescription, CardHeader } from '~/components/ui/card'
+import { Empty, EmptyHeader, EmptyTitle } from '~/components/ui/empty'
+import { Field, FieldGroup, FieldLabel, FieldSet } from '~/components/ui/field'
+import { Input } from '~/components/ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
+import { Skeleton } from '~/components/ui/skeleton'
+import { Textarea } from '~/components/ui/textarea'
 import { hex } from '~/lib/keycodes'
 import { keyLegend } from '~/lib/legends'
 import { invalidateStoredMacros, readStoredMacros } from '~/lib/storedMacros'
-import { MAX_MACRO_DELAY, parseMacroBuffer, serializeMacros, type MacroAction } from '~/utils/macros'
+import { MacroFormatError, MAX_MACRO_DELAY, parseMacroBuffer, serializeMacros, type MacroAction } from '~/utils/macros'
 
 const { session, status } = useKeyboard()
 const { layerNames } = useKeymap()
 const { language } = useKeyboardLanguage()
 const { notify } = useNotify()
 const { confirm } = useConfirm()
+const { t } = useI18n()
 
-const actions = [
-  { kind: 'down', label: 'Key down' },
-  { kind: 'up', label: 'Key up' },
-  { kind: 'tap', label: 'Tap key' },
-  { kind: 'text', label: 'Text' },
-  { kind: 'delay', label: 'Delay' },
-] as const
-const stepLabels = { down: 'Down', up: 'Up', tap: 'Tap', text: 'Text', delay: 'Delay', raw: 'Raw bytes' }
+const actions = ['down', 'up', 'tap', 'text', 'delay'] as const
 
 type Row = { id: number; action: MacroAction }
 let nextId = 0
@@ -29,8 +33,8 @@ const capacity = ref(0)
 const interrupted = ref(false)
 const loading = ref(false)
 const saving = ref(false)
-const loadError = ref('')
-const pickerError = ref('')
+const loadError = shallowRef<{ cause: unknown }>()
+const invalidKey = ref<string>()
 
 const active = computed(() => slots.value[selected.value] ?? [])
 const stepIndex = computed(() => active.value.findIndex(({ id }) => id === stepId.value))
@@ -50,8 +54,15 @@ const encoded = computed(() => {
   try {
     return { bytes: serializeMacros(slots.value.map(rows => rows.map(row => row.action))) }
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) }
+    return { error: { cause: error } }
   }
+})
+const fieldInvalid = computed(() => {
+  const error = encoded.value.error?.cause
+  if (!(error instanceof MacroFormatError)) return false
+  const { issue } = error
+  return (issue.code === 'asciiOnly' || issue.code === 'delay')
+    && issue.slot === selected.value && issue.step === stepIndex.value + 1
 })
 const changed = computed(() => {
   const bytes = encoded.value.bytes
@@ -68,7 +79,7 @@ watch(session, async (keyboard, _, onCleanup) => {
   onCleanup(() => { cancelled = true })
   loading.value = !!keyboard
   saving.value = interrupted.value = false
-  loadError.value = ''
+  loadError.value = undefined
   baseline.value = null
   slots.value = []
   selected.value = 0
@@ -83,8 +94,8 @@ watch(session, async (keyboard, _, onCleanup) => {
     interrupted.value = stored.interrupted
   } catch (error) {
     if (cancelled) return
-    loadError.value = `Could not read macros: ${String(error)}`
-    notify.error(loadError.value)
+    loadError.value = { cause: error }
+    notify.error(t('macros.readError', { error: formatError(error) }))
   } finally {
     if (!cancelled) loading.value = false
   }
@@ -99,21 +110,29 @@ function loadSteps(macros: MacroAction[][]) {
 
 function selectStep(id?: number) {
   stepId.value = id
-  pickerError.value = ''
+  invalidKey.value = undefined
+}
+
+function formatError(error: unknown) {
+  if (error instanceof MacroFormatError) {
+    const { code, ...values } = error.issue
+    return t(`macros.format.${code}`, values)
+  }
+  return error instanceof Error ? error.message : String(error)
 }
 
 function summary(action: MacroAction) {
   if ('keycode' in action) return action.keycode ? keyLegend(action.keycode, language.value).label : '…'
   if (action.kind === 'text') return action.text ? JSON.stringify(action.text) : '…'
-  if (action.kind === 'delay') return Number.isNaN(action.ms) ? '…' : `${action.ms}ms`
-  return `${action.bytes.length} B`
+  if (action.kind === 'delay') return Number.isNaN(action.ms) ? '…' : t('macros.delaySummary', { ms: action.ms })
+  return t('macros.bytesSummary', { count: action.bytes.length })
 }
 
 function endsMacro(action?: MacroAction) {
   return !!(action && 'endsMacro' in action && action.endsMacro)
 }
 
-function add(kind: typeof actions[number]['kind']) {
+function add(kind: typeof actions[number]) {
   const action: MacroAction = kind === 'text' ? { kind, text: '' }
     : kind === 'delay' ? { kind, ms: NaN }
       : { kind, keycode: 0 }
@@ -148,9 +167,9 @@ async function clearMacro() {
   const index = selected.value
   if (!active.value.length) return
   if (await confirm({
-    title: `Clear macro ${index}?`,
-    message: 'This removes all its steps. Save to update the keyboard.',
-    confirmLabel: 'Clear macro',
+    title: t('macros.clearTitle', { index }),
+    message: t('macros.clearDescription'),
+    confirmLabel: t('macros.clear'),
     danger: true,
   }) && session.value === keyboard && selected.value === index) {
     slots.value[index] = []
@@ -161,11 +180,11 @@ async function clearMacro() {
 function setKey(code: number) {
   if (!keyStep.value || unavailable.value) return
   if (!Number.isInteger(code) || code < 1 || code > 0xff) {
-    pickerError.value = `${hex(code)} cannot be used here. Choose an 8-bit keycode (0x01–0xFF).`
+    invalidKey.value = hex(code)
     return
   }
   keyStep.value.keycode = code
-  pickerError.value = ''
+  invalidKey.value = undefined
 }
 
 function setDelay(event: Event) {
@@ -187,9 +206,9 @@ async function save() {
     baseline.value = bytes
     // The wire format has no boundary between adjacent text steps.
     loadSteps(parseMacroBuffer(bytes, slots.value.length).macros)
-    notify.success('Macros saved to keyboard')
+    notify.success(t('macros.saved'))
   } catch (error) {
-    if (session.value === keyboard) notify.error(`Could not save macros: ${String(error)}`)
+    if (session.value === keyboard) notify.error(t('macros.saveError', { error: formatError(error) }))
   } finally {
     if (session.value === keyboard) saving.value = false
   }
@@ -197,87 +216,133 @@ async function save() {
 </script>
 
 <template>
-  <section v-if="session" aria-labelledby="macros-title" class="min-w-0 space-y-4">
-    <p v-if="loading" role="status" class="text-sm text-base-content/75">Reading macro memory…</p>
-    <p v-else-if="loadError" class="alert alert-error" role="alert">{{ loadError }}</p>
-    <p v-else-if="!slots.length" class="text-sm text-base-content/75">This keyboard reports no macro slots.</p>
+  <section v-if="session" aria-labelledby="macros-title" class="flex min-w-0 flex-col gap-4">
+    <h1 id="macros-title" class="text-lg font-semibold text-balance">{{ t('macros.title') }}</h1>
+    <div v-if="loading" role="status" class="flex flex-col gap-2 text-sm text-muted-foreground">
+      <p>{{ t('macros.loading') }}</p>
+      <Skeleton class="h-8 w-48 max-w-full" aria-hidden="true" />
+    </div>
+    <Alert v-else-if="loadError" variant="destructive">
+      <CircleAlertIcon aria-hidden="true" />
+      <AlertDescription class="wrap-anywhere">{{ t('macros.readError', { error: formatError(loadError.cause) }) }}</AlertDescription>
+    </Alert>
+    <Empty v-else-if="!slots.length">
+      <EmptyHeader><EmptyTitle>{{ t('macros.noSlots') }}</EmptyTitle></EmptyHeader>
+    </Empty>
     <template v-else>
-      <p v-if="interrupted" class="alert alert-warning" role="alert">
-        A previous write was interrupted. The keyboard won’t run these macros until you review and save them again.
-      </p>
-      <div class="card bg-base-200 shadow-sm">
-        <div class="card-body gap-2 p-5">
-          <h1 id="macros-title" class="text-balance text-lg font-bold">Macros</h1>
-          <p class="text-sm tabular-nums text-base-content/75">{{ slots.length }} macro slots</p>
-          <fieldset :disabled="unavailable" class="min-w-0 space-y-4">
-            <div class="flex flex-wrap items-center gap-2">
-              <select v-model="selected" aria-label="Macro slot" class="select w-48 max-w-full border-transparent bg-base-content/10 font-semibold">
-                <option v-for="(_, index) in slots" :key="index" :value="index">Macro {{ index }}</option>
-              </select>
-              <button type="button" class="btn" :class="{ 'btn-primary': !cannotSave }" :disabled="cannotSave" @click="save">
-                {{ saving ? 'Saving…' : incomplete ? "Can't save now, editing steps!" : 'Save' }}
-              </button>
-              <button v-if="step" type="button" class="btn btn-error" @click="deleteStep">Delete step</button>
-              <button v-if="active.length" type="button" class="btn btn-error" @click="clearMacro">Clear macro</button>
-              <p class="px-1 text-sm text-base-content/75">Trigger: <code>QK_MACRO_{{ selected }}</code></p>
-            </div>
+      <Alert v-if="interrupted">
+        <TriangleAlertIcon aria-hidden="true" />
+        <AlertDescription>{{ t('macros.interrupted') }}</AlertDescription>
+      </Alert>
+      <Card>
+        <CardHeader>
+          <CardDescription class="tabular-nums">{{ t('macros.slotCount', slots.length) }}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <FieldSet :disabled="unavailable" class="min-w-0">
+            <FieldGroup class="@container-normal/field-group flex-row flex-wrap items-end gap-2">
+              <Field class="w-48 max-w-full">
+                <FieldLabel id="macro-slot-label" for="macro-slot">{{ t('macros.slotLabel') }}</FieldLabel>
+                <Select v-model="selected" :disabled="unavailable">
+                  <SelectTrigger id="macro-slot" aria-labelledby="macro-slot-label" class="w-full">
+                    <SelectValue>{{ t('macros.slotOption', { index: selected }) }}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent position="popper">
+                    <SelectGroup>
+                      <SelectItem v-for="(_, index) in slots" :key="index" :value="index">
+                        {{ t('macros.slotOption', { index }) }}
+                      </SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Button class="h-auto min-h-8 max-w-full whitespace-normal" :disabled="cannotSave" @click="save">
+                {{ t(saving ? 'macros.saving' : incomplete ? 'macros.incomplete' : 'macros.save') }}
+              </Button>
+              <Button v-if="step" variant="destructive" @click="deleteStep">{{ t('macros.deleteStep') }}</Button>
+              <Button v-if="active.length" variant="destructive" @click="clearMacro">{{ t('macros.clear') }}</Button>
+              <i18n-t keypath="macros.trigger" tag="p" class="self-end py-1.5 text-sm text-muted-foreground">
+                <template #code><code>QK_MACRO_{{ selected }}</code></template>
+              </i18n-t>
+            </FieldGroup>
 
-            <p v-if="!active.length" class="text-sm text-base-content/75">This macro is empty.</p>
+            <Empty v-if="!active.length" class="items-start p-0 text-left sm:p-0">
+              <EmptyHeader class="items-start text-left"><EmptyTitle>{{ t('macros.empty') }}</EmptyTitle></EmptyHeader>
+            </Empty>
             <div v-else class="flex flex-wrap items-center gap-2">
-              <ol aria-label="Macro steps" class="flex min-w-0 flex-wrap gap-2">
+              <ol :aria-label="t('macros.steps')" class="flex min-w-0 flex-wrap gap-2">
                 <li v-for="(row, index) in active" :key="row.id" class="min-w-0 max-w-full">
-                  <button
-                    type="button"
-                    class="btn h-auto min-h-12 max-w-full flex-col gap-0 px-3 py-1.5 text-xs"
-                    :class="row.id === stepId ? 'btn-primary' : 'btn-soft'"
-                    :aria-label="`Step ${index + 1}: ${stepLabels[row.action.kind]} ${summary(row.action)}`"
+                  <Button
+                    class="h-auto min-h-12 max-w-full flex-col gap-0 px-3 py-1.5 text-xs"
+                    :variant="row.id === stepId ? 'default' : 'secondary'"
+                    :aria-label="t('macros.step', {
+                      index: index + 1, kind: t(`macros.stepKind.${row.action.kind}`), value: summary(row.action),
+                    })"
                     :aria-pressed="row.id === stepId"
                     @click="selectStep(row.id)"
                   >
-                    <span>{{ stepLabels[row.action.kind] }}</span>
-                    <span class="max-w-40 truncate tabular-nums">{{ summary(row.action) }}</span>
-                  </button>
+                    <span>{{ t(`macros.stepKind.${row.action.kind}`) }}</span>
+                    <span class="w-full max-w-40 truncate tabular-nums">{{ summary(row.action) }}</span>
+                  </Button>
                 </li>
               </ol>
-              <div v-if="step && active.length > 1" class="join" role="group" aria-label="Reorder selected step">
-                <button type="button" class="btn btn-sm btn-ghost join-item" aria-label="Move step left" :disabled="!canMove(-1)" @click="move(-1)">
-                  <Icon name="lucide:arrow-left" class="size-4" aria-hidden="true" />
-                </button>
-                <button type="button" class="btn btn-sm btn-ghost join-item" aria-label="Move step right" :disabled="!canMove(1)" @click="move(1)">
-                  <Icon name="lucide:arrow-right" class="size-4" aria-hidden="true" />
-                </button>
+              <div v-if="step && active.length > 1" class="flex gap-1" role="group" :aria-label="t('macros.reorder')">
+                <Button size="icon" variant="outline" :aria-label="t('macros.moveLeft')" :disabled="!canMove(-1)" @click="move(-1)">
+                  <ArrowLeftIcon aria-hidden="true" />
+                </Button>
+                <Button size="icon" variant="outline" :aria-label="t('macros.moveRight')" :disabled="!canMove(1)" @click="move(1)">
+                  <ArrowRightIcon aria-hidden="true" />
+                </Button>
               </div>
             </div>
 
-            <label v-if="step?.action.kind === 'text'" class="flex flex-wrap items-center gap-2 text-sm font-semibold">
-              Text to type
-              <textarea v-model="step.action.text" rows="1" class="textarea w-full sm:w-80" placeholder="Type a message" />
-            </label>
-            <label v-else-if="step?.action.kind === 'delay'" class="flex flex-wrap items-center gap-2 text-sm font-semibold">
-              Delay (ms)
-              <input
-                type="number" class="input w-40 tabular-nums" min="0" :max="MAX_MACRO_DELAY" step="1"
-                :value="Number.isNaN(step.action.ms) ? '' : step.action.ms" placeholder="50" @input="setDelay"
-              >
-            </label>
-            <p v-else-if="step?.action.kind === 'raw'" class="text-sm break-all text-base-content/75">
-              Preserved bytes: <code>{{ Array.from(step.action.bytes, byte => byte.toString(16).padStart(2, '0')).join(' ') }}</code>
-            </p>
+            <FieldGroup v-if="step?.action.kind === 'text'">
+              <Field :data-invalid="fieldInvalid || undefined">
+                <FieldLabel for="macro-text">{{ t('macros.textLabel') }}</FieldLabel>
+                <Textarea
+                  id="macro-text" :model-value="step.action.text" rows="1" class="max-w-80"
+                  :aria-invalid="fieldInvalid || undefined" :aria-describedby="fieldInvalid ? 'macro-validation' : undefined"
+                  :placeholder="t('macros.textPlaceholder')" @update:model-value="step.action.text = String($event)"
+                />
+              </Field>
+            </FieldGroup>
+            <FieldGroup v-else-if="step?.action.kind === 'delay'">
+              <Field :data-invalid="fieldInvalid || undefined">
+                <FieldLabel for="macro-delay">{{ t('macros.delayLabel') }}</FieldLabel>
+                <Input
+                  id="macro-delay" type="number" class="max-w-40 tabular-nums" min="0" :max="MAX_MACRO_DELAY" step="1"
+                  :aria-invalid="fieldInvalid || undefined" :aria-describedby="fieldInvalid ? 'macro-validation' : undefined"
+                  :model-value="Number.isNaN(step.action.ms) ? '' : step.action.ms" placeholder="50" @input="setDelay"
+                />
+              </Field>
+            </FieldGroup>
+            <i18n-t v-else-if="step?.action.kind === 'raw'" keypath="macros.preservedBytes" tag="p" class="text-sm wrap-anywhere text-muted-foreground">
+              <template #bytes><code>{{ Array.from(step.action.bytes, byte => byte.toString(16).padStart(2, '0')).join(' ') }}</code></template>
+            </i18n-t>
 
-            <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Add action">
-              <span class="flex h-10 items-center rounded-field border border-base-content/15 px-4 text-sm font-semibold">Add action:</span>
-              <button v-for="{ kind, label } in actions" :key="kind" type="button" class="btn bg-base-content/10 hover:bg-base-content/20" @click="add(kind)">{{ label }}</button>
+            <div class="flex flex-wrap items-center gap-2" role="group" aria-labelledby="macro-add-action">
+              <span id="macro-add-action" class="text-sm font-medium">{{ t('macros.addAction') }}</span>
+              <Button v-for="kind in actions" :key="kind" variant="outline" @click="add(kind)">
+                {{ t(`macros.action.${kind}`) }}
+              </Button>
             </div>
-            <p v-if="encoded.error" class="text-sm text-error" role="alert">{{ encoded.error }}</p>
-            <p v-else-if="tooLarge" class="text-sm text-error tabular-nums" role="alert">
-              Macros use {{ encoded.bytes?.length }} / {{ usableCapacity }} bytes. Remove steps or shorten text to fit.
-            </p>
-          </fieldset>
-        </div>
-      </div>
+            <Alert v-if="encoded.error || tooLarge" variant="destructive">
+              <CircleAlertIcon aria-hidden="true" />
+              <AlertDescription id="macro-validation" class="wrap-anywhere tabular-nums">
+                {{ encoded.error
+                  ? formatError(encoded.error.cause)
+                  : t('macros.capacityError', { used: encoded.bytes?.length, capacity: usableCapacity }) }}
+              </AlertDescription>
+            </Alert>
+          </FieldSet>
+        </CardContent>
+      </Card>
 
-      <div v-if="keyStep">
-        <p v-if="pickerError" class="mb-2 text-sm text-error" role="alert">{{ pickerError }}</p>
+      <div v-if="keyStep" class="flex flex-col gap-2">
+        <Alert v-if="invalidKey" variant="destructive">
+          <CircleAlertIcon aria-hidden="true" />
+          <AlertDescription>{{ t('macros.invalidKey', { keycode: invalidKey }) }}</AlertDescription>
+        </Alert>
         <KbPicker
           :layer-count="session.info.layerCount"
           :layer-names="layerNames"

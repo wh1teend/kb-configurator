@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { MousePointer2, RotateCcw, RotateCw } from '@lucide/vue'
+import KbLegendIcon from './KbLegendIcon.vue'
 import { keyLegend, textSlotIndex } from '~/lib/legends'
 import { layoutKeyCenter, type Layout } from '~/lib/keyboards'
 
@@ -18,6 +20,7 @@ const emit = defineEmits<{ select: [id: string]; blank: [] }>()
 const { language } = useKeyboardLanguage()
 const { session, handedness } = useKeyboard()
 const { cache, load } = useTextSlots()
+const { t } = useI18n()
 const NuxtLink = resolveComponent('NuxtLink')
 const hasEncoders = computed(() => session.value?.info.encoders === true)
 const hasAssignedTextSlot = computed(() => {
@@ -35,12 +38,16 @@ watch([hasAssignedTextSlot, cache], ([hasSlot, state]) => {
   if (hasSlot && state) void load()
 }, { immediate: true })
 const directions = [
-  { id: 'ccw', short: 'CCW', name: 'Counterclockwise', icon: 'lucide:rotate-ccw' },
-  { id: 'cw', short: 'CW', name: 'Clockwise', icon: 'lucide:rotate-cw' },
+  { id: 'ccw', short: 'CCW', icon: RotateCcw },
+  { id: 'cw', short: 'CW', icon: RotateCw },
 ] as const
 
+function describe(label: string, detail?: string) {
+  return detail ? t('picker.physical.withDetail', { label, detail }) : label
+}
+
 function legend(code?: number) {
-  return code === undefined ? undefined : keyLegend(code, language.value, props.layerNames, cache.value?.texts)
+  return code === undefined ? undefined : keyLegend(code, language.value, props.layerNames, cache.value?.texts, t)
 }
 
 const deviceDiameter = 1.15
@@ -53,7 +60,10 @@ const geometry = computed(() => props.layout.keys.map(key => ({
 })))
 const keys = computed(() => geometry.value.map(key => {
   const color = props.keyColors?.get(key.id)
-  return { ...key, color, ledOff: color === '#000000', face: legend(props.keycodes.get(key.id)) }
+  const ledOff = color === '#000000'
+  const face = legend(props.keycodes.get(key.id))
+  const label = t(key.encoder === undefined ? 'picker.physical.key' : 'picker.physical.encoderPress', { id: key.id })
+  return { ...key, color, ledOff, face, ariaLabel: [describe(label, face?.title), ledOff && t('picker.physical.ledOff')].filter(Boolean).join(' · ') }
 }))
 const rotary = computed(() => hasEncoders.value ? props.layout.rotary : [])
 const encoders = computed(() => {
@@ -72,7 +82,9 @@ const encoders = computed(() => {
         const code = codes?.[direction.id]
         const face = legend(code)
         return {
-          ...direction, id: `enc:${knob.index}:${direction.id}`, face,
+          ...direction, id: `enc:${knob.index}:${direction.id}`,
+          title: describe(t(`picker.physical.${direction.id}`), face?.title),
+          ariaLabel: describe(t(`picker.physical.encoderDirection.${direction.id}`, { index: knob.index + 1 }), face?.title),
           label: face?.short ?? (face?.label || direction.short),
         }
       }),
@@ -92,8 +104,10 @@ const pointers = computed(() => {
     }]
   }
   return pointers.map(pointer => {
-    const name = `${pointer.side === 'left' ? 'Left' : 'Right'} ${pointer.kind === 'trackball' ? 'trackball' : 'trackpad'}`
-    return { ...pointer, name, title: `${name} settings`, slotY: pointer.y + pointer.h / 2 + slotGap }
+    const kind = pointer.kind === 'trackball' ? 'trackball' : 'trackpad'
+    const name = t(`picker.physical.pointer.${pointer.side}.${kind}`)
+    const title = t(`picker.physical.pointer.${pointer.side}.${kind}Settings`)
+    return { ...pointer, name, title, slotY: pointer.y + pointer.h / 2 + slotGap }
   })
 })
 const height = computed(() => Math.max(contentHeight.value, ...pointers.value.map(pointer =>
@@ -151,16 +165,16 @@ function boardClick(event: MouseEvent) {
     <div
       ref="board" class="kb-board"
       :style="{ '--layout-width': layout.width, '--layout-height': height, '--cap-inset': capInset, '--slot-height': slotHeight }"
-      role="group" aria-label="Physical keyboard" @click="boardClick"
+      role="group" :aria-label="t('picker.physical.title')" @click="boardClick"
     >
       <button
-        v-for="key of keys" :key="key.id" type="button" class="btn btn-primary btn-soft kb-cap"
+        v-for="key of keys" :key="key.id" type="button" class="kb-cap"
         :class="{ 'kb-knob kb-circular-device': key.encoder !== undefined }"
         :data-key-id="key.id"
         :data-highlight="highlights?.get(key.id)"
         :data-led-off="key.ledOff ? '' : undefined"
         :aria-pressed="selected === key.id"
-        :aria-label="`${key.encoder === undefined ? 'Key' : 'Encoder press'} ${key.id}${key.face ? `: ${key.face.title}` : ''}${key.ledOff ? ' · LED off' : ''}`"
+        :aria-label="key.ariaLabel"
         :title="key.face?.title"
         :disabled="disabled?.has(key.id)"
         :style="{ '--x': key.x, '--y': key.y, '--w': key.w, '--h': key.h, '--device-w': Math.min(key.w, key.h), '--device-h': Math.min(key.w, key.h), '--led-color': key.color, rotate: `${key.r}deg` }"
@@ -169,7 +183,7 @@ function boardClick(event: MouseEvent) {
         <template v-if="key.face">
           <span v-if="key.face.shift" class="kb-shift" aria-hidden="true">{{ key.face.shift }}</span>
           <span class="kb-legend" :class="{ 'kb-small': key.face.icon || key.face.label.length > 4, 'kb-long': key.face.label.length > 8 }" aria-hidden="true">
-            <Icon v-if="key.face.icon" :name="key.face.icon" />
+            <KbLegendIcon v-if="key.face.icon" :name="key.face.icon" />
             <span>{{ key.face.label }}</span>
             <span v-if="key.face.secondary" class="kb-secondary">{{ key.face.secondary }}</span>
           </span>
@@ -178,7 +192,8 @@ function boardClick(event: MouseEvent) {
       </button>
       <span
         v-for="knob in rotary" :key="knob.index" class="kb-knob kb-rotary kb-circular-device"
-        role="img" :aria-label="`Encoder ${knob.index + 1} (rotation only)`" :title="`Encoder ${knob.index + 1} (rotation only)`"
+        role="img" :aria-label="t('picker.physical.encoderRotationOnly', { index: knob.index + 1 })"
+        :title="t('picker.physical.encoderRotationOnly', { index: knob.index + 1 })"
         :style="{ '--x': knob.x, '--y': knob.y, '--device-w': knob.size, '--device-h': knob.size }"
       />
       <div
@@ -187,15 +202,15 @@ function boardClick(event: MouseEvent) {
       >
         <button
           v-for="slot in knob.slots"
-          :key="slot.id" type="button" class="btn btn-soft kb-slot"
+          :key="slot.id" type="button" class="kb-slot"
           :data-key-id="slot.id"
           :aria-pressed="selected === slot.id"
-          :aria-label="`Encoder ${knob.index + 1} ${slot.name}${slot.face ? `: ${slot.face.title}` : ''}`"
-          :title="slot.face ? `${slot.name}: ${slot.face.title}` : slot.name"
+          :aria-label="slot.ariaLabel"
+          :title="slot.title"
           :disabled="disabled?.has(slot.id)"
           @click="emit('select', slot.id)"
         >
-          <Icon :name="slot.icon" aria-hidden="true" />
+          <component :is="slot.icon" aria-hidden="true" />
           <span class="kb-slot-label" aria-hidden="true">{{ slot.label }}</span>
         </button>
       </div>
@@ -216,12 +231,13 @@ function boardClick(event: MouseEvent) {
         />
         <div v-if="pointerEditable" class="kb-encoder" :style="{ '--x': pointer.x, '--y': pointer.slotY }">
           <button
-            type="button" class="btn btn-soft kb-slot" :data-key-id="`pointer:${pointer.side}:dpi`"
+            type="button" class="kb-slot" :data-key-id="`pointer:${pointer.side}:dpi`"
             :aria-pressed="selected === 'pointer:general'"
-            :aria-label="pointerDpi === undefined ? pointer.title : `${pointer.title}: ${pointerDpi} DPI`" :title="pointer.title"
+            :aria-label="pointerDpi === undefined ? pointer.title : t('picker.physical.pointerDpi', { title: pointer.title, value: pointerDpi })"
+            :title="pointer.title"
             @click="emit('select', 'pointer:general')"
           >
-            <Icon name="lucide:mouse-pointer-2" aria-hidden="true" />
+            <MousePointer2 aria-hidden="true" />
             <span class="kb-slot-label" aria-hidden="true">{{ pointerDpi ?? '–' }}</span>
           </button>
         </div>
@@ -260,11 +276,10 @@ function boardClick(event: MouseEvent) {
   position: relative;
 }
 .kb-cap, .kb-slot, .kb-trackball, .kb-rotary {
-  --rim: color-mix(in oklab, var(--color-base-content) 13%, var(--color-base-300));
-  border: clamp(1px, calc(var(--unit) * .0484), 3px) solid var(--rim);
+  border: clamp(1px, calc(var(--unit) * .0484), 3px) solid var(--border);
   border-radius: clamp(2px, calc(var(--unit) * .097), 6px);
-  background: var(--color-base-300);
-  color: var(--color-base-content);
+  background: var(--secondary);
+  color: var(--secondary-foreground);
   box-shadow: none;
   min-height: 0;
   padding: 0;
@@ -287,44 +302,44 @@ function boardClick(event: MouseEvent) {
   line-height: 1.05;
   font-size: clamp(8px, calc(var(--unit) * .226), 14px);
   font-weight: 650;
-  background: color-mix(in oklab, var(--led-color, var(--color-base-300)) 34%, var(--color-base-300));
+  background: color-mix(in oklab, var(--led-color, var(--secondary)) 34%, var(--secondary));
 }
 .kb-circular-device {
-  --device-color: color-mix(in oklab, var(--led-color, var(--color-base-300)) 34%, var(--color-base-300));
+  --device-color: color-mix(in oklab, var(--led-color, var(--secondary)) 34%, var(--secondary));
   width: calc(var(--device-w) * var(--unit));
   height: calc(var(--device-h) * var(--unit));
   border-radius: 50%;
   background: radial-gradient(circle at 34% 31%,
-    color-mix(in oklab, var(--color-base-content) 26%, var(--device-color)),
+    color-mix(in oklab, var(--foreground) 26%, var(--device-color)),
     var(--device-color) 68%);
-  box-shadow: inset 0 1px 3px color-mix(in oklab, var(--color-base-content) 16%, transparent);
+  box-shadow: inset 0 1px 3px color-mix(in oklab, var(--foreground) 16%, transparent);
 }
 .kb-trackpad {
   width: calc(var(--device-w) * var(--unit));
   height: calc(var(--device-h) * var(--unit));
-  background: color-mix(in oklab, var(--color-base-content) 7%, var(--color-base-300));
-  box-shadow: inset 0 1px 3px color-mix(in oklab, var(--color-base-content) 12%, transparent);
+  background: var(--muted);
+  box-shadow: inset 0 1px 3px color-mix(in oklab, var(--foreground) 12%, transparent);
 }
 .kb-trackpad-circle { border-radius: 50%; }
-.kb-trackball:is(a, button):not(:disabled) { cursor: pointer; }
-.kb-trackball:is(a, button):not(:disabled):hover { border-color: var(--color-primary); }
+.kb-cap:not(:disabled), .kb-slot:not(:disabled), .kb-trackball:is(a, button):not(:disabled) { cursor: pointer; }
+.kb-trackball:is(a, button):not(:disabled):hover { border-color: var(--primary); }
 .kb-cap[data-led-off] { border-style: dashed; }
 .kb-cap:is([data-highlight="primary"], [data-highlight="secondary"], [data-highlight="warning"], [data-highlight="error"]) {
   border-color: var(--highlight);
-  background: color-mix(in oklab, var(--highlight) 37%, var(--color-base-300));
+  background: color-mix(in oklab, var(--highlight) 37%, var(--secondary));
 }
-.kb-cap[data-highlight="primary"] { --highlight: var(--color-primary); }
-.kb-cap[data-highlight="secondary"] { --highlight: var(--color-secondary); }
-.kb-cap[data-highlight="warning"] { --highlight: var(--color-warning); }
-.kb-cap[data-highlight="error"] { --highlight: var(--color-error); }
+.kb-cap[data-highlight="primary"] { --highlight: var(--primary); }
+.kb-cap[data-highlight="secondary"] { --highlight: var(--muted-foreground); }
+.kb-cap[data-highlight="warning"] { --highlight: var(--ring); }
+.kb-cap[data-highlight="error"] { --highlight: var(--destructive); }
 .kb-cap[data-highlight="muted"], .kb-cap:disabled, .kb-slot:disabled { opacity: .5; }
-.kb-cap:not(:disabled):hover, .kb-slot:not(:disabled):hover { border-color: var(--color-primary); }
+.kb-cap:not(:disabled):hover, .kb-slot:not(:disabled):hover { border-color: var(--primary); }
 .kb-cap[aria-pressed="true"], .kb-slot[aria-pressed="true"], .kb-trackball[aria-pressed="true"] {
-  border-color: var(--color-primary);
+  border-color: var(--primary);
   z-index: 1;
-  outline: 1px solid var(--color-primary);
+  outline: 1px solid var(--primary);
 }
-.kb-cap:focus-visible, .kb-slot:focus-visible, .kb-trackball:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; z-index: 2; }
+.kb-cap:focus-visible, .kb-slot:focus-visible, .kb-trackball:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; z-index: 2; }
 .kb-legend {
   min-width: 0;
   min-height: 0;
@@ -338,7 +353,7 @@ function boardClick(event: MouseEvent) {
   gap: calc(var(--unit) * .035);
   padding-inline: 1px;
 }
-.kb-legend .iconify { font-size: calc(var(--unit) * .28); flex: none; }
+.kb-legend svg { width: calc(var(--unit) * .28); height: calc(var(--unit) * .28); flex: none; }
 .kb-small { font-size: clamp(7px, calc(var(--unit) * .16), 10px); }
 .kb-secondary {
   font-size: clamp(6px, calc(var(--unit) * .15), 9px);
@@ -352,8 +367,8 @@ function boardClick(event: MouseEvent) {
   font-size: .85em;
 }
 .kb-badge {
-  background: var(--color-primary);
-  color: var(--color-primary-content);
+  background: var(--primary);
+  color: var(--primary-foreground);
   flex: none;
   min-width: 0;
   padding: calc(var(--unit) * .045) 2px;
@@ -385,6 +400,7 @@ function boardClick(event: MouseEvent) {
   height: calc(var(--unit) * var(--slot-height));
   display: flex;
   flex-direction: column;
+  align-items: center;
   justify-content: center;
   padding-inline: 1px;
   border-width: clamp(1px, calc(var(--unit) * .032), 2px);
@@ -393,5 +409,5 @@ function boardClick(event: MouseEvent) {
   line-height: 1;
 }
 .kb-slot-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kb-slot .iconify { flex: none; font-size: clamp(7px, calc(var(--unit) * .2), 12px); }
+.kb-slot svg { flex: none; width: clamp(7px, calc(var(--unit) * .2), 12px); height: clamp(7px, calc(var(--unit) * .2), 12px); }
 </style>

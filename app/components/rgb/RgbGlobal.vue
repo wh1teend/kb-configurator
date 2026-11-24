@@ -1,4 +1,12 @@
 <script setup lang="ts">
+import { Save } from '@lucide/vue'
+import { Alert, AlertDescription } from '~/components/ui/alert'
+import { Button } from '~/components/ui/button'
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '~/components/ui/card'
+import { Field, FieldGroup, FieldLabel } from '~/components/ui/field'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
+import { Skeleton } from '~/components/ui/skeleton'
+import { Spinner } from '~/components/ui/spinner'
 import RgbRange from './RgbRange.vue'
 import { rgbEffects } from '~/data/lighting/profiles'
 import type { ViaRgbColor } from '~/lib/protocol/via'
@@ -6,14 +14,16 @@ import type { ViaRgbColor } from '~/lib/protocol/via'
 type Settings = { effect: number; brightness: number; color: ViaRgbColor; speed: number }
 const { session, status } = useKeyboard()
 const { notify } = useNotify()
+const { t } = useI18n()
 const settings = ref<Settings>()
 const loading = ref(false)
 const saving = ref(false)
-const problem = ref('')
+const errorState = shallowRef<{ key: string; error: string }>()
+const problem = computed(() => errorState.value ? t(errorState.value.key, { error: errorState.value.error }) : '')
 const disabled = computed(() => status.value !== 'connected' || saving.value)
 const colorDisabled = computed(() => disabled.value || settings.value?.effect === 0)
-const effects = computed(() => session.value?.info.profile ? rgbEffects : ['Off'])
-const hasUnknownEffect = computed(() => (settings.value?.effect ?? 0) >= effects.value.length)
+const effectCount = computed(() => session.value?.info.profile ? rgbEffects.length : 1)
+const hasUnknownEffect = computed(() => (settings.value?.effect ?? 0) >= effectCount.value)
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let pending: Partial<Settings> = {}
@@ -25,8 +35,8 @@ function discardPending() {
   pending = {}
 }
 
-function report(message: string, error: unknown) {
-  problem.value = `${message}: ${error instanceof Error ? error.message : String(error)}`
+function report(key: string, error: unknown) {
+  errorState.value = { key, error: error instanceof Error ? error.message : String(error) }
   notify.error(problem.value)
 }
 
@@ -34,7 +44,7 @@ async function read() {
   const via = session.value?.via
   if (!via || status.value !== 'connected') return
   loading.value = true
-  problem.value = ''
+  errorState.value = undefined
   settings.value = undefined
   try {
     const effect = await via.getRgbEffect()
@@ -43,7 +53,7 @@ async function read() {
     const speed = await via.getRgbSpeed()
     if (active && session.value?.via === via) settings.value = { effect, brightness, color, speed }
   } catch (error) {
-    if (active && session.value?.via === via) report('Could not read global effects', error)
+    if (active && session.value?.via === via) report('rgb.errors.readGlobal', error)
   } finally {
     if (active && session.value?.via === via) loading.value = false
   }
@@ -90,7 +100,7 @@ function flush() {
       if (!active || session.value?.via !== via) return
       discardPending()
       settings.value = undefined
-      report('Could not apply RGB preview', error)
+      report('rgb.errors.preview', error)
     }
   })
   return writes
@@ -105,9 +115,9 @@ function save() {
     try {
       if (!settings.value || status.value !== 'connected') return
       await via.saveRgb()
-      if (active && session.value?.via === via) notify.success('Global effects saved to keyboard')
+      if (active && session.value?.via === via) notify.success(t('rgb.globalSaved'))
     } catch (error) {
-      if (active && session.value?.via === via) report('Could not save global effects', error)
+      if (active && session.value?.via === via) report('rgb.errors.saveGlobal', error)
     } finally {
       if (session.value?.via === via) saving.value = false
     }
@@ -122,37 +132,60 @@ onScopeDispose(() => {
 </script>
 
 <template>
-  <section class="card bg-base-300">
-    <div class="card-body gap-4 p-6">
-      <h2 class="text-balance text-base font-semibold">Global effects</h2>
-      <p v-if="problem" class="text-pretty text-sm text-error" role="alert">{{ problem }}</p>
-      <div v-if="loading" class="space-y-3" role="status" aria-label="Reading global effects">
-        <div v-for="index in 5" :key="index" class="skeleton h-10 w-full" />
+  <Card class="min-w-0">
+    <CardHeader>
+      <CardTitle class="text-balance"><h2>{{ t('rgb.globalEffects') }}</h2></CardTitle>
+    </CardHeader>
+    <CardContent class="flex flex-col gap-3">
+      <Alert v-if="problem" variant="destructive">
+        <AlertDescription class="wrap-break-word">{{ problem }}</AlertDescription>
+      </Alert>
+      <div v-if="loading" class="flex flex-col gap-3" role="status" :aria-label="t('rgb.readingGlobal')">
+        <Skeleton v-for="index in 5" :key="index" class="h-8 w-full" />
       </div>
-      <div v-else-if="settings" class="grid gap-2">
-        <RgbRange label="Brightness" :value="settings.brightness" :disabled="colorDisabled" @input="preview('brightness', $event)" />
-        <label class="grid gap-1 text-sm">
-          <span>Effect type</span>
-          <select
-            class="select w-full" :value="settings.effect" :disabled="disabled"
-            @change="preview('effect', Number(($event.currentTarget as HTMLSelectElement).value))"
+      <FieldGroup v-else-if="settings" class="gap-4">
+        <RgbRange :label="t('rgb.brightness')" :value="settings.brightness" :disabled="colorDisabled" @input="preview('brightness', $event)" />
+        <Field class="gap-2" :data-disabled="disabled">
+          <FieldLabel id="rgb-effect-label" for="rgb-effect">{{ t('rgb.effectType') }}</FieldLabel>
+          <Select
+            :model-value="settings.effect" :disabled="disabled"
+            @update:model-value="typeof $event === 'number' && preview('effect', $event)"
           >
-            <option v-for="(name, index) in effects" :key="index" :value="index">{{ index === 0 ? 'All Off' : name }}</option>
-            <option v-if="hasUnknownEffect" :value="settings.effect">Effect {{ settings.effect }} (unknown)</option>
-          </select>
-        </label>
-        <RgbRange label="Effect hue" hue :value="settings.color.hue" :disabled="colorDisabled" @input="previewColor('hue', $event)" />
-        <RgbRange label="Effect saturation" :value="settings.color.saturation" :disabled="colorDisabled" @input="previewColor('saturation', $event)" />
-        <RgbRange label="Effect speed" :value="settings.speed" :disabled="disabled" @input="preview('speed', $event)" />
-        <button type="button" class="btn mt-2" :disabled="disabled" @click="save">
-          <span v-if="saving" class="loading loading-spinner loading-xs" aria-hidden="true" />
-          <Icon v-else name="lucide:save" class="size-4" aria-hidden="true" />
-          Save to keyboard
-        </button>
-        <p v-if="settings.effect === 0" class="text-pretty text-xs text-base-content/70">Select an effect to adjust brightness, hue and saturation.</p>
-        <p v-else class="text-pretty text-xs text-base-content/70">Save to keep global effects after a power cycle.</p>
-      </div>
-      <button v-else-if="status === 'connected'" type="button" class="btn" @click="read">Read from keyboard</button>
-    </div>
-  </section>
+            <SelectTrigger
+              id="rgb-effect" aria-labelledby="rgb-effect-label"
+              class="min-h-8 w-full whitespace-normal data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none"
+            >
+              <SelectValue>
+                {{ hasUnknownEffect ? t('rgb.unknownEffect', { id: settings.effect }) : t(`rgb.effects.${settings.effect}`) }}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent position="popper" class="max-w-[min(24rem,var(--reka-select-content-available-width))]">
+              <SelectGroup>
+                <SelectItem v-for="id in effectCount" :key="id" :value="id - 1">{{ t(`rgb.effects.${id - 1}`) }}</SelectItem>
+                <SelectItem v-if="hasUnknownEffect" :value="settings.effect">{{ t('rgb.unknownEffect', { id: settings.effect }) }}</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+        <RgbRange :label="t('rgb.effectHue')" hue :value="settings.color.hue" :disabled="colorDisabled" @input="previewColor('hue', $event)" />
+        <RgbRange :label="t('rgb.effectSaturation')" :value="settings.color.saturation" :disabled="colorDisabled" @input="previewColor('saturation', $event)" />
+        <RgbRange :label="t('rgb.effectSpeed')" :value="settings.speed" :disabled="disabled" @input="preview('speed', $event)" />
+      </FieldGroup>
+    </CardContent>
+    <CardFooter v-if="!loading && settings" class="mt-auto flex-col items-stretch gap-2">
+      <Button type="button" class="h-auto min-h-8 py-1.5 whitespace-normal" :disabled="disabled" @click="save">
+        <Spinner v-if="saving" data-icon="inline-start" aria-hidden="true" />
+        <Save v-else data-icon="inline-start" aria-hidden="true" />
+        {{ t('rgb.saveToKeyboard') }}
+      </Button>
+      <p class="text-xs text-pretty text-muted-foreground">
+        {{ settings.effect === 0 ? t('rgb.adjustEffectHint') : t('rgb.saveEffectHint') }}
+      </p>
+    </CardFooter>
+    <CardFooter v-else-if="!loading && status === 'connected'" class="mt-auto">
+      <Button variant="outline" type="button" class="h-auto min-h-8 w-full py-1.5 whitespace-normal" @click="read">
+        {{ t('rgb.readFromKeyboard') }}
+      </Button>
+    </CardFooter>
+  </Card>
 </template>

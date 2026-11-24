@@ -17,14 +17,14 @@ interface HelperAppsSnapshot {
 type Permission = 'pairing' | 'needs-pairing'
 
 class HelperPermissionError extends Error {
-  constructor(readonly state: Permission) {
-    super('bastard-agent has not granted this site access.')
+  constructor(readonly state: Permission, message: string) {
+    super(message)
   }
 }
 
 export class HelperRuleConflict extends Error {
-  constructor(readonly snapshot: RuleSnapshot) {
-    super('Rules changed in bastard-agent.')
+  constructor(readonly snapshot: RuleSnapshot, message: string) {
+    super(message)
   }
 }
 
@@ -32,15 +32,6 @@ function isAppLayerRule(rule: unknown): rule is AppLayerRule {
   return typeof rule === 'object' && rule !== null && 'app' in rule && typeof rule.app === 'string'
     && 'name' in rule && typeof rule.name === 'string' && 'layer' in rule && typeof rule.layer === 'number'
     && Number.isInteger(rule.layer) && rule.layer >= 0 && rule.layer < 255
-}
-
-function ruleSnapshot(body: unknown): RuleSnapshot {
-  if (typeof body !== 'object' || body === null || !('revision' in body) || typeof body.revision !== 'number'
-    || !Number.isSafeInteger(body.revision) || body.revision < 0 || !('rules' in body)
-    || !Array.isArray(body.rules) || !body.rules.every(isAppLayerRule)) {
-    throw new Error('bastard-agent returned invalid rules. Make sure it is up to date.')
-  }
-  return { revision: body.revision, rules: body.rules }
 }
 
 interface HelperStatus {
@@ -53,6 +44,7 @@ interface HelperStatus {
 }
 
 export function useHelper() {
+  const { t } = useI18n()
   const status = shallowRef<HelperStatus | null>(null)
   const checking = ref(true)
   const permission = ref<Permission | null>(null)
@@ -63,6 +55,15 @@ export function useHelper() {
   function stop() {
     clearTimeout(timer)
     lifetime.abort()
+  }
+
+  function readRules(body: unknown): RuleSnapshot {
+    if (typeof body !== 'object' || body === null || !('revision' in body) || typeof body.revision !== 'number'
+      || !Number.isSafeInteger(body.revision) || body.revision < 0 || !('rules' in body)
+      || !Array.isArray(body.rules) || !body.rules.every(isAppLayerRule)) {
+      throw new Error(t('apps.errors.invalidRules'))
+    }
+    return { revision: body.revision, rules: body.rules }
   }
 
   async function request<T>(endpoint: 'status' | 'apps' | 'apps/refresh' | 'rules', options?: RequestInit): Promise<T> {
@@ -76,12 +77,16 @@ export function useHelper() {
       const message = typeof body === 'object' && body !== null && 'error' in body ? body.error : undefined
       if (response.status === 403 && message === 'origin_not_allowed') {
         const state = typeof body === 'object' && body !== null && 'pairing' in body && body.pairing === true ? 'pairing' : 'needs-pairing'
-        throw new HelperPermissionError(state)
+        throw new HelperPermissionError(state, t('apps.errors.permission'))
       }
       if (response.status === 409 && endpoint === 'rules' && options?.method === 'PUT') {
-        throw new HelperRuleConflict(ruleSnapshot(body))
+        throw new HelperRuleConflict(readRules(body), t('apps.conflictTitle'))
       }
-      throw new Error(typeof message === 'string' ? message : `bastard-agent returned HTTP ${response.status}.`)
+      if (message === 'app tracker unavailable') throw new Error(t('apps.errors.trackerUnavailable'))
+      if (message === 'could not save config.toml; check the helper log') throw new Error(t('apps.errors.configSave'))
+      throw new Error(typeof message === 'string'
+        ? t('apps.errors.httpDetail', { status: response.status, detail: message })
+        : t('apps.errors.http', { status: response.status }))
     }
     return await response.json() as T
   }
@@ -91,7 +96,7 @@ export function useHelper() {
     try {
       const result = await request<HelperStatus>('status')
       if (lifetime.signal.aborted) return
-      if (!Number.isSafeInteger(result?.rulesRevision) || result.rulesRevision < 0) throw new Error('Update bastard-agent to edit app layer rules.')
+      if (!Number.isSafeInteger(result?.rulesRevision) || result.rulesRevision < 0) throw new Error(t('apps.errors.update'))
       permission.value = null
       status.value = result
       statusError.value = ''
@@ -116,8 +121,8 @@ export function useHelper() {
     status: readonly(status), checking: readonly(checking), statusError: readonly(statusError), permission: readonly(permission),
     getApps: () => request<HelperAppsSnapshot>('apps'),
     refreshApps: () => request<HelperAppsSnapshot>('apps/refresh', { method: 'POST' }),
-    getRules: async () => ruleSnapshot(await request('rules')),
-    putRules: async (revision: number, rules: readonly AppLayerRule[]) => ruleSnapshot(await request('rules', {
+    getRules: async () => readRules(await request('rules')),
+    putRules: async (revision: number, rules: readonly AppLayerRule[]) => readRules(await request('rules', {
       method: 'PUT', headers: { 'Content-Type': 'application/json', 'If-Match': `"${revision}"` }, body: JSON.stringify(rules),
     })),
   }

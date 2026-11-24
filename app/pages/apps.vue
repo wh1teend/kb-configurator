@@ -1,20 +1,35 @@
 <script setup lang="ts">
+import { ArrowLeftIcon, CircleCheckIcon, CircleHelpIcon, CopyIcon, SearchIcon, ShieldIcon, TriangleAlertIcon } from '@lucide/vue'
+import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
+import { Badge } from '~/components/ui/badge'
+import { Button } from '~/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '~/components/ui/card'
+import { Empty, EmptyDescription, EmptyHeader } from '~/components/ui/empty'
+import { Field, FieldGroup, FieldLabel } from '~/components/ui/field'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '~/components/ui/input-group'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
+import { Skeleton } from '~/components/ui/skeleton'
+import { Spinner } from '~/components/ui/spinner'
+import { Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow } from '~/components/ui/table'
 import { HelperRuleConflict, type HelperApp } from '~/composables/useHelper'
 import { diffAppRules, mergeAppRules, type AppLayerRule, type RuleSnapshot } from '~/lib/appRules'
 import { BASTARD_AGENT_PATH } from '~/lib/bastardAgent'
 
+const { locale, t } = useI18n()
 const { session } = useKeyboard()
 const { layerNames } = useKeymap()
 const { notify } = useNotify()
 const { status: helper, checking, permission, statusError, getApps, refreshApps, getRules, putRules } = useHelper()
 const connected = computed(() => helper.value !== null)
 const supportsLayers = computed(() => helper.value?.keyboards.some(keyboard => keyboard.hostLayers) ?? false)
-const names = computed(() => layerNames.value.length ? layerNames.value : Array.from({ length: 8 }, (_, index) => `Layer ${index}`))
+const names = computed(() => layerNames.value.length
+  ? layerNames.value
+  : Array.from({ length: 8 }, (_, index) => t('keymap.layerNumber', { index })))
 const apps = shallowRef<HelperApp[]>([])
 const refreshedAt = ref('')
 const refreshedLabel = computed(() => {
   const time = Date.parse(refreshedAt.value)
-  return Number.isFinite(time) ? new Date(time).toLocaleTimeString() : ''
+  return Number.isFinite(time) ? new Date(time).toLocaleTimeString(locale.value) : ''
 })
 const saved = shallowRef<RuleSnapshot | null>(null)
 const remoteRules = shallowRef<RuleSnapshot | null>(null)
@@ -61,8 +76,8 @@ const filtered = computed(() => {
   }
   const term = search.value.trim().toLowerCase()
   return [
-    { title: 'Running apps', apps: [...running.values()] },
-    { title: 'Saved rules for apps not running', apps: [...offline.values()] },
+    { key: 'running', title: 'apps.runningApps', empty: 'apps.noRunning', apps: [...running.values()] },
+    { key: 'offline', title: 'apps.offlineApps', empty: 'apps.noOffline', apps: [...offline.values()] },
   ].map(group => ({ ...group, apps: group.apps
     .filter(app => !term || app.name.toLowerCase().includes(term) || app.id.toLowerCase().includes(term))
     .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
@@ -70,15 +85,17 @@ const filtered = computed(() => {
 })
 
 function errorMessage(error: unknown) {
+  if (error instanceof TypeError) return t('apps.errors.network')
+  if (error instanceof DOMException && error.name === 'TimeoutError') return t('apps.errors.timeout')
   return error instanceof Error ? error.message : String(error)
 }
 
 async function copyHelperPath() {
   try {
     await navigator.clipboard.writeText(BASTARD_AGENT_PATH)
-    notify.success('bastard-agent path copied.')
+    notify.success(t('apps.pathCopied'))
   } catch {
-    notify.error('Could not copy the bastard-agent path.')
+    notify.error(t('apps.copyFailed'))
   }
 }
 
@@ -128,7 +145,12 @@ function useHelperRules() {
 }
 
 function layerLabel(layer: number | undefined) {
-  return layer === undefined ? 'No layer' : names.value[layer] ?? `Layer ${layer}`
+  return layer === undefined ? t('apps.noLayer') : names.value[layer] ?? t('keymap.layerNumber', { index: layer })
+}
+
+function layerOptionLabel(layer: number | undefined) {
+  const label = layerLabel(layer)
+  return layer !== undefined && layer >= names.value.length ? t('apps.hiddenLayer', { layer: label }) : label
 }
 
 async function loadRules() {
@@ -166,12 +188,11 @@ watch([connected, () => helper.value?.rulesRevision], ([online], [wasOnline]) =>
 })
 onBeforeUnmount(() => { leaving = true })
 
-function setRule(app: HelperApp, event: Event) {
-  if (!canEdit.value) return
-  const value = (event.target as HTMLSelectElement).value
+function setRule(app: HelperApp, value: unknown) {
+  if (!canEdit.value || (value !== 'none' && typeof value !== 'number')) return
   const next = new Map(draft.value)
-  if (!value) next.delete(app.id)
-  else next.set(app.id, { app: app.id, name: app.name, layer: Number(value) })
+  if (value === 'none') next.delete(app.id)
+  else next.set(app.id, { app: app.id, name: app.name, layer: value })
   draft.value = next
   if (!dirty.value && remoteRules.value) useHelperRules()
 }
@@ -186,13 +207,13 @@ async function saveRules(overwrite = false) {
   rulesError.value = ''
   try {
     applyRules(await putRules(revision, [...rules.values()]))
-    if (!leaving) notify.success('App layer rules saved.')
+    if (!leaving) notify.success(t('apps.saved'))
   } catch (error) {
     if (!leaving && error instanceof HelperRuleConflict) {
       remoteRules.value = error.snapshot
     } else if (!leaving) {
       rulesError.value = errorMessage(error)
-      notify.error(`Could not save app layer rules: ${rulesError.value}`)
+      notify.error(t('apps.errors.save', { detail: rulesError.value }))
     }
   } finally {
     saving.value = false
@@ -202,168 +223,199 @@ async function saveRules(overwrite = false) {
 </script>
 
 <template>
-  <section class="mx-auto max-w-5xl space-y-4 pb-4" aria-labelledby="apps-heading">
-    <header class="space-y-2">
-      <NuxtLink v-if="!session" to="/" class="link link-hover inline-flex items-center gap-1 text-sm">
-        <Icon name="lucide:arrow-left" class="size-4" aria-hidden="true" /> Back to configurator
-      </NuxtLink>
-      <h1 id="apps-heading" class="text-2xl font-semibold">Apps</h1>
-      <p class="max-w-prose text-sm text-pretty text-base-content/75">
-        Choose a keyboard layer for each app. bastard-agent turns it on while that app is in front and turns it off when you switch away.
-      </p>
+  <section class="mx-auto flex min-w-0 max-w-5xl flex-col gap-4 pb-4" aria-labelledby="apps-heading">
+    <header class="flex flex-col items-start gap-2">
+      <Button v-if="!session" as-child variant="link" size="sm" class="px-0">
+        <NuxtLink to="/">
+          <ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />
+          {{ t('apps.back') }}
+        </NuxtLink>
+      </Button>
+      <h1 id="apps-heading" class="text-2xl font-semibold text-balance">{{ t('shell.nav.apps') }}</h1>
+      <p class="max-w-prose text-sm text-pretty text-muted-foreground">{{ t('apps.description') }}</p>
     </header>
 
-    <div v-if="checking" class="alert bg-base-200" role="status">
-      <span class="loading loading-spinner loading-sm" aria-hidden="true" /> Checking for bastard-agent…
-    </div>
-    <div v-else-if="permission" class="space-y-2 rounded-box bg-base-200 p-4 sm:p-5" role="status">
-      <h2 class="flex items-center gap-2 text-base font-semibold">
-        <Icon name="lucide:shield" class="size-5 shrink-0 text-warning" aria-hidden="true" />
-        {{ permission === 'pairing' ? 'Waiting for permission' : 'Site permission needed' }}
-      </h2>
-      <p v-if="permission === 'pairing'" class="max-w-prose text-sm">
-        Confirm access in the bastard-agent dialog on this computer. This page will connect automatically once you allow it.
-      </p>
-      <p v-else class="max-w-prose text-sm">
-        Open the bastard-agent menu and choose <strong>Allow a new site…</strong>, then come back here.
-      </p>
-    </div>
-    <div v-else-if="!helper" class="space-y-2 rounded-box bg-base-200 p-4 sm:p-5" role="status">
-      <h2 class="flex items-center gap-2 text-base font-semibold">
-        <Icon name="lucide:circle-help" class="size-5 shrink-0" aria-hidden="true" /> bastard-agent not reachable
-      </h2>
-      <p v-if="statusError" class="text-sm text-error">{{ statusError }}</p>
-      <p class="max-w-prose text-sm text-pretty">
-        Start bastard-agent on this computer and keep it running. This page checks again automatically.
-      </p>
-      <p class="flex flex-wrap items-center gap-2 text-sm">
-        <code class="[overflow-wrap:anywhere]">{{ BASTARD_AGENT_PATH }}</code>
-        <button type="button" class="btn btn-ghost btn-xs" @click="copyHelperPath">
-          <Icon name="lucide:copy" class="size-3.5" aria-hidden="true" /> Copy path
-        </button>
-      </p>
-      <p class="text-sm text-base-content/75">macOS: grant Accessibility on first run.</p>
-      <p class="text-sm text-base-content/75">If it is already running, check that its settings allow this configurator’s address.</p>
-    </div>
+    <Alert v-if="checking" role="status">
+      <Spinner aria-hidden="true" />
+      <AlertTitle>{{ t('apps.checking') }}</AlertTitle>
+    </Alert>
+    <Alert v-else-if="permission" role="status">
+      <ShieldIcon aria-hidden="true" />
+      <AlertTitle>{{ t(permission === 'pairing' ? 'apps.waitingPermission' : 'apps.needsPermission') }}</AlertTitle>
+      <AlertDescription class="text-pretty">
+        <p v-if="permission === 'pairing'">{{ t('apps.pairing') }}</p>
+        <i18n-t v-else keypath="apps.allowSite" tag="p" scope="global">
+          <template #action><strong>{{ t('apps.allowSiteAction') }}</strong></template>
+        </i18n-t>
+      </AlertDescription>
+    </Alert>
+    <Alert v-else-if="!helper" role="status">
+      <CircleHelpIcon aria-hidden="true" />
+      <AlertTitle>{{ t('apps.offline') }}</AlertTitle>
+      <AlertDescription class="flex min-w-0 flex-col gap-2 text-pretty [&_p:not(:last-child)]:mb-0">
+        <p v-if="statusError" class="text-destructive wrap-anywhere">{{ statusError }}</p>
+        <p>{{ t('apps.startHelper') }}</p>
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <code class="min-w-0 wrap-anywhere">{{ BASTARD_AGENT_PATH }}</code>
+          <Button type="button" variant="outline" size="sm" @click="copyHelperPath">
+            <CopyIcon data-icon="inline-start" aria-hidden="true" />
+            {{ t('apps.copyPath') }}
+          </Button>
+        </div>
+        <p>{{ t('apps.macPermission') }}</p>
+        <p>{{ t('apps.checkAddress') }}</p>
+      </AlertDescription>
+    </Alert>
 
     <template v-else>
-      <div class="space-y-2 rounded-box bg-base-200 p-4 sm:p-5">
-        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <h2 class="flex items-center gap-2 text-base font-semibold">
-            <Icon name="lucide:circle-check" class="size-5 text-success" aria-hidden="true" /> bastard-agent connected
-          </h2>
-          <span class="badge badge-ghost badge-sm text-base-content/70">v{{ helper.version }}</span>
-          <span v-if="helper.paused" class="badge badge-warning badge-sm">Paused</span>
-        </div>
-        <dl class="grid items-start gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
-          <dt class="text-base-content/75">Foreground app</dt>
-          <dd class="min-w-0 break-all">
-            <strong>{{ helper.foreground?.name || 'None detected' }}</strong>
-            <span v-if="helper.foreground" class="ml-2 text-base-content/70">{{ helper.foreground.id }}</span>
-          </dd>
-          <dt class="text-base-content/75">Keyboards in bastard-agent</dt>
-          <dd>{{ helper.keyboards.map(keyboard => keyboard.name).join(', ') || 'None detected' }}</dd>
-        </dl>
-        <p v-if="helper.paused" class="text-sm text-warning">Resume bastard-agent from its tray or menu-bar icon to apply app layers.</p>
-        <p v-if="!supportsLayers" class="text-sm text-warning" role="status">
-          {{ helper.keyboards.length ? 'The connected keyboards do not support app layers.' : 'bastard-agent has not found a keyboard.' }}
-          Connect a keyboard with firmware that supports host layers (<code>layer_meta</code> v2 or later) to edit rules.
-        </p>
-      </div>
+      <Card>
+        <CardHeader class="flex flex-wrap items-center gap-2">
+          <CardTitle>
+            <h2 class="flex items-center gap-2 text-balance">
+              <CircleCheckIcon class="size-4 shrink-0" aria-hidden="true" />
+              {{ t('apps.connected') }}
+            </h2>
+          </CardTitle>
+          <Badge variant="outline">{{ t('apps.version', { version: helper.version }) }}</Badge>
+          <Badge v-if="helper.paused" variant="secondary">{{ t('apps.paused') }}</Badge>
+        </CardHeader>
+        <CardContent class="flex flex-col gap-3">
+          <dl class="grid items-start gap-x-4 gap-y-1 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
+            <dt class="text-muted-foreground">{{ t('apps.foreground') }}</dt>
+            <dd class="flex min-w-0 flex-wrap gap-x-2 wrap-anywhere">
+              <strong>{{ helper.foreground?.name || t('apps.noneDetected') }}</strong>
+              <span v-if="helper.foreground" class="text-muted-foreground">{{ helper.foreground.id }}</span>
+            </dd>
+            <dt class="text-muted-foreground">{{ t('apps.keyboards') }}</dt>
+            <dd class="wrap-anywhere">{{ helper.keyboards.map(keyboard => keyboard.name).join(', ') || t('apps.noneDetected') }}</dd>
+          </dl>
+          <Alert v-if="helper.paused" role="status">
+            <AlertDescription>{{ t('apps.resume') }}</AlertDescription>
+          </Alert>
+          <Alert v-if="!supportsLayers" role="status">
+            <TriangleAlertIcon aria-hidden="true" />
+            <AlertTitle>{{ t(helper.keyboards.length ? 'apps.unsupported' : 'apps.noKeyboard') }}</AlertTitle>
+            <AlertDescription>
+              <i18n-t keypath="apps.connectSupported" tag="p" scope="global">
+                <template #protocol><code>layer_meta</code></template>
+              </i18n-t>
+            </AlertDescription>
+          </Alert>
+        </CardContent>
+      </Card>
 
-      <div class="space-y-3 rounded-box bg-base-200 p-4 sm:p-5" aria-labelledby="app-rules-heading">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="app-rules-heading" class="text-base font-semibold">Layer rules</h2>
-          <div class="flex flex-wrap items-center gap-2">
-            <span v-if="dirty" class="text-sm text-warning" role="status">Unsaved changes</span>
-            <button type="button" class="btn btn-primary btn-sm" :disabled="!dirty || !canEdit || !!conflict" @click="saveRules()">
-              {{ saving ? 'Saving…' : 'Save rules' }}
-            </button>
-          </div>
-        </div>
-        <div v-if="conflict" class="space-y-3 rounded-box border border-warning/40 bg-warning/5 p-3">
-          <div class="space-y-1" role="status">
-            <h3 class="flex items-center gap-2 font-semibold">
-              <Icon name="lucide:triangle-alert" class="size-4 shrink-0 text-warning" aria-hidden="true" />
-              Rules changed in bastard-agent
-            </h3>
-            <p class="text-sm text-base-content/75">
-              {{ conflict.differences.length
-                ? 'Keep your edits below, or discard them and load the bastard-agent rules. Other changes are kept either way.'
-                : 'bastard-agent already has your edits.' }}
-            </p>
-          </div>
-          <div v-if="conflict.differences.length" class="max-h-52 overflow-auto">
-            <table class="table table-xs">
-              <caption class="sr-only">App layer rule differences</caption>
-              <thead><tr><th scope="col">App</th><th scope="col">bastard-agent</th><th scope="col">Yours</th></tr></thead>
-              <tbody>
-                <tr v-for="rule in conflict.differences" :key="rule.app" :title="rule.app">
-                  <th scope="row" class="[overflow-wrap:anywhere]">{{ rule.name }}</th>
-                  <td>{{ layerLabel(rule.helper) }}</td>
-                  <td>{{ layerLabel(rule.mine) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <div class="flex flex-wrap gap-2">
-            <button type="button" class="btn btn-warning btn-sm" :disabled="!canEdit || !dirty" @click="saveRules(true)">Keep mine (overwrite)</button>
-            <button type="button" class="btn btn-ghost btn-sm" :disabled="!canEdit" @click="useHelperRules">Use bastard-agent rules</button>
-          </div>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <label class="app-search input input-sm w-full">
-            <Icon name="lucide:search" class="size-4" aria-hidden="true" />
-            <input v-model="search" type="search" placeholder="Search apps by name or ID" aria-label="Search apps by name or ID">
-          </label>
-          <button type="button" class="btn btn-ghost btn-sm" :disabled="loadingApps" @click="loadApps(true)">Refresh apps</button>
-          <span v-if="refreshedLabel" class="text-xs text-base-content/75">
-            Last refreshed: <time :datetime="refreshedAt">{{ refreshedLabel }}</time>
-          </span>
-        </div>
-        <p v-if="loadingApps || (loadingRules && !saved)" class="text-sm text-base-content/75" role="status">Loading apps and rules…</p>
-        <p v-if="appsError" class="text-sm text-error" role="alert">Could not load running apps: {{ appsError }}</p>
-        <div v-if="loadRulesError" class="flex flex-wrap items-center gap-2 text-sm text-error" role="alert">
-          <span>Could not load saved rules: {{ loadRulesError }}</span>
-          <button type="button" class="btn btn-sm" @click="loadRules">Retry</button>
-        </div>
-        <p v-if="rulesError" class="text-sm text-error" role="alert">Could not save rules: {{ rulesError }}</p>
-        <div v-for="group in filtered" :key="group.title" class="space-y-1">
-          <h3 class="font-semibold text-base-content/80">{{ group.title }}</h3>
-          <p v-if="!group.apps.length && !loadingApps && !loadingRules" class="py-1 text-sm text-base-content/70">
-            {{ search.trim() ? 'No matches.' : group.title === 'Running apps' ? 'No running apps detected.' : 'No rules for other apps.' }}
-          </p>
-          <ul v-else class="divide-y divide-base-content/10">
-            <li v-for="app in group.apps" :key="app.id" class="app-row gap-x-4 gap-y-2 py-2">
-              <div class="min-w-0">
-                <p class="flex flex-wrap items-baseline gap-x-2 font-medium">
-                  <span class="min-w-0 [overflow-wrap:anywhere]">{{ app.name }}</span>
-                  <span v-if="helper.foreground?.id === app.id" class="badge badge-sm badge-primary badge-soft">In front</span>
-                </p>
-                <p class="text-xs text-base-content/75 [overflow-wrap:anywhere]">{{ app.id }}</p>
-              </div>
-              <select
-                class="select select-sm w-full" :aria-label="`Layer for ${app.name} (${app.id})`"
-                :value="draft.get(app.id)?.layer ?? ''" :disabled="!canEdit" @change="setRule(app, $event)"
-              >
-                <option value="">No layer</option>
-                <option v-for="(name, index) in names" :key="index" :value="index">{{ name }}</option>
-                <option v-if="(draft.get(app.id)?.layer ?? -1) >= names.length" :value="draft.get(app.id)?.layer">
-                  Layer {{ draft.get(app.id)?.layer }} (not visible)
-                </option>
-              </select>
-            </li>
-          </ul>
-        </div>
-      </div>
+      <section class="min-w-0" aria-labelledby="app-rules-heading">
+        <Card>
+          <CardHeader class="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle><h2 id="app-rules-heading" class="text-balance">{{ t('apps.layerRules') }}</h2></CardTitle>
+            <div class="flex flex-wrap items-center gap-2">
+              <Badge v-if="dirty" variant="secondary" role="status">{{ t('apps.dirty') }}</Badge>
+              <Button type="button" size="sm" :disabled="!dirty || !canEdit || !!conflict" @click="saveRules()">
+                <Spinner v-if="saving" data-icon="inline-start" aria-hidden="true" />
+                {{ t(saving ? 'apps.saving' : 'apps.save') }}
+              </Button>
+            </div>
+          </CardHeader>
+          <CardContent class="flex min-w-0 flex-col gap-4">
+            <Alert v-if="conflict" class="min-w-0" role="status">
+              <TriangleAlertIcon aria-hidden="true" />
+              <AlertTitle><h3>{{ t('apps.conflictTitle') }}</h3></AlertTitle>
+              <AlertDescription class="flex min-w-0 flex-col gap-2 [&_p:not(:last-child)]:mb-0">
+                <p>{{ t(conflict.differences.length ? 'apps.conflictDescription' : 'apps.conflictAlreadySaved') }}</p>
+                <div v-if="conflict.differences.length" class="max-h-52 overflow-auto">
+                  <Table>
+                    <TableCaption class="sr-only">{{ t('apps.differences') }}</TableCaption>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead scope="col">{{ t('apps.app') }}</TableHead>
+                        <TableHead scope="col">bastard-agent</TableHead>
+                        <TableHead scope="col">{{ t('apps.yours') }}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      <TableRow v-for="rule in conflict.differences" :key="rule.app" :title="rule.app">
+                        <th scope="row" class="p-2 text-left wrap-anywhere">{{ rule.name }}</th>
+                        <TableCell>{{ layerLabel(rule.helper) }}</TableCell>
+                        <TableCell>{{ layerLabel(rule.mine) }}</TableCell>
+                      </TableRow>
+                    </TableBody>
+                  </Table>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" class="h-auto whitespace-normal" :disabled="!canEdit || !dirty" @click="saveRules(true)">
+                    {{ t('apps.overwrite') }}
+                  </Button>
+                  <Button type="button" variant="outline" size="sm" class="h-auto whitespace-normal" :disabled="!canEdit" @click="useHelperRules">
+                    {{ t('apps.useHelperRules') }}
+                  </Button>
+                </div>
+              </AlertDescription>
+            </Alert>
+            <FieldGroup class="flex-row flex-wrap items-center gap-2">
+              <Field class="min-w-0 sm:max-w-72">
+                <FieldLabel for="app-search" class="sr-only">{{ t('apps.search') }}</FieldLabel>
+                <InputGroup>
+                  <InputGroupInput id="app-search" v-model="search" type="search" :placeholder="t('apps.search')" />
+                  <InputGroupAddon><SearchIcon aria-hidden="true" /></InputGroupAddon>
+                </InputGroup>
+              </Field>
+              <Button type="button" variant="outline" size="sm" :disabled="loadingApps" @click="loadApps(true)">
+                {{ t('apps.refresh') }}
+              </Button>
+              <i18n-t v-if="refreshedLabel" keypath="apps.refreshed" tag="span" scope="global" class="text-xs text-muted-foreground tabular-nums">
+                <template #time><time :datetime="refreshedAt">{{ refreshedLabel }}</time></template>
+              </i18n-t>
+            </FieldGroup>
+            <div v-if="loadingApps || (loadingRules && !saved)" class="flex flex-col gap-2" role="status">
+              <p class="text-sm text-muted-foreground">{{ t('apps.loading') }}</p>
+              <Skeleton class="h-8 w-full" aria-hidden="true" />
+            </div>
+            <Alert v-if="appsError" variant="destructive">
+              <AlertDescription class="wrap-anywhere">{{ t('apps.errors.loadApps', { detail: appsError }) }}</AlertDescription>
+            </Alert>
+            <Alert v-if="loadRulesError" variant="destructive">
+              <AlertDescription class="flex flex-wrap items-center gap-2 wrap-anywhere">
+                <span>{{ t('apps.errors.loadRules', { detail: loadRulesError }) }}</span>
+                <Button type="button" variant="outline" size="sm" @click="loadRules">{{ t('apps.retry') }}</Button>
+              </AlertDescription>
+            </Alert>
+            <Alert v-if="rulesError" variant="destructive">
+              <AlertDescription class="wrap-anywhere">{{ t('apps.errors.save', { detail: rulesError }) }}</AlertDescription>
+            </Alert>
+            <div v-for="group in filtered" :key="group.key" class="flex min-w-0 flex-col gap-2">
+              <h3 class="text-sm font-semibold text-balance">{{ t(group.title) }}</h3>
+              <Empty v-if="!group.apps.length && !loadingApps && !loadingRules" class="border p-3">
+                <EmptyHeader><EmptyDescription>{{ t(search.trim() ? 'apps.noMatches' : group.empty) }}</EmptyDescription></EmptyHeader>
+              </Empty>
+              <ul v-else class="divide-y divide-border">
+                <li v-for="app in group.apps" :key="app.id" class="grid items-center gap-x-4 gap-y-2 py-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,12rem)]">
+                  <div class="min-w-0">
+                    <p class="flex flex-wrap items-baseline gap-x-2 font-medium">
+                      <span class="min-w-0 wrap-anywhere">{{ app.name }}</span>
+                      <Badge v-if="helper.foreground?.id === app.id" variant="secondary">{{ t('apps.inFront') }}</Badge>
+                    </p>
+                    <p class="text-xs text-muted-foreground wrap-anywhere">{{ app.id }}</p>
+                  </div>
+                  <Select :model-value="draft.get(app.id)?.layer ?? 'none'" :disabled="!canEdit" @update:model-value="setRule(app, $event)">
+                    <SelectTrigger size="sm" class="w-full min-w-0" :aria-label="t('apps.layerFor', { name: app.name, id: app.id })">
+                      <SelectValue>{{ layerOptionLabel(draft.get(app.id)?.layer) }}</SelectValue>
+                    </SelectTrigger>
+                    <SelectContent position="popper">
+                      <SelectGroup>
+                        <SelectItem value="none">{{ t('apps.noLayer') }}</SelectItem>
+                        <SelectItem v-for="(name, index) in names" :key="index" :value="index">{{ name }}</SelectItem>
+                        <SelectItem v-if="(draft.get(app.id)?.layer ?? -1) >= names.length" :value="draft.get(app.id)!.layer">
+                          {{ layerOptionLabel(draft.get(app.id)?.layer) }}
+                        </SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </li>
+              </ul>
+            </div>
+          </CardContent>
+        </Card>
+      </section>
     </template>
   </section>
 </template>
-
-<style scoped>
-.app-row { display: grid; align-items: center; }
-@media (width >= 40rem) {
-  .app-search { max-width: 18rem; }
-  .app-row { grid-template-columns: minmax(0, 1fr) 12rem; }
-}
-</style>

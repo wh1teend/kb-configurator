@@ -24,6 +24,9 @@ describe('VIA v3 custom keyboard definitions', () => {
   it('rejects invalid matrix dimensions and keys outside the matrix', () => {
     expect(() => validateCustomDefinition({ ...definition, matrix: { rows: 2, cols: 0 } })).toThrow('matrix.cols')
     expect(() => validateCustomDefinition({ ...definition, matrix: { rows: 1, cols: 2 } })).toThrow('Key 1,1 is outside the 1 × 2 matrix')
+    expect(() => validateCustomDefinition({ ...definition, matrix: { rows: 1, cols: 2 } })).toThrow(
+      expect.objectContaining({ key: 'outside', params: { position: '1,1', rows: 1, cols: 2 } }),
+    )
   })
 
   it('rejects repeated matrix positions', () => {

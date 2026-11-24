@@ -1,3 +1,36 @@
 {
-  "actions": {}
+  "actions": {
+    "title": "Key actions",
+    "requiresArgos": "Key actions require Argos firmware.",
+    "editorTitle": "Action → Result",
+    "actionResult": "{action}: {result}",
+    "clearAction": "Clear {action}",
+    "noAction": "No action",
+    "gesture": {
+      "onTap": "Single tap",
+      "onHold": "Hold",
+      "onDoubleTap": "Double tap",
+      "onTapHold": "Tap + hold"
+    },
+    "tappingTerm": "Tapping term",
+    "invalidTerm": "Enter a whole number from 0 to 65,535 ms.",
+    "defaultTerm": "0 uses the default tapping term.",
+    "needsAction": "Choose at least one action to save.",
+    "reading": "Reading key actions…",
+    "selectKey": "Select a key to edit its actions.",
+    "remove": "Remove Tap Dance",
+    "removeTitle": "Remove Tap Dance?",
+    "removeWarning": "This key will be restored to {key}, its saved single-tap action.",
+    "saved": "Tap Dance saved.",
+    "removed": "Tap Dance removed.",
+    "errorDetail": "{message}: {reason}",
+    "openError": "Could not open the Tap Dance",
+    "readError": "Could not read the Tap Dance",
+    "readRetryError": "Could not read the Tap Dance. Select the key to retry",
+    "allocationError": "The firmware did not assign a Tap Dance to the key",
+    "saveError": "Could not save the Tap Dance",
+    "reloadError": "Could not reload the key after saving",
+    "clearSlotError": "Key restored, but the unused slot could not be cleared",
+    "removeError": "Could not remove the Tap Dance"
+  }
 }

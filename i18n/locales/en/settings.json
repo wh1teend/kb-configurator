@@ -1,3 +1,126 @@
 {
-  "settings": {}
+  "settings": {
+    "about": "About your keyboard",
+    "argosVersion": "Argos 0x{version}",
+    "milliseconds": "ms",
+    "none": "None",
+    "saveError": "Could not save setting: {error}",
+    "terms": {
+      "title": "Term settings",
+      "loading": "Reading term settings",
+      "readError": "Could not read terms: {error}",
+      "combo": {
+        "label": "Combo term",
+        "description": "Combo term sets how far apart you can press the keys of a combo and still trigger it."
+      },
+      "tapping": {
+        "label": "Tapping term",
+        "description": "Tapping term is the time that separates a tap from a hold. This firmware stores the global value but uses its built-in default unless a Tap Dance has its own tapping term."
+      },
+      "flow": {
+        "label": "Flow tap term",
+        "description": "Flow tap treats tap-hold keys as taps during fast typing so home-row modifiers don’t trigger by accident. Set it to 0 to disable it."
+      },
+      "quick": {
+        "label": "Quick tap term",
+        "description": "Quick tap term sets how soon after a tap you can hold the same key to repeat the tap instead of activating its hold action. Set it to 0 to disable quick tap. It applies to Mod-Tap and Layer-Tap keys."
+      }
+    },
+    "pointer": {
+      "trackball": "Trackball settings",
+      "trackpad": "Trackpad settings",
+      "loading": "Reading pointing device settings",
+      "readError": "Could not read pointing device settings: {error}",
+      "autoMouseLayerEnabled": "Auto mouse layer",
+      "autoPrecisionEnabled": "Auto precision on mouse layer",
+      "timeout": "Auto mouse timeout ({unit})",
+      "timeoutError": "Enter a whole number between 0 and 65,535.",
+      "modesTitle": "Pointing modes",
+      "modeSettings": "Pointing mode settings",
+      "layer": "Auto activate on layer",
+      "dpi": "DPI",
+      "invertX": "Invert X axis",
+      "invertY": "Invert Y axis",
+      "directionalKeys": "Directional keycodes",
+      "pickerTitle": "{mode} · {direction}",
+      "directions": {
+        "left": "Left",
+        "right": "Right",
+        "up": "Up",
+        "down": "Down"
+      },
+      "modes": {
+        "normal": { "label": "Normal", "description": "Moves the mouse pointer." },
+        "precision": { "label": "Precision", "description": "Slows the mouse pointer for precise movement." },
+        "dragscroll": { "label": "Dragscroll", "description": "Scrolls horizontally and vertically instead of moving the pointer." },
+        "cursor": { "label": "Cursor", "description": "Sends an arrow key in the direction you move." },
+        "brightness": { "label": "Brightness", "description": "Changes the keyboard’s RGB brightness with vertical motion." },
+        "zoom": { "label": "Zoom", "description": "Sends Ctrl + Plus or Ctrl + Minus with vertical motion." },
+        "volume": { "label": "Volume", "description": "Changes the system volume with vertical motion." },
+        "tabSwitch": { "label": "Tab switch", "description": "Sends Ctrl + Tab or Ctrl + Shift + Tab with horizontal motion." },
+        "history": { "label": "History", "description": "Sends undo or redo with horizontal motion." },
+        "custom": { "label": "Custom {number}", "description": "Taps the assigned key in the direction you move." }
+      }
+    },
+    "backup": {
+      "title": "Configuration backup",
+      "compatibility": "Version 1 and 2 backups lack required keyboard identification. Export a new backup from the source keyboard.",
+      "export": "Export configuration",
+      "exporting": "Exporting…",
+      "import": "Import configuration",
+      "reading": "Reading configuration…",
+      "validating": "Validating configuration…",
+      "restoring": "Restoring: {section} ({completed}/{total})…",
+      "importProgress": "Import progress",
+      "exported": "Configuration exported.",
+      "exportError": "Could not export configuration: {error}",
+      "sizeLimit": "The configuration file is too large (limit: 1 MiB).",
+      "confirmTitle": "Overwrite keyboard configuration?",
+      "confirmMessage": "Importing {file} replaces the settings in the backup on this keyboard. Export your current configuration first if you want to keep it.",
+      "textSlotWarning": "This firmware does not support text slots; any saved text will be skipped.",
+      "confirmAction": "Import configuration",
+      "imported": "Configuration imported.",
+      "importedWithSkips": "Configuration imported. Skipped: {sections}.",
+      "skippedSection": "{section} ({detail})",
+      "importError": "Could not import configuration: {error}",
+      "restoreError": "Import stopped while restoring: {section}. Earlier changes may already be on the keyboard. {error}",
+      "sections": {
+        "keymap": "Keymap",
+        "textSlots": "Text slots",
+        "layerMetadata": "Layer metadata",
+        "encoders": "Encoders",
+        "macros": "Macros",
+        "combos": "Combos",
+        "tapDances": "Tap Dance",
+        "terms": "Terms and Argos preferences",
+        "pointer": "Pointing settings",
+        "globalRgb": "Global RGB",
+        "perLedRgb": "Per-LED RGB"
+      },
+      "skip": {
+        "unsupported": "not supported by this firmware",
+        "encoderIndices": "no matching encoder indices",
+        "encoderPlacement": "encoder placement differs",
+        "pointerType": "pointing device type differs",
+        "confirmHardware": "confirm the keyboard hardware",
+        "unknownHardware": "unknown hardware profile",
+        "ledCount": "LED count differs: backup {backup}, keyboard {keyboard}"
+      },
+      "errors": {
+        "matrixUnknown": "The keyboard matrix size is unknown.",
+        "macroWrite": "The macro buffer has an unfinished write. Save or reset macros before exporting.",
+        "invalidJson": "The file is not valid JSON.",
+        "invalidJsonObject": "The file must contain a JSON object.",
+        "invalidField": "Invalid configuration: {detail}",
+        "unsupportedVersion": "This backup version is unsupported.",
+        "backupV1": "Version 1 backups don’t include the pointing device side or keyboard layout. Export a new backup from the source keyboard.",
+        "backupV2": "Version 2 backups don’t include the vendor ID. Export a new backup from the source keyboard.",
+        "vendorMismatch": "The vendor ID does not match this keyboard.",
+        "productMismatch": "The product ID does not match this keyboard.",
+        "matrixMismatch": "The matrix dimensions do not match this keyboard.",
+        "handednessMismatch": "The pointing device side does not match this keyboard.",
+        "layoutMismatch": "The backup layout does not match this keyboard."
+      }
+    }
+  }
 }

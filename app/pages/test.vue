@@ -1,5 +1,12 @@
 <script setup lang="ts">
+import { Info, RotateCcw } from '@lucide/vue'
 import KbKeyboard from '~/components/kb/KbKeyboard.vue'
+import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
+import { Badge } from '~/components/ui/badge'
+import { Button } from '~/components/ui/button'
+import { Field, FieldGroup, FieldLabel } from '~/components/ui/field'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
+import { Switch } from '~/components/ui/switch'
 import { basicKeycode } from '~/lib/keycodes'
 import { layoutEncoderIndices } from '~/lib/keyboards'
 
@@ -34,6 +41,7 @@ for (let i = 0; i < 12; i++) {
 const { session, status, layout, simulator } = useKeyboard()
 const { layers, layerNames, loadLayer } = useKeymap()
 const { notify } = useNotify()
+const { t } = useI18n()
 const layer = ref(0)
 const visible = ref(false)
 const simulatedUnlock = ref(false)
@@ -56,10 +64,10 @@ const matrixActive = computed(() => !matrixError.value && Boolean(
 ))
 const pressed = computed(() => matrixActive.value ? matrixPressed.value : browserPressed.value)
 const matrixStatus = computed(() => {
-  if (!session.value?.info.matrix || matrixError.value || status.value !== 'connected') return 'Matrix unavailable'
-  if (matrixActive.value) return 'Matrix active'
-  if (simulator.value) return 'Matrix locked'
-  return 'Matrix locked or idle'
+  if (!session.value?.info.matrix || matrixError.value || status.value !== 'connected') return t('test.matrixUnavailable')
+  if (matrixActive.value) return t('test.matrixActive')
+  if (simulator.value) return t('test.matrixLocked')
+  return t('test.matrixIdle')
 })
 const highlights = computed(() => {
   const active = new Map<string, Highlight>()
@@ -97,7 +105,7 @@ watch([session, status, layer], ([current, connection, index], _, onCleanup) => 
   let cancelled = false
   onCleanup(() => { cancelled = true })
   void loadLayer(index).catch(error => {
-    if (!cancelled) notify.error(`Could not read keymap: ${error instanceof Error ? error.message : String(error)}`)
+    if (!cancelled) notify.error(t('test.readKeymapError', { error: error instanceof Error ? error.message : String(error) }))
   })
 }, { immediate: true })
 
@@ -125,7 +133,7 @@ watch([visible, session, status], ([shown, current, connection], _, onCleanup) =
       if (!active) return
       matrixPressed.value = new Set()
       matrixError.value = true
-      notify.error(`Could not read switch matrix: ${error instanceof Error ? error.message : String(error)}`)
+      notify.error(t('test.readMatrixError', { error: error instanceof Error ? error.message : String(error) }))
     }
   }
   void poll()
@@ -141,7 +149,7 @@ function browserUsage(event: KeyboardEvent) {
 function keydown(event: KeyboardEvent) {
   if (!visible.value || event.repeat || event.isComposing || event.defaultPrevented) return
   const node = event.target
-  if (node instanceof HTMLElement && node.closest('input, select, textarea, [contenteditable]:not([contenteditable="false"])')) return
+  if (node instanceof HTMLElement && node.closest('input, select, textarea, [role="switch"], [role="combobox"], [role="listbox"], [contenteditable]:not([contenteditable="false"])')) return
   const usage = browserUsage(event)
   if (usage === undefined || browserHeld.value.has(usage)) return
   browserHeld.value = new Set([...browserHeld.value, usage])
@@ -166,10 +174,9 @@ function visibility() {
   if (!visible.value) release()
 }
 
-function toggleUnlock(event: Event) {
+function toggleUnlock(unlocked: boolean) {
   const device = simulator.value
   if (!device) return
-  const unlocked = (event.currentTarget as HTMLInputElement).checked
   release()
   device.setSecureUnlocked(unlocked)
   simulatedUnlock.value = unlocked
@@ -210,33 +217,37 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="layout" class="space-y-3">
-    <h1 class="sr-only">Test keyboard</h1>
-    <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <div class="min-w-0 space-y-1 text-sm">
-        <p>
-          <span class="font-semibold">{{ matrixStatus }}.</span>
-          <span v-if="matrixActive"> VIA shows physical switches, including layer-hold (MO) keys.</span>
-          <span v-else> Browser events active. Pure layer-hold (MO) keys can’t be captured by the browser and are greyed out.</span>
-        </p>
-        <p class="text-pretty text-base-content/70">
-          Hold the two outermost top keys together: 3 white blinks = on, green = off.
-          Try pressing a key after unlocking.
-        </p>
-      </div>
-      <div class="flex flex-wrap items-center gap-3">
-        <label class="flex cursor-pointer items-center gap-2 text-sm">
-          <span>Layer</span>
-          <select v-model.number="layer" class="select select-sm min-w-28" :disabled="layerNames.length < 2">
-            <option v-for="(name, index) in layerNames" :key="index" :value="index">{{ index }} {{ name || `Layer ${index}` }}</option>
-          </select>
-        </label>
-        <label v-if="simulator" class="flex cursor-pointer items-center gap-2 text-sm">
-          <input type="checkbox" class="toggle toggle-sm toggle-primary" :checked="simulatedUnlock" @change="toggleUnlock">
-          Simulate unlock
-        </label>
-      </div>
-    </div>
+  <div v-if="layout" class="flex flex-col gap-4">
+    <h1 class="sr-only">{{ t('test.title') }}</h1>
+    <Alert role="note">
+      <Info aria-hidden="true" />
+      <AlertTitle><Badge :variant="matrixActive ? 'default' : 'secondary'">{{ matrixStatus }}</Badge></AlertTitle>
+      <AlertDescription class="flex flex-col gap-1 text-pretty">
+        <div>{{ matrixActive ? t('test.viaHint') : t('test.browserHint') }}</div>
+        <div>{{ t('test.unlockHint') }}</div>
+      </AlertDescription>
+    </Alert>
+    <FieldGroup class="flex-row flex-wrap items-center gap-x-4 gap-y-2">
+      <Field orientation="horizontal" class="w-auto gap-2" :data-disabled="layerNames.length < 2">
+        <FieldLabel id="test-layer-label" for="test-layer">{{ t('test.layer') }}</FieldLabel>
+        <Select :model-value="layer" :disabled="layerNames.length < 2" @update:model-value="typeof $event === 'number' && (layer = $event)">
+          <SelectTrigger id="test-layer" aria-labelledby="test-layer-label" size="sm" class="min-w-28 max-w-52">
+            <SelectValue>{{ layerNames[layer] ? `${layer} ${layerNames[layer]}` : t('keymap.layerNumber', { index: layer }) }}</SelectValue>
+          </SelectTrigger>
+          <SelectContent position="popper">
+            <SelectGroup>
+              <SelectItem v-for="(name, index) in layerNames" :key="index" :value="index">
+                {{ name ? `${index} ${name}` : t('keymap.layerNumber', { index }) }}
+              </SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </Field>
+      <Field v-if="simulator" orientation="horizontal" class="w-auto gap-2">
+        <Switch id="test-unlock" size="sm" :model-value="simulatedUnlock" @update:model-value="toggleUnlock" />
+        <FieldLabel for="test-unlock">{{ t('test.simulateUnlock') }}</FieldLabel>
+      </Field>
+    </FieldGroup>
     <div class="overflow-x-auto pb-2">
       <KbKeyboard
         class="test-board min-w-[30rem]" :layout="layout" :keycodes="keycodes" :layer-names="layerNames"
@@ -244,12 +255,12 @@ onBeforeUnmount(() => {
       />
     </div>
     <div class="flex flex-wrap items-center justify-center gap-3 text-sm">
-      <span v-if="canSimulate" class="text-base-content/70">Click a key to simulate a physical press.</span>
-      <span class="tabular-nums">{{ covered.size }} / {{ layout.keys.length }} switches tested</span>
-      <button type="button" class="btn btn-sm" @click="covered = new Set()">
-        <Icon name="lucide:rotate-ccw" class="size-4" aria-hidden="true" />
-        Reset
-      </button>
+      <span v-if="canSimulate" class="text-pretty text-muted-foreground">{{ t('test.simulatePressHint') }}</span>
+      <span class="tabular-nums">{{ t('test.switchesTested', { count: covered.size, total: layout.keys.length }) }}</span>
+      <Button type="button" variant="outline" size="sm" @click="covered = new Set()">
+        <RotateCcw data-icon="inline-start" aria-hidden="true" />
+        {{ t('test.reset') }}
+      </Button>
     </div>
   </div>
 </template>
@@ -257,11 +268,11 @@ onBeforeUnmount(() => {
 <style scoped>
 .test-board :deep(.kb-cap:disabled:not([data-highlight='muted'])) { opacity: 1; }
 .test-board :deep(.kb-cap[data-highlight='primary']) {
-  background: var(--color-primary);
-  color: var(--color-primary-content);
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
 .test-board :deep(.kb-cap[data-highlight='secondary']) {
-  background: color-mix(in oklab, var(--color-primary) 19%, var(--color-base-300));
-  border-color: color-mix(in oklab, var(--color-primary) 44%, var(--color-base-300));
+  background: color-mix(in oklab, var(--primary) 19%, var(--card));
+  border-color: color-mix(in oklab, var(--primary) 44%, var(--card));
 }
 </style>

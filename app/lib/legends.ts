@@ -1,4 +1,4 @@
-import { basicKeycode, decodeKeycode, hex, lookup, MOD } from './keycodes'
+import { basicKeycode, decodeKeycode, hex, keycodeDescription, lookup, MOD, type KeycodeTranslate } from './keycodes'
 import { TEXT_SLOT_COUNT, TEXT_SLOT_KEYCODE_BASE } from './protocol/textSlots'
 
 interface Characters {
@@ -72,12 +72,14 @@ export function textSlotPreview(text: string, limit = 8): string {
 
 export function keyLegend(
   code: number, language?: KeyboardLanguage, layerNames: readonly string[] = [], slotTexts?: ReadonlyMap<number, string>,
+  t?: KeycodeTranslate,
 ): KeyLegend {
   const slot = textSlotIndex(code)
   if (slot !== undefined) {
     const text = slotTexts?.get(slot)
     const id = `TS_${slot}`
-    return { label: text ? textSlotPreview(text) : `TS ${slot}`, title: text ? `${id} · ${text}` : id }
+    const description = t ? keycodeDescription(decodeKeycode(code), t) : undefined
+    return { label: text ? textSlotPreview(text) : `TS ${slot}`, title: [description, id, text].filter(Boolean).join(' · ') }
   }
   const decoded = decodeKeycode(code)
   const basic = basicKeycode(code)
@@ -106,12 +108,12 @@ export function keyLegend(
     case 'mod-tap': badge = modsBadge((code >> 8) & 0x1f); break
     case 'layer-tap': {
       const layer = (code >> 8) & 0xf
-      badge = layerNames[layer] || `Layer ${layer}`
+      badge = layerNames[layer] || (t ? t('keymap.layerNumber', { index: layer }) : `Layer ${layer}`)
       break
     }
     case 'layer': {
       const layer = code & 0x1f
-      label = layerNames[layer] || `Layer ${layer}`
+      label = layerNames[layer] || (t ? t('keymap.layerNumber', { index: layer }) : `Layer ${layer}`)
       secondary = `${decoded.text.slice(0, decoded.text.indexOf('('))} ${layer}`
       break
     }
@@ -132,7 +134,8 @@ export function keyLegend(
       break
   }
   const alternatives = [shift && `Shift: ${shift}`, chars?.altGr && `AltGr: ${chars.altGr}`, chars?.shiftAltGr && `Shift+AltGr: ${chars.shiftAltGr}`]
-  const title = [label || decoded.label, badge, ...alternatives, decoded.text].filter(Boolean).join(' · ')
+  const description = t ? keycodeDescription(decoded, t, label) : undefined
+  const title = [description ?? (label || decoded.label), !t && badge, ...alternatives, decoded.text].filter(Boolean).join(' · ')
   return { label, title, icon: icon && `lucide:${icon}`, shift, badge, secondary, short: shortLabels[code] }
 }
 

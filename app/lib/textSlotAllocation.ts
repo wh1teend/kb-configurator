@@ -2,10 +2,19 @@ import type { Layout } from './keyboards'
 import { layoutEncoderIndices } from './keyboards'
 import { textSlotIndex } from './legends'
 import type { LayerSnapshot } from './layerOps'
+import type { PointerCustomKeys } from './protocol/pointer'
 import type { KeyboardSession } from './protocol/session'
 import { TextSlotOutOfSpaceError } from './protocol/textSlots'
 
-export type TextSlotUsage = ReadonlyMap<number, readonly string[]>
+export type TextSlotLocation =
+  | { kind: 'key'; layer: number; layerName?: string; row: number; col: number }
+  | { kind: 'encoder'; layer: number; layerName?: string; encoder: number; direction: 'ccw' | 'cw' }
+  | { kind: 'comboResult'; index: number }
+  | { kind: 'comboTrigger'; index: number; trigger: number }
+  | { kind: 'tapDance'; index: number; action: 'tap' | 'hold' | 'doubleTap' | 'tapHold' }
+  | { kind: 'pointer'; mode: number; direction: keyof PointerCustomKeys }
+
+export type TextSlotUsage = ReadonlyMap<number, readonly TextSlotLocation[]>
 
 type KeymapHistoryEntry =
   | { before: number; after: number }
@@ -35,7 +44,7 @@ export function textSlotsInHistory(steps: Iterable<KeymapHistoryEntry>): Readonl
 }
 
 export class TextSlotsFull extends Error {
-  constructor(count: number, readonly usage: TextSlotUsage, readonly heldByHistory: boolean) {
+  constructor(readonly count: number, readonly usage: TextSlotUsage, readonly heldByHistory: boolean) {
     super(heldByHistory ? 'Undo or redo history is keeping text slots in use.' : `All ${count} text slots are in use`)
   }
 }
@@ -92,8 +101,8 @@ export async function readTextSlotUsage(
   names: readonly string[],
   isCurrent: () => boolean,
 ): Promise<TextSlotUsage> {
-  const usage = new Map<number, string[]>()
-  const record = (code: number, location: string) => {
+  const usage = new Map<number, TextSlotLocation[]>()
+  const record = (code: number, location: TextSlotLocation) => {
     const slot = textSlotIndex(code)
     if (slot === undefined) return
     const references = usage.get(slot)
@@ -109,38 +118,42 @@ export async function readTextSlotUsage(
     : Array.from({ length: encoderCount }, (_, index) => index)
   for (let layer = 0; layer < info.layerCount; layer++) {
     checkConnection()
-    const label = names[layer] ? `Layer ${layer} (${names[layer]})` : `Layer ${layer} (hidden)`
+    const layerName = names[layer] || undefined
     const keys = await via.getLayer(layer, matrix.rows, matrix.cols)
     for (const [index, code] of keys.entries()) {
-      if (textSlotIndex(code) !== undefined) record(code, `${label}, key ${Math.floor(index / matrix.cols)},${index % matrix.cols}`)
+      if (textSlotIndex(code) !== undefined) record(code, { kind: 'key', layer, layerName, row: Math.floor(index / matrix.cols), col: index % matrix.cols })
     }
     for (const encoder of encoderIndices) {
-      record(await via.getEncoder(layer, encoder, false), `${label}, encoder ${encoder} CCW`)
-      record(await via.getEncoder(layer, encoder, true), `${label}, encoder ${encoder} CW`)
+      record(await via.getEncoder(layer, encoder, false), { kind: 'encoder', layer, layerName, encoder, direction: 'ccw' })
+      record(await via.getEncoder(layer, encoder, true), { kind: 'encoder', layer, layerName, encoder, direction: 'cw' })
     }
   }
   if (argos && info.argos) {
     for (let index = 0; index < info.argos.comboCount; index++) {
       checkConnection()
       const { result, keys } = await argos.getCombo(index)
-      record(result, `Combo ${index}, result`)
-      keys.forEach((code, i) => record(code, `Combo ${index}, trigger ${i + 1}`))
+      record(result, { kind: 'comboResult', index })
+      keys.forEach((code, i) => record(code, { kind: 'comboTrigger', index, trigger: i + 1 }))
     }
     // The Key Actions editor stores its actions in Argos tap dance records.
     for (let index = 0; index < info.argos.tapDanceCount; index++) {
       checkConnection()
       const action = await argos.getTapDance(index)
-      record(action.onTap, `Tap Dance ${index}, tap`)
-      record(action.onHold, `Tap Dance ${index}, hold`)
-      record(action.onDoubleTap, `Tap Dance ${index}, double tap`)
-      record(action.onTapHold, `Tap Dance ${index}, tap and hold`)
+      record(action.onTap, { kind: 'tapDance', index, action: 'tap' })
+      record(action.onHold, { kind: 'tapDance', index, action: 'hold' })
+      record(action.onDoubleTap, { kind: 'tapDance', index, action: 'doubleTap' })
+      record(action.onTapHold, { kind: 'tapDance', index, action: 'tapHold' })
     }
   }
   if (pointer) {
     for (let mode = 9; mode <= 13; mode++) {
       checkConnection()
       const { customKeys } = await pointer.getModeInfo(mode)
-      for (const [direction, code] of Object.entries(customKeys ?? {})) record(code, `Pointer mode ${mode}, ${direction}`)
+      if (customKeys) {
+        for (const direction of ['left', 'right', 'up', 'down'] as const) {
+          record(customKeys[direction], { kind: 'pointer', mode, direction })
+        }
+      }
     }
   }
   checkConnection()

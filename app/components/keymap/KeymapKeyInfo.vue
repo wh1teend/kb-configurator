@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { Button } from '~/components/ui/button'
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '~/components/ui/card'
+import { cn } from '~/lib/utils'
 import { basicKeycode, decodeKeycode, lookup } from '~/lib/keycodes'
 import { layerOfKeycode } from '~/lib/layerOps'
 import { keyLegend, textSlotIndex, textSlotPreview } from '~/lib/legends'
@@ -10,6 +13,7 @@ const props = defineProps<{ code: number; slot: string; layer: number; disabled:
 const emit = defineEmits<{ pick: [code: number] }>()
 const { session, status } = useKeyboard()
 const { layerNames } = useKeymap()
+const { t } = useI18n()
 const { language } = useKeyboardLanguage()
 const { cache: textSlots } = useTextSlots()
 const heading = useId()
@@ -25,67 +29,65 @@ const removeMods = computed(() => decoded.value.kind === 'mods' ? basicKeycode(p
 const canEditDance = computed(() => tapDance.value !== undefined && tapDance.value < (session.value?.info.argos?.tapDanceCount ?? 0))
 
 function keyName(code: number): string {
-  if (code === 0) return 'None'
-  if (code === 1) return 'Transparent'
+  if (code === 0) return t('common.none')
+  if (code === 1) return t('keymap.transparent')
   const slot = textSlotIndex(code)
-  if (slot !== undefined) return `Text slot ${slot}`
+  if (slot !== undefined) return t('keymap.textSlotNumber', { index: slot })
   const kind = decodeKeycode(code).kind
-  if (kind === 'tap-dance') return `Tap Dance ${code & 0xff}`
-  if (kind === 'macro' || lookup(code)?.group === 'macro') return `Macro ${code & 0x7f}`
-  const { label, badge, secondary } = keyLegend(code, language.value, layerNames.value)
-  const hold = badge?.replace('.', ' ') || 'None'
+  if (kind === 'tap-dance') return t('keymap.tapDanceNumber', { index: code & 0xff })
+  if (kind === 'macro' || lookup(code)?.group === 'macro') return t('keymap.macroNumber', { index: code & 0x7f })
+  const { label, badge, secondary } = keyLegend(code, language.value, layerNames.value, undefined, t)
+  const hold = badge?.replace('.', ' ') || t('common.none')
   if (kind === 'mod-tap' || kind === 'layer-tap') {
-    const type = kind === 'mod-tap' ? 'Mod-Tap' : 'Layer-Tap'
-    return `${type}: ${hold} / ${label || 'None'}`
+    return t(kind === 'mod-tap' ? 'keymap.modTap' : 'keymap.layerTap', { hold, tap: label || t('common.none') })
   }
   if (kind === 'mods' && badge) return `${hold} + ${label}`
   if (kind === 'layer') return secondary ?? label
-  if (kind === 'one-shot-mod') return `One-shot: ${hold}`
+  if (kind === 'one-shot-mod') return t('keymap.oneShot', { hold })
   return label
 }
 
 function macroPreview(actions: MacroAction[]) {
   const labels = actions.slice(0, 3).map((step) => {
-    if (step.kind === 'text') return `“${textSlotPreview(step.text, 32)}”`
-    if (step.kind === 'delay') return `${step.ms} ms delay`
-    if (step.kind === 'raw') return 'Raw bytes'
-    const verb = { tap: 'Tap', down: 'Press', up: 'Release' }[step.kind]
-    return `${verb} ${keyName(step.keycode)}`
+    if (step.kind === 'text') return t('keymap.macroText', { text: textSlotPreview(step.text, 32) })
+    if (step.kind === 'delay') return t('keymap.macroDelay', { ms: step.ms })
+    if (step.kind === 'raw') return t('keymap.macroRaw')
+    return t(`keymap.macroSteps.${step.kind}`, { key: keyName(step.keycode) })
   })
-  return labels.length ? labels.join(' · ') + (actions.length > labels.length ? ' …' : '') : 'Empty'
+  return labels.length ? labels.join(' · ') + (actions.length > labels.length ? ' …' : '') : t('keymap.empty')
 }
 
 const details = computed<{ label: string; value: string }[]>(() => {
   const dance = tapDanceData.value
   if (tapDance.value !== undefined) {
     return dance ? [
-      { label: 'Single tap', value: keyName(dance.onTap) },
-      { label: 'Hold', value: keyName(dance.onHold) },
-      { label: 'Double tap', value: keyName(dance.onDoubleTap) },
-      { label: 'Tap and hold', value: keyName(dance.onTapHold) },
-    ] : [{ label: 'Actions', value: readProblem.value || 'Reading…' }]
+      { label: 'actions.gesture.onTap', value: keyName(dance.onTap) },
+      { label: 'actions.gesture.onHold', value: keyName(dance.onHold) },
+      { label: 'actions.gesture.onDoubleTap', value: keyName(dance.onDoubleTap) },
+      { label: 'actions.gesture.onTapHold', value: keyName(dance.onTapHold) },
+    ] : [{ label: 'keymap.actionsLabel', value: t(readProblem.value || 'keymap.readingValue') }]
   }
   if (textSlot.value !== undefined) {
     const slots = textSlots.value
     const text = slots?.texts.get(textSlot.value)
-    const value = !slots || (slots.info && textSlot.value >= slots.info.slotCount) ? 'Unavailable on this keyboard'
-      : text !== undefined ? (text || 'Empty') : slots.error ? 'Could not read the text slot' : 'Reading…'
-    return [{ label: 'Text', value }]
+    const value = !slots || (slots.info && textSlot.value >= slots.info.slotCount) ? t('keymap.unavailable')
+      : text !== undefined ? (text || t('keymap.empty')) : t(slots.error ? 'keymap.textSlotReadError' : 'keymap.readingValue')
+    return [{ label: 'keymap.textLabel', value }]
   }
   if (macro.value !== undefined) {
-    return [{ label: 'Macro', value: macroActions.value ? macroPreview(macroActions.value) : readProblem.value || 'Loading…' }]
+    return [{ label: 'keymap.macroLabel', value: macroActions.value ? macroPreview(macroActions.value) : t(readProblem.value || 'keymap.loading') }]
   }
   const { code } = props
   const { kind } = decoded.value
   const target = layerOfKeycode(code)
-  const layer = target === undefined ? '' : layerNames.value[target] || `Layer ${target}`
+  const layer = target === undefined ? '' : layerNames.value[target] || t('keymap.layerNumber', { index: target })
   if (kind === 'mod-tap' || kind === 'layer-tap') {
     return [
-      { label: 'Tap', value: keyName(basicKeycode(code) ?? 0) },
-      { label: 'Hold', value: layer || keyLegend(code, language.value).badge?.replace('.', ' ') || 'None' },
+      { label: 'keymap.tapLabel', value: keyName(basicKeycode(code) ?? 0) },
+      { label: 'actions.gesture.onHold', value: layer || keyLegend(code, language.value).badge?.replace('.', ' ') || t('common.none') },
     ]
   }
-  return layer ? [{ label: 'Layer', value: layer }] : []
+  return layer ? [{ label: 'keymap.layerLabel', value: layer }] : []
 })
 
 watch([session, status, tapDance, macro], async ([device, connection, danceIndex, macroIndex], _, onCleanup) => {
@@ -96,13 +98,13 @@ watch([session, status, tapDance, macro], async ([device, connection, danceIndex
   readProblem.value = ''
   if (danceIndex === undefined && macroIndex === undefined) return
   if (!device || connection !== 'connected') {
-    readProblem.value = 'Keyboard unavailable'
+    readProblem.value = 'keymap.keyboardUnavailable'
     return
   }
   try {
     if (danceIndex !== undefined) {
       if (!device.argos || danceIndex >= (device.info.argos?.tapDanceCount ?? 0)) {
-        readProblem.value = 'Unavailable on this keyboard'
+        readProblem.value = 'keymap.unavailable'
         return
       }
       const dance = await device.argos.getTapDance(danceIndex)
@@ -110,40 +112,53 @@ watch([session, status, tapDance, macro], async ([device, connection, danceIndex
     } else if (macroIndex !== undefined) {
       const stored = await readStoredMacros(device)
       if (!active) return
-      if (macroIndex >= stored.macros.length) readProblem.value = 'Unavailable on this keyboard'
-      else if (stored.interrupted) readProblem.value = 'The last macro write was interrupted'
+      if (macroIndex >= stored.macros.length) readProblem.value = 'keymap.unavailable'
+      else if (stored.interrupted) readProblem.value = 'keymap.macroInterrupted'
       else macroActions.value = stored.macros[macroIndex]
     }
   } catch {
-    if (active) readProblem.value = danceIndex === undefined ? 'Could not read the macro' : 'Could not read the tap dance'
+    if (active) readProblem.value = danceIndex === undefined ? 'keymap.macroReadError' : 'actions.readError'
   }
 }, { immediate: true })
 </script>
 
 <template>
-  <section data-key-inspector :aria-labelledby="heading" class="grid rounded-box bg-base-300" :class="tapDance === undefined ? 'gap-2 p-3' : 'gap-1 p-2.5'">
-    <h2 :id="heading" class="text-base leading-5 font-bold text-balance wrap-anywhere" aria-live="polite">Key: {{ keyName(code) }}</h2>
-    <dl v-if="details.length" class="grid gap-0.5 text-sm leading-4 text-base-content/85" aria-live="polite">
-      <div v-for="{ label, value } in details" :key="label">
-        <dt class="inline">{{ label }}:</dt>
-        <dd
-          :dir="label === 'Text' ? 'auto' : undefined" class="wrap-anywhere"
-          :class="label === 'Text' ? 'max-h-20 overflow-auto whitespace-pre-wrap' : 'ml-1 inline'"
-        >{{ value }}</dd>
-      </div>
-    </dl>
-    <div class="grid" :class="tapDance === undefined ? 'gap-2' : 'gap-1'">
+  <Card role="region" size="sm" data-key-inspector :aria-labelledby="heading" class="gap-2">
+    <CardHeader class="px-3">
+      <CardTitle :id="heading" role="heading" aria-level="2" class="text-balance wrap-anywhere" aria-live="polite">
+        {{ t('keymap.keyTitle', { name: keyName(code) }) }}
+      </CardTitle>
+    </CardHeader>
+    <CardContent v-if="details.length" class="px-3">
+      <dl class="flex flex-col gap-1 text-xs text-muted-foreground" aria-live="polite">
+        <div v-for="{ label, value } in details" :key="label">
+          <dt class="inline">{{ t('keymap.detailLabel', { label: t(label) }) }}</dt>
+          <dd
+            :dir="label === 'keymap.textLabel' ? 'auto' : undefined"
+            :class="cn('wrap-anywhere', label === 'keymap.textLabel' ? 'max-h-20 overflow-auto whitespace-pre-wrap' : 'ml-1 inline')"
+          >{{ value }}</dd>
+        </div>
+      </dl>
+    </CardContent>
+    <CardFooter class="grid gap-1 px-3">
       <slot v-if="textSlot !== undefined" name="text" :slot="textSlot" />
-      <button v-if="removeMods !== undefined" type="button" class="btn btn-sm bg-base-content/10 hover:bg-base-content/15" :disabled="disabled" @click="emit('pick', removeMods)">Remove mods</button>
-      <button type="button" class="btn btn-sm bg-base-content/10 hover:bg-base-content/15" :class="{ 'h-7': tapDance !== undefined }" :disabled="disabled || code === 1" @click="emit('pick', 1)">Make transparent</button>
-      <button type="button" class="btn btn-sm bg-base-content/10 hover:bg-base-content/15 hover:text-error" :class="{ 'h-7': tapDance !== undefined }" :disabled="disabled || code === 0" @click="emit('pick', 0)">Delete key</button>
-      <NuxtLink
-        v-if="canEditDance" class="link link-primary rounded-field py-0.5 text-center text-xs leading-5 font-semibold"
-        :class="{ 'pointer-events-none opacity-60': disabled }" :aria-disabled="disabled || undefined"
-        :to="{ path: '/key-actions', query: { layer, key: slot, dance: tapDance } }" @click="disabled && $event.preventDefault()"
-      >
-        Edit tap dance
-      </NuxtLink>
-    </div>
-  </section>
+      <Button v-if="removeMods !== undefined" type="button" size="sm" variant="secondary" :disabled="disabled" @click="emit('pick', removeMods)">
+        {{ t('keymap.removeMods') }}
+      </Button>
+      <Button type="button" size="sm" variant="secondary" :disabled="disabled || code === 1" @click="emit('pick', 1)">
+        {{ t('keymap.makeTransparent') }}
+      </Button>
+      <Button type="button" size="sm" variant="destructive" :disabled="disabled || code === 0" @click="emit('pick', 0)">
+        {{ t('keymap.deleteKey') }}
+      </Button>
+      <Button v-if="canEditDance" as-child size="sm" variant="link">
+        <NuxtLink
+          :class="cn(disabled && 'pointer-events-none opacity-60')" :aria-disabled="disabled || undefined"
+          :to="{ path: '/key-actions', query: { layer, key: slot, dance: tapDance } }" @click="disabled && $event.preventDefault()"
+        >
+          {{ t('keymap.editTapDance') }}
+        </NuxtLink>
+      </Button>
+    </CardFooter>
+  </Card>
 </template>
