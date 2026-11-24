@@ -118,10 +118,10 @@ async function run(action: () => Promise<void>, reopening = false) {
                 </Field>
                 <AppHalfHardwareControls v-model="hardware" :board="model" :disabled="opening" />
                 <FieldLabel for="example-argos">
-                  <Field orientation="horizontal" :data-disabled="opening || undefined">
+                  <Field orientation="horizontal" class="items-center" :data-disabled="opening || undefined">
                     <FieldContent>
                       <FieldTitle>{{ t('connect.argos') }}</FieldTitle>
-                      <FieldDescription>{{ t('connect.argosHint') }}</FieldDescription>
+                      <FieldDescription class="truncate">{{ t('connect.argosHint') }}</FieldDescription>
                     </FieldContent>
                     <Switch id="example-argos" v-model="argos" :disabled="opening" />
                   </Field>
