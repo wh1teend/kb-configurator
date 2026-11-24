@@ -2,6 +2,7 @@ import type { HidDeviceLike } from '~/lib/hid/types'
 import { BASTARDKB_VENDOR_ID, getGrantedKeyboards, requestKeyboard } from '~/lib/hid/webhid'
 import { openSession, type KeyboardSession } from '~/lib/protocol/session'
 import { createSimulatedDevice, type SimulatedDevice } from '~/lib/sim/device'
+import type { SimulatedBkboot } from '~/lib/sim/bkboot'
 import { definitionKey } from '~/lib/customDefinitions'
 import { pointingConstraint, resolveHardware } from '~/lib/connectedHardware'
 import {
@@ -10,6 +11,13 @@ import {
 } from '~/lib/keyboards'
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'desynced' | 'error'
+
+export interface UpdaterTarget {
+  simulated?: SimulatedBkboot
+  enter(): Promise<void>
+  findKeyboard(): Promise<HidDeviceLike | undefined>
+  attach(device: HidDeviceLike): Promise<boolean>
+}
 
 // One keyboard per tab: module-level state shared by every page.
 const session = shallowRef<KeyboardSession | null>(null)
@@ -201,6 +209,40 @@ export function useKeyboard() {
     simulator: shallowReadonly(simulator),
     webHidAvailable: import.meta.client && 'hid' in navigator,
 
+    /** Preserve the target and demo state across the keyboard's USB disconnect. */
+    updaterTarget(): UpdaterTarget | undefined {
+      const original = device
+      const current = session.value
+      const simulated = simulator.value?.updater
+      const demoHardware = demo.value ? hardware.value : undefined
+      if (!original || !current?.info.bkboot || status.value !== 'connected') return
+      let otherKeyboards: HidDeviceLike[] = []
+      return {
+        simulated,
+        async enter() {
+          if (!simulated) otherKeyboards = (await getGrantedKeyboards()).filter(dev => dev !== original)
+          if (session.value !== current || status.value !== 'connected') throw new Error('Keyboard connection changed')
+          await current.via.rebootToUpdater()
+          if (session.value === current) await detach()
+        },
+        async findKeyboard() {
+          if (simulated) return simulated.active ? undefined : original
+          const candidates = (await getGrantedKeyboards()).filter(dev =>
+            dev.vendorId === original.vendorId && dev.productId === original.productId && !otherKeyboards.includes(dev),
+          )
+          return candidates.find(dev => dev === original) ?? (candidates.length === 1 ? candidates[0] : undefined)
+        },
+        async attach(dev: HidDeviceLike) {
+          await attachDevice(dev, demoHardware)
+          return status.value === 'connected'
+        },
+      }
+    },
+    async attachGranted(dev: HidDeviceLike) {
+      await attachDevice(dev)
+      return status.value === 'connected'
+    },
+
     /** Closes and reopens the current device; the only way out of `desynced`. */
     async recover() {
       const dev = device
@@ -223,7 +265,8 @@ export function useKeyboard() {
     /** Offline mode against the in-memory firmware simulator. */
     async connectDemo(model: ModelId, hardware: HardwareConfig, options: { argos?: boolean } = {}) {
       const config = normalizeHardware(model, hardware)
-      await attachDevice(createSimulatedDevice({ model, hardware: config, argos: options.argos ?? true }), config)
+      const argos = options.argos ?? true
+      await attachDevice(createSimulatedDevice({ model, hardware: config, argos, bkboot: argos }), config)
     },
     disconnect: detach,
   }

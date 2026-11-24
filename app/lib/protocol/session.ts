@@ -17,6 +17,7 @@ export interface KeyboardSessionInfo {
   productId: number
   viaProtocolVersion: number
   layerCount: number
+  bkboot: boolean
   /** Known board wiring, selected only when both USB IDs match. */
   profile?: CharybdisProfile
   matrix?: { rows: number; cols: number }
@@ -81,6 +82,7 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
       productId: device.productId,
       viaProtocolVersion,
       layerCount,
+      bkboot: knownVendor && (await probe(() => via.supportsBkboot())) === true,
       encoders: encoderCount !== 0,
       encoderCount,
       profile,

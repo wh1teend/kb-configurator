@@ -1,6 +1,9 @@
 import type { HidTransport } from '../hid/transport'
 import { exchange, uint, word } from './bytes'
 
+export const BKBOOT_VIA_VALUE = 0x80
+export const BKBOOT_VIA_CAPABILITY = [0x42, 0x4b, 0x42, 1] as const
+
 /** RGB matrix color is a pair of QMK hue and saturation bytes. */
 export interface ViaRgbColor { hue: number; saturation: number }
 
@@ -16,6 +19,15 @@ export class ViaClient {
 
   async getLayerCount(): Promise<number> {
     return (await this.call(1, 0x11)).getUint8(1)
+  }
+
+  async supportsBkboot(): Promise<boolean> {
+    const reply = await this.call(3, 0x08, 0, BKBOOT_VIA_VALUE)
+    return BKBOOT_VIA_CAPABILITY.every((byte, i) => reply.getUint8(3 + i) === byte)
+  }
+
+  async rebootToUpdater(): Promise<void> {
+    await this.call(4, 0x07, 0, BKBOOT_VIA_VALUE, 1)
   }
 
   /** Read switch state by matrix position. An all-up matrix and a locked matrix look identical. */

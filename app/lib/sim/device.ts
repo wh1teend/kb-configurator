@@ -5,6 +5,8 @@ import { charybdisProfile, type BastardKbProductId } from '../protocol/profiles'
 import { uint } from '../protocol/bytes'
 import { HostOs } from '../protocol/osProfile'
 import { TEXT_SLOT_COUNT, TEXT_SLOT_KEYCODE_BASE } from '../protocol/textSlots'
+import { BKBOOT_VIA_CAPABILITY, BKBOOT_VIA_VALUE } from '../protocol/via'
+import { createSimulatedBkboot, type SimulatedBkboot } from './bkboot'
 import miniKeymap from './defaults/charybdis_3x6.json'
 import nanoKeymap from './defaults/charybdis_3x5.json'
 import vendorDefaults from './defaults/vendor.json'
@@ -39,10 +41,13 @@ export type SimulatedDeviceOptions = (
   detectedOs?: HostOs
   /** Upgrade an enabled layer metadata extension to v4 events. */
   layerEvents?: boolean
+  /** Emulate the separate signed-updater USB device. */
+  bkboot?: boolean
 }
 
 /** An in-memory Raw HID keyboard with controls for the next reply. */
 export interface SimulatedDevice extends HidDeviceLike {
+  readonly updater?: SimulatedBkboot
   dropNextReply(): void
   delayNextReply(ms: number): void
   emitUnsolicited(bytes: ArrayLike<number>): void
@@ -97,6 +102,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const hardware = model && options.hardware ? normalizeHardware(model, options.hardware) : undefined
   const id = hardware && model ? compositionDefaults(model.id, hardware) : board.id
   const handedness = hardware ? (hardware.left.pointer !== 'none' ? 'left' : 'right') : variant!.handedness
+  const updater = options.bkboot ? createSimulatedBkboot(`demo/${id}:sim`, handedness) : undefined
   const pointingType = pointingTypes[hardware ? hardware[handedness].pointer : variant!.pointing]
   const profile = charybdisProfile(productId, productId === 0x1837 && pointingType !== 1 ? 3 : pointingType)
   const compiled = defaults[id]
@@ -215,6 +221,12 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
       case 0x08:
       case 0x09:
         if (data[1] === 0) {
+          if (updater && data[2] === BKBOOT_VIA_VALUE) {
+            if (cmd === 0x08) data.set(BKBOOT_VIA_CAPABILITY, 3)
+            else if (cmd === 0x07 && data[3] === 1) updater.enter()
+            else return false
+            return true
+          }
           return (textSlots?.command(data) || layerMeta?.command(data) || tapHold?.(data) || osProfiles?.(data)) ?? false
         }
         if (data[1] !== 3 || !ledCount) return false
@@ -421,7 +433,9 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
     vendorId: BASTARDKB_VENDOR_ID,
     productId,
     productName: `${board.label} · Demo`,
+    updater,
     async open() {
+      if (updater?.active) throw new Error('Simulated keyboard is in updater mode')
       if (opened) return
       opened = true
       generation++
@@ -461,6 +475,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
     },
     async sendReport(reportId, source) {
       if (!opened) throw new Error('Simulated HID device is closed')
+      if (updater?.active) throw new Error('Simulated keyboard is in updater mode')
       if (reportId !== 0 || source.byteLength !== REPORT_SIZE) throw new RangeError('Expected a 32-byte Raw HID report with ID 0')
       const report = ArrayBuffer.isView(source)
         ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength).slice()
