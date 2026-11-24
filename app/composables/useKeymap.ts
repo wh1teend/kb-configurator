@@ -5,7 +5,7 @@
 import { definitionKey } from '~/lib/customDefinitions'
 import { EditHistory } from '~/lib/history'
 import { layoutEncoderIndices, type Layout } from '~/lib/keyboards'
-import { planAddLayer, planDeleteLayer, type AddLayerPlan, type DeleteLayerPlan, type LayerSnapshot } from '~/lib/layerOps'
+import { planAddLayer, planDeleteLayer, planKeyDrop, type AddLayerPlan, type DeleteLayerPlan, type LayerSnapshot } from '~/lib/layerOps'
 import type { ArgosComboDefinition, ArgosLed } from '~/lib/protocol/argos'
 import { HidUnsupportedError } from '~/lib/protocol/bytes'
 import { LAYER_NAME_MAX_BYTES } from '~/lib/protocol/layerMeta'
@@ -335,6 +335,18 @@ export function useKeymap() {
     if (await replaceLayer(s, target, before, after)) edits?.record({ layer: target, id: null, before, after })
   }
 
+  async function swapKeys(layer: number, from: string, to: string, copy = false) {
+    const s = ensureSession()
+    const edits = history.value
+    const { cols } = matrix()
+    const before = await readLayer(s, layer)
+    const after = planKeyDrop(before, cols, from, to, copy)
+    if (!after) return false
+    if (!await replaceLayer(s, layer, before, after)) return false
+    edits?.record({ layer, id: null, before, after })
+    return true
+  }
+
   async function replayEdit(direction: 'undo' | 'redo') {
     const s = ensureSession()
     const step = await history.value?.replay(direction, async edit => {
@@ -548,6 +560,7 @@ export function useKeymap() {
     clearEditHistory,
     assignWithHistory,
     copyWithHistory,
+    swapKeys,
     replayEdit,
   }
 }

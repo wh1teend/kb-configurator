@@ -10,6 +10,52 @@ export interface LayerSnapshot {
   encoders: ReadonlyMap<number, { ccw: number; cw: number }>
 }
 
+type KeyPosition =
+  | { matrixIndex: number }
+  | { encoder: number; direction: 'cw' | 'ccw' }
+
+function keyPosition(id: string, cols: number): KeyPosition | undefined {
+  const encoder = /^enc:(\d+):(cw|ccw)$/.exec(id)
+  if (encoder) return { encoder: Number(encoder[1]), direction: encoder[2] === 'cw' ? 'cw' : 'ccw' }
+  const key = /^(\d+),(\d+)$/.exec(id)
+  if (!key) return
+  const col = Number(key[2])
+  if (col < cols) return { matrixIndex: Number(key[1]) * cols + col }
+}
+
+/** Plan a board-to-board drop without modifying the original layer or unrelated slots. */
+export function planKeyDrop(before: LayerSnapshot, cols: number, from: string, to: string, copy: boolean): LayerSnapshot | undefined {
+  if (from === to) return
+  const source = keyPosition(from, cols)
+  const target = keyPosition(to, cols)
+  if (!source || !target) return
+
+  function read(position: KeyPosition) {
+    return 'matrixIndex' in position
+      ? before.keys[position.matrixIndex]
+      : before.encoders.get(position.encoder)?.[position.direction]
+  }
+  const sourceCode = read(source)
+  const targetCode = read(target)
+  if (sourceCode === undefined || targetCode === undefined || sourceCode === targetCode) return
+
+  let keys: Uint16Array | undefined
+  let encoders: Map<number, { ccw: number; cw: number }> | undefined
+  function write(position: KeyPosition, code: number) {
+    if ('matrixIndex' in position) {
+      keys ??= before.keys.slice()
+      keys[position.matrixIndex] = code
+    } else {
+      encoders ??= new Map(before.encoders)
+      const codes = encoders.get(position.encoder)!
+      encoders.set(position.encoder, { ...codes, [position.direction]: code })
+    }
+  }
+  write(target, sourceCode)
+  if (!copy) write(source, targetCode)
+  return { keys: keys ?? before.keys, encoders: encoders ?? before.encoders }
+}
+
 type PointerLayerSettings = Pick<PointerModeInfo, 'activateOnLayer' | 'customKeys'>
 type Change<T> = { index: number; before: T; after: T }
 type LedChange = Change<ArgosLed> & { layer: number }

@@ -16,6 +16,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   select: [id: string]; blank: []; rename: [index: number, name: string]; add: []; delete: [index: number]
   assign: [id: string, code: number]
+  rearrange: [from: string, to: string, copy: boolean]
 }>()
 const layer = defineModel<number>({ required: true })
 const { session, layout, status } = useKeyboard()
@@ -59,6 +60,7 @@ watch([session, layout, layer, status], async ([current, board, index, connectio
         :layer-names="layerNames" :selected="selected" :disabled="disabledSlots" :highlights="highlights"
         :accept-keycode-drop="acceptKeycodeDrop && !lock"
         @select="emit('select', $event)" @blank="emit('blank')" @assign="(id, code) => emit('assign', id, code)"
+        @rearrange="(from, to, copy) => emit('rearrange', from, to, copy)"
       >
         <template v-if="$slots.inspector" #inspector><slot name="inspector" /></template>
       </KbKeyboard>

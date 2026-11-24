@@ -50,7 +50,7 @@ watch([tab, tabViewport], () => {
 
 const { session, layout, status, definition } = useKeyboard()
 const {
-  layers, layerNames, assignWithHistory, copyWithHistory, replayEdit, canUndo, canRedo,
+  layers, layerNames, assignWithHistory, copyWithHistory, swapKeys, replayEdit, canUndo, canRedo,
   pinnedTextSlots, clearEditHistory,
   renameLayer, prepareAddLayer, prepareDeleteLayer, addLayer, deleteLayer, layerMetadata, loadLayer,
 } = useKeymap()
@@ -158,6 +158,25 @@ function dropKeycode(id: string, code: number) {
   if (locked.value || tab.value !== 'keys' || codeAt(id, layer.value) === undefined) return
   selected.value = id
   return assignKey(id, code, true)
+}
+
+async function dropBoardKey(from: string, to: string, copy: boolean) {
+  if (locked.value || tab.value !== 'keys' || from === to) return
+  const index = layer.value
+  const fromCode = codeAt(from, index)
+  const toCode = codeAt(to, index)
+  if (fromCode === undefined || toCode === undefined) return
+  selected.value = to
+  if (fromCode === toCode) return
+
+  busy.value = true
+  try {
+    if (await swapKeys(index, from, to, copy) && textSlotIndex(fromCode) !== textSlotIndex(toCode)) textRevision.value++
+  } catch (error) {
+    reportError(t(copy ? 'keymap.keyCopyError' : 'keymap.keySwapError'), error)
+  } finally {
+    busy.value = false
+  }
 }
 
 async function assignKey(id: string, code: number, recent: boolean) {
@@ -479,7 +498,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
       v-model="layer" :selected="boardSelection" :busy="locked" :pointer-dpi="trackball?.normalDpi"
       :pointer-editor="tab === 'keys'" :accept-keycode-drop="tab === 'keys' && !!data"
       :highlights="tab === 'combos' ? combosPanel?.triggerHighlights : undefined" :disabled-slots="boardDisabledSlots"
-      @select="selectKey" @assign="dropKeycode" @blank="deselect" @rename="rename" @add="startAdd" @delete="removeLayer"
+      @select="selectKey" @assign="dropKeycode" @rearrange="dropBoardKey"
+      @blank="deselect" @rename="rename" @add="startAdd" @delete="removeLayer"
     >
       <template #inspector>
         <KeymapKeyInfo v-if="tab === 'keys' && selected && current !== undefined" :code="current" :slot="selected" :layer="layer" :disabled="pickerDisabled" @pick="pick">

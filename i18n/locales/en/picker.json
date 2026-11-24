@@ -73,6 +73,7 @@
     },
     "physical": {
       "title": "Physical keyboard",
+      "dragHint": "Drag a key onto another to swap them; hold Alt (⌥) while dropping to copy.",
       "key": "Key {id}",
       "encoderPress": "Encoder press {id}",
       "encoderRotationOnly": "Encoder {index} (rotation only)",

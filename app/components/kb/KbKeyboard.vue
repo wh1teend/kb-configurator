@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { MousePointer2, RotateCcw, RotateCw } from '@lucide/vue'
 import KbLegendIcon from './KbLegendIcon.vue'
-import { keycodeDragType, readDraggedKeycode } from './keycodeDrag'
+import { boardKeyDragType, keycodeDragType, readDraggedKeycode, startBoardKeyDrag } from './keycodeDrag'
 import { layerOfKeycode } from '~/lib/layerOps'
 import { keyLegend, textSlotIndex } from '~/lib/legends'
 import { layoutKeyCenter, type Layout } from '~/lib/keyboards'
@@ -21,9 +21,22 @@ const props = defineProps<{
   acceptKeycodeDrop?: boolean
   flashPressed?: boolean
 }>()
-const emit = defineEmits<{ select: [id: string]; blank: []; assign: [id: string, code: number] }>()
-const dropTarget = ref<string>()
-watch([() => props.acceptKeycodeDrop, () => props.activeLayer], () => { dropTarget.value = undefined })
+const emit = defineEmits<{
+  select: [id: string]
+  blank: []
+  assign: [id: string, code: number]
+  rearrange: [from: string, to: string, copy: boolean]
+}>()
+const draggedKey = ref<string>()
+const dropTarget = shallowRef<{ id: string; mode: 'assign' | 'swap' | 'copy' }>()
+const dragHintId = useId()
+
+function clearDrag() {
+  draggedKey.value = undefined
+  dropTarget.value = undefined
+}
+
+watch([() => props.acceptKeycodeDrop, () => props.activeLayer, () => props.layout], clearDrag, { flush: 'sync' })
 const { language } = useKeyboardLanguage()
 const { session, handedness } = useKeyboard()
 const { cache, load } = useTextSlots()
@@ -180,36 +193,61 @@ function boardClick(event: MouseEvent) {
   if (event.target instanceof Element && !event.target.closest('button, a, [role="img"]')) emit('blank')
 }
 
-function dropTargetId(event: DragEvent) {
-  if (!props.acceptKeycodeDrop || !event.dataTransfer?.types.includes(keycodeDragType)) return
-  const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-key-id]')
+function keyButton(event: DragEvent) {
+  if (!props.acceptKeycodeDrop || !(event.target instanceof Element)) return
+  const button = event.target.closest<HTMLButtonElement>('button[data-key-id]')
   if (!button || button.matches(':disabled')) return
   const id = button.dataset.keyId
   if (id && !id.startsWith('pointer:')) return id
 }
 
-function onDragOver(event: DragEvent) {
-  const id = dropTargetId(event)
-  dropTarget.value = id
+function onDragStart(event: DragEvent) {
+  const id = keyButton(event)
   if (!id || !event.dataTransfer) return
+  startBoardKeyDrag(event.dataTransfer, id)
+  draggedKey.value = id
+}
+
+function dropAt(event: DragEvent) {
+  const id = keyButton(event)
+  const types = event.dataTransfer?.types
+  if (!id || !types) return
+  if (types.includes(boardKeyDragType)) {
+    if (draggedKey.value && draggedKey.value !== id) return { id, mode: event.altKey ? 'copy' : 'swap' } as const
+  } else if (types.includes(keycodeDragType)) {
+    return { id, mode: 'assign' } as const
+  }
+}
+
+function onDragOver(event: DragEvent) {
+  const target = dropAt(event)
+  if (dropTarget.value?.id !== target?.id || dropTarget.value?.mode !== target?.mode) dropTarget.value = target
+  if (!target || !event.dataTransfer) return
   event.preventDefault()
-  event.dataTransfer.dropEffect = 'copy'
+  event.dataTransfer.dropEffect = target.mode === 'swap' ? 'move' : 'copy'
 }
 
 function onDragLeave(event: DragEvent) {
   const target = event.relatedTarget
-  if (!(target instanceof Element) || target.closest('button[data-key-id]')?.getAttribute('data-key-id') !== dropTarget.value) {
+  if (!(target instanceof Element) || target.closest('button[data-key-id]')?.getAttribute('data-key-id') !== dropTarget.value?.id) {
     dropTarget.value = undefined
   }
 }
 
 function onDrop(event: DragEvent) {
-  const id = dropTargetId(event)
-  dropTarget.value = undefined
-  if (!id || !event.dataTransfer) return
+  const target = dropAt(event)
+  const source = draggedKey.value
+  clearDrag()
+  if (!target || !event.dataTransfer) return
   event.preventDefault()
-  const code = readDraggedKeycode(event.dataTransfer)
-  if (code !== undefined) emit('assign', id, code)
+  if (target.mode !== 'assign') {
+    if (source && event.dataTransfer.getData(boardKeyDragType) === source) {
+      emit('rearrange', source, target.id, target.mode === 'copy')
+    }
+  } else {
+    const code = readDraggedKeycode(event.dataTransfer)
+    if (code !== undefined) emit('assign', target.id, code)
+  }
 }
 </script>
 
@@ -218,7 +256,8 @@ function onDrop(event: DragEvent) {
     <div
       ref="board" class="kb-board"
       :style="{ '--layout-width': layout.width, '--layout-height': height, '--cap-inset': capInset, '--slot-height': slotHeight }"
-      role="group" :aria-label="t('picker.physical.title')" @click="boardClick"
+      role="group" :aria-label="t('picker.physical.title')" :aria-describedby="acceptKeycodeDrop ? dragHintId : undefined"
+      @click="boardClick" @dragstart="onDragStart" @dragend="clearDrag"
       @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop"
     >
       <button
@@ -231,7 +270,9 @@ function onDrop(event: DragEvent) {
         :data-highlight="highlights?.get(key.id)"
         :data-layer-key="key.face?.layerColor ? '' : undefined"
         :data-led-off="key.ledOff ? '' : undefined"
-        :data-drop-target="dropTarget === key.id ? '' : undefined"
+        :draggable="acceptKeycodeDrop && !disabled?.has(key.id) ? true : undefined"
+        :data-dragging-key="draggedKey === key.id ? '' : undefined"
+        :data-drop-target="dropTarget?.id === key.id ? dropTarget.mode : undefined"
         :aria-pressed="selected === key.id || highlights?.get(key.id) === 'selected'"
         :aria-label="key.ariaLabel"
         :title="key.face?.title"
@@ -272,7 +313,9 @@ function onDrop(event: DragEvent) {
           v-for="slot in knob.slots"
           :key="slot.id" type="button" class="kb-slot"
           :data-key-id="slot.id"
-          :data-drop-target="dropTarget === slot.id ? '' : undefined"
+          :draggable="acceptKeycodeDrop && !disabled?.has(slot.id) ? true : undefined"
+          :data-dragging-key="draggedKey === slot.id ? '' : undefined"
+          :data-drop-target="dropTarget?.id === slot.id ? dropTarget.mode : undefined"
           :aria-pressed="selected === slot.id"
           :aria-label="slot.ariaLabel"
           :title="slot.title"
@@ -323,6 +366,9 @@ function onDrop(event: DragEvent) {
     >
       <slot name="inspector" />
     </div>
+    <p v-if="acceptKeycodeDrop" :id="dragHintId" class="mt-2 hidden text-xs text-muted-foreground md:block">
+      {{ t('picker.physical.dragHint') }}
+    </p>
   </div>
 </template>
 
@@ -395,6 +441,8 @@ function onDrop(event: DragEvent) {
 }
 .kb-trackpad-circle { border-radius: 50%; }
 .kb-cap:not(:disabled), .kb-slot:not(:disabled), .kb-trackball:is(a, button):not(:disabled) { cursor: pointer; }
+.kb-cap[draggable='true'], .kb-slot[draggable='true'] { cursor: grab; }
+.kb-cap[data-dragging-key], .kb-slot[data-dragging-key] { opacity: .42; cursor: grabbing; }
 .kb-trackball:is(a, button):not(:disabled):hover { border-color: var(--primary); }
 .kb-cap[data-led-off] { border-style: dashed; }
 .kb-cap:is([data-highlight="primary"], [data-highlight="secondary"], [data-highlight="warning"], [data-highlight="error"]) {
@@ -419,6 +467,10 @@ function onDrop(event: DragEvent) {
 }
 .kb-cap[data-drop-target], .kb-slot[data-drop-target] {
   background-color: color-mix(in oklab, var(--keycap-selected) 24%, var(--keycap-face));
+}
+.kb-cap[data-drop-target='copy'], .kb-slot[data-drop-target='copy'] {
+  outline-style: dashed;
+  outline-offset: 1px;
 }
 .kb-cap:focus-visible, .kb-slot:focus-visible, .kb-trackball:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; z-index: 2; }
 .kb-legends {

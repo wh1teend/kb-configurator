@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseKeycode } from './keycodes'
-import { effectiveLayerName, layerOfKeycode, planAddLayer, planDeleteLayer, remapLayerKeycode } from './layerOps'
+import { effectiveLayerName, layerOfKeycode, planAddLayer, planDeleteLayer, planKeyDrop, remapLayerKeycode } from './layerOps'
 import type { LayerSnapshot } from './layerOps'
 
 const codes = (...values: string[]) => values.map(parseKeycode)
@@ -146,5 +146,34 @@ describe('layer management planning', () => {
     expect(planDeleteLayer(input, 1).autoMouse).toEqual({ index: 1, name: null })
     expect(effectiveLayerName(1, undefined, defaults)).toBe('Lower')
     expect(effectiveLayerName(7, '', defaults)).toBe('Layer 7')
+  })
+})
+
+describe('board drag and drop', () => {
+  // 2x2 matrix: ids "row,col"; encoder 0 has cw=KC_VOLU, ccw=KC_VOLD.
+  const base = snapshot(['KC_A', 'KC_B', 'KC_C', 'KC_D'], 'KC_VOLU', 'KC_VOLD')
+
+  it('swaps two keys and leaves the source snapshot untouched', () => {
+    const after = planKeyDrop(base, 2, '0,0', '1,1', false)!
+    expect([...after.keys]).toEqual(codes('KC_D', 'KC_B', 'KC_C', 'KC_A'))
+    expect([...base.keys]).toEqual(codes('KC_A', 'KC_B', 'KC_C', 'KC_D'))
+    expect(after.encoders).toBe(base.encoders)
+  })
+
+  it('copies onto the target and keeps the source when copying', () => {
+    expect([...planKeyDrop(base, 2, '0,1', '1,0', true)!.keys]).toEqual(codes('KC_A', 'KC_B', 'KC_B', 'KC_D'))
+  })
+
+  it('swaps between a key and an encoder direction', () => {
+    const after = planKeyDrop(base, 2, 'enc:0:cw', '0,0', false)!
+    expect(after.keys[0]).toBe(parseKeycode('KC_VOLU'))
+    expect(after.encoders.get(0)).toEqual({ cw: parseKeycode('KC_A'), ccw: parseKeycode('KC_VOLD') })
+  })
+
+  it('ignores no-op and invalid drops', () => {
+    expect(planKeyDrop(base, 2, '0,0', '0,0', false)).toBeUndefined()
+    expect(planKeyDrop(snapshot(['KC_A', 'KC_A', 'KC_C', 'KC_D']), 2, '0,0', '0,1', false)).toBeUndefined()
+    expect(planKeyDrop(base, 2, '0,0', '0,5', false)).toBeUndefined()
+    expect(planKeyDrop(base, 2, 'enc:3:cw', '0,0', false)).toBeUndefined()
   })
 })

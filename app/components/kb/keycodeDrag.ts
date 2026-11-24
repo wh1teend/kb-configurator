@@ -1,4 +1,11 @@
 export const keycodeDragType = 'application/x-charybdis-keycode'
+export const boardKeyDragType = 'application/x-charybdis-board-key'
+
+export function startBoardKeyDrag(data: DataTransfer, id: string) {
+  // A swap uses native move feedback; Alt/Option selects copy on the target.
+  data.effectAllowed = 'copyMove'
+  data.setData(boardKeyDragType, id)
+}
 
 export function startKeycodeDrag(event: DragEvent, code: number, allowed: boolean) {
   const data = event.dataTransfer
