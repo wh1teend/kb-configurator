@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { CircleXIcon, TriangleAlertIcon } from '@lucide/vue'
 import AppHalfHardwareControls from '~/components/app/AppHalfHardwareControls.vue'
+import AppLogo from '~/components/app/AppLogo.vue'
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
@@ -57,6 +58,13 @@ async function run(action: () => Promise<void>, reopening = false) {
 <template>
   <section class="grid min-h-dvh place-items-center px-4 py-20" aria-labelledby="connect-title">
     <div class="flex w-full max-w-md flex-col gap-4">
+      <div class="flex items-center justify-center gap-3 pb-2">
+        <AppLogo class="size-12 shrink-0" />
+        <div class="flex flex-col">
+          <p class="text-xl leading-tight font-bold">BastardKB</p>
+          <p class="text-sm text-muted-foreground">{{ t('shell.configurator') }}</p>
+        </div>
+      </div>
       <Card>
         <CardHeader class="text-center">
           <CardTitle><h1 id="connect-title" class="text-lg text-balance">{{ t('connect.title') }}</h1></CardTitle>
