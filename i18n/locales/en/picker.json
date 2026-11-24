@@ -34,7 +34,6 @@
       "mouse": "Mouse keys",
       "other": "Other",
       "ansi": "ANSI keyboard",
-      "keypad": "Keypad",
       "oneShots": "OSM: One-shot modifiers",
       "backlight": "Backlight",
       "rgb": "Per-key RGB",

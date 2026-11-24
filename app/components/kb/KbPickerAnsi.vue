@@ -25,6 +25,20 @@ const rows = computed(() => [main, nav].map(cluster => cluster.map(row => row.ma
   const [code, width] = typeof key === 'number' ? [key, 1] : key
   return { code, width, face: code === null ? undefined : keyLegend(code, language.value, undefined, undefined, t) }
 }))))
+
+// Numpad as grid cells: [code, column, row, column span, row span]; grid row 2 aligns with the number row.
+const padCells: [number, number, number, number, number][] = [
+  [0x53, 1, 2, 1, 1], [0x54, 2, 2, 1, 1], [0x55, 3, 2, 1, 1], [0x56, 4, 2, 1, 1],
+  [0x5f, 1, 3, 1, 1], [0x60, 2, 3, 1, 1], [0x61, 3, 3, 1, 1], [0x57, 4, 3, 1, 2],
+  [0x5c, 1, 4, 1, 1], [0x5d, 2, 4, 1, 1], [0x5e, 3, 4, 1, 1],
+  [0x59, 1, 5, 1, 1], [0x5a, 2, 5, 1, 1], [0x5b, 3, 5, 1, 1], [0x58, 4, 5, 1, 2],
+  [0x62, 1, 6, 2, 1], [0x63, 3, 6, 1, 1],
+]
+const pad = computed(() => padCells.map(([code, column, row, columns, rowSpan]) => {
+  const face = keyLegend(code, language.value, undefined, undefined, t)
+  // Inside the numpad block the "Keypad" prefix is implied.
+  return { code, face, short: face.label.replace(/^Keypad\s+/i, ''), area: `${row} / ${column} / span ${rowSpan} / span ${columns}` }
+}))
 </script>
 
 <template>
@@ -52,6 +66,23 @@ const rows = computed(() => [main, nav].map(cluster => cluster.map(row => row.ma
           </template>
         </div>
       </div>
+      <div class="ansi-pad">
+        <Tooltip v-for="key in pad" :key="key.code">
+          <TooltipTrigger as-child>
+            <Button
+              type="button" variant="secondary" class="ansi-key ansi-pad-key"
+              :style="{ gridArea: key.area }" :aria-label="key.face.label"
+              :data-keycode="key.code" :draggable="allowDrag || undefined"
+              :aria-disabled="disabled || undefined" :disabled="disabled && !allowDrag"
+              @click="!disabled && emit('pick', key.code)"
+              @dragstart="startKeycodeDrag($event, key.code, !!allowDrag)"
+            >
+              <span>{{ key.short }}</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>{{ key.face.title }}</TooltipContent>
+        </Tooltip>
+      </div>
     </div>
   </div>
 </template>
@@ -59,7 +90,7 @@ const rows = computed(() => [main, nav].map(cluster => cluster.map(row => row.ma
 <style scoped>
 .ansi-frame { container-type: inline-size; overflow-x: auto; }
 .ansi-board {
-  --unit: clamp(2rem, calc(100cqi / 18.6), 2.9rem);
+  --unit: clamp(2rem, calc(100cqi / 23.6), 2.9rem);
   display: flex;
   gap: calc(var(--unit) * .6);
   width: max-content;
@@ -90,4 +121,11 @@ const rows = computed(() => [main, nav].map(cluster => cluster.map(row => row.ma
   box-shadow: inset 0 1px var(--keycap-edge);
 }
 .ansi-key sup { font-size: .82em; }
+/* First track mirrors the function row plus its extra spacing, so 7-8-9 lines up with the number row. */
+.ansi-pad {
+  display: grid;
+  grid-template-columns: repeat(4, var(--unit));
+  grid-template-rows: calc(var(--unit) * 1.5) repeat(5, var(--unit));
+}
+.ansi-pad-key { width: calc(100% - 4px); height: calc(100% - 4px); }
 </style>

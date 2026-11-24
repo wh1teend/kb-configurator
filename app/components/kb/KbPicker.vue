@@ -69,14 +69,13 @@ const macroChoices = computed<Choice[]>(() =>
 
 const layers = computed(() => props.layerNames?.slice(0, props.layerCount) ?? Array.from({ length: props.layerCount }, () => ''))
 const hasBasic = computed(() => basicKeycode(props.current) !== undefined)
-const keypad = keycodeTable.filter(({ code }) => code >= 0x53 && code <= 0x63).map(({ code }) => ({ code }))
 const remainingBasic = keycodeTable.filter(({ code, group }) =>
   (code < 0x04 || code === 0x32 || (code >= 0x64 && code < 0xe0))
   && (group !== 'mouse' || (code >= 0xd1 && code <= 0xd3) || code >= 0xdd),
 )
   .map(({ code }) => ({ code }))
 const ansi = keycodeTable
-  .filter(({ code }) => (code >= 0x04 && code <= 0x52 && code !== 0x32) || (code >= 0xe0 && code <= 0xe7))
+  .filter(({ code }) => (code >= 0x04 && code <= 0x63 && code !== 0x32) || (code >= 0xe0 && code <= 0xe7))
   .map(({ code }) => ({ code }))
 const named = (...groups: string[]) => keycodeTable.filter(({ group }) => groups.includes(group)).map(({ code }) => ({ code }))
 const backlight = named('backlight')
@@ -105,7 +104,6 @@ function group(id: string, choices: Choice[], info?: string, wraps?: boolean): G
 const catalog = computed<Record<Category, Group[]>>(() => ({
   basic: [
     group('ansi', ansi),
-    group('keypad', keypad),
     group('other', remainingBasic),
   ],
   modifiers: [
