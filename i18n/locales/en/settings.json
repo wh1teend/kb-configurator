@@ -1,12 +1,81 @@
 {
   "settings": {
     "title": "Keyboard settings",
-    "description": "Adjust key timing, manage configuration backups, and check your keyboard’s firmware.",
+    "description": "Tune keyboard behavior, manage configuration backups, and check your keyboard’s firmware.",
     "about": "About your keyboard",
     "argosVersion": "Argos 0x{version}",
     "milliseconds": "ms",
     "none": "None",
     "saveError": "Could not save setting: {error}",
+    "typing": {
+      "title": "Typing",
+      "description": "Set how dual-role keys such as Mod-Tap and Layer-Tap decide between a tap and a hold.",
+      "loading": "Reading typing settings",
+      "readError": "Could not read typing settings: {error}",
+      "invalidTerm": "Enter a whole number from 0 to 65,535.",
+      "tappingTerm": {
+        "label": "Tapping term ({unit})",
+        "description": "Time before a press becomes a hold. Use 0 to keep the firmware’s default."
+      },
+      "quickTapTerm": {
+        "label": "Quick Tap term ({unit})",
+        "description": "Tap, then press again within this time to repeat the tap. Use 0 to turn this off."
+      },
+      "flowTapTerm": {
+        "label": "Flow Tap term ({unit})",
+        "description": "Treat a dual-role key as a tap if it follows another key within this time. Use 0 to turn this off."
+      },
+      "chordalHold": {
+        "label": "Chordal Hold",
+        "description": "Before the tapping term expires, same-hand chords favor a tap over a hold."
+      },
+      "permissiveHold": {
+        "label": "Permissive Hold",
+        "description": "Tapping and releasing another key while a dual-role key is down can trigger its hold action."
+      },
+      "holdOnOtherKeyPress": {
+        "label": "Hold on other key press",
+        "description": "Pressing another key can trigger the hold action without waiting for that key to be released."
+      },
+      "flowTap": {
+        "label": "Flow Tap",
+        "description": "Favor taps during fast typing so home-row modifiers don’t trigger by accident."
+      },
+      "reset": "Reset per-key overrides",
+      "resetTitle": "Reset all per-key tap-hold overrides?",
+      "resetMessage": "Every key will inherit the global tap-hold settings. This does not change the global settings or the keymap.",
+      "resetDone": "Per-key tap-hold overrides reset.",
+      "resetError": "Could not reset per-key overrides: {error}"
+    },
+    "osProfiles": {
+      "title": "Operating systems",
+      "description": "Set keyboard behavior for each detected operating system.",
+      "loading": "Reading operating system profiles",
+      "readError": "Could not read operating system profiles: {error}",
+      "detected": "Detected OS",
+      "active": "Profile active",
+      "inactive": "No active profile",
+      "profile": "Profile",
+      "enabled": "Enabled",
+      "swapCtrlGui": "Swap Ctrl and Cmd",
+      "swapShort": "Ctrl ↔ Cmd",
+      "defaultLayer": "Default layer",
+      "keepLayer": "Keep current",
+      "unlistedLayer": "Layer {index}",
+      "apply": "Apply now",
+      "applyCommand": "Apply the detected OS profile",
+      "applyDescription": "Apply the saved profile for the detected OS without reconnecting.",
+      "applyDone": "Applied the {os} profile.",
+      "noActiveProfile": "No enabled profile for {os}.",
+      "applyError": "Could not apply the operating system profile: {error}",
+      "systems": {
+        "0": "Unknown OS",
+        "1": "Linux",
+        "2": "Windows",
+        "3": "macOS",
+        "4": "iOS"
+      }
+    },
     "terms": {
       "title": "Key timings",
       "description": "Set how the firmware interprets taps, holds, and key combinations.",
@@ -105,6 +174,8 @@
         "combos": "Combos",
         "tapDances": "Tap Dance",
         "terms": "Terms and Argos preferences",
+        "tapHold": "Tap-hold",
+        "osProfiles": "OS profiles",
         "pointer": "Pointing settings",
         "globalRgb": "Global RGB",
         "perLedRgb": "Per-LED RGB"

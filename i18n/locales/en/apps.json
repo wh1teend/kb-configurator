@@ -52,6 +52,30 @@
     "layerFor": "Layer for {name} ({id})",
     "noLayer": "No layer",
     "hiddenLayer": "{layer} (not visible)",
+    "overlay": {
+      "title": "Overlay",
+      "description": "Show the active layer’s key legends on your desktop while you hold that layer.",
+      "enabled": "Enable layer overlay",
+      "position": "Position on screen",
+      "positions": {
+        "bottom": "Bottom",
+        "top": "Top",
+        "center": "Center"
+      },
+      "delay": "Show after (ms)",
+      "delayHint": "Use a whole number from 0 to {max} ms.",
+      "excludedLayers": "Excluded layers",
+      "excludedHint": "Selected layers never show in the overlay.",
+      "save": "Save overlay settings",
+      "saved": "Overlay settings saved.",
+      "loading": "Loading overlay settings…",
+      "update": "Update bastard-agent to configure the overlay.",
+      "invalidSettings": "bastard-agent returned invalid overlay settings.",
+      "loadError": "Could not load overlay settings: {detail}",
+      "saveError": "Could not save overlay settings: {detail}",
+      "layoutError": "Could not send the keyboard layout to bastard-agent: {detail}",
+      "colorsUnavailable": "The browser could not convert the layer colors."
+    },
     "errors": {
       "loadApps": "Could not load running apps: {detail}",
       "loadRules": "Could not load saved rules: {detail}",

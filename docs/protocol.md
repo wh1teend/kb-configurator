@@ -133,12 +133,13 @@ INFO encodes 256 slots as a zero count byte and reports a 1024-byte per-slot cei
 
 The v2 reserved range is `TS_0`–`TS_255` (`7E40`–`7F3F`). Event packets are `A7 55 eventId slot totalLen:LE offset:LE chunk[24]` (up to 43 packets); the configurator also still accepts legacy `A7 54` reports. Empty slots send no packets. Expanded Argos demos use v2; stock/legacy test fixtures preserve v1. `pressTextSlot(slot)` simulates an activation; `pressKey` recognizes base-layer text slots.
 
-## Layer metadata (protocols 1–3)
+## Layer metadata (protocols 1–4)
 
 The optional `wh1teend/layer_meta` module shares VIA custom channel `00` with Text Slots. All fields below are bytes; unhandled commands or invalid fields echo with the leading byte replaced by `FF`.
 
 | Operation | Request bytes | Reply bytes | Header |
 |---|---|---|---:|
+| Subscribe to layer events (v4) | `07 00 73 enabled` | echo | 4 |
 | Get metadata info | `08 00 74` | `08 00 74 version maxLayers visibleCount nameMax` | 3 |
 | Get a layer name | `08 00 75 layer` | `08 00 75 layer len utf8[nameMax]` | 4 |
 | Set a layer name | `07 00 75 layer len utf8[nameMax]` | echo | 4 |
@@ -146,6 +147,38 @@ The optional `wh1teend/layer_meta` module shares VIA custom channel `00` with Te
 | Get host layer (v2+) | `08 00 77` | `08 00 77 layer` | 3 |
 | Set host layer (v2+) | `07 00 77 layer` | echo | 4 |
 
-Versions 1 and 2 limit UTF-8 names to 16 bytes; v3 advertises `nameMax=24` and supports 32 layers (`qmk_userspace/modules/wh1teend/layer_meta/layer_meta.c:86–143`). Name limits come from INFO. Names persist in the QMK keyboard datablock and can be accessed for hidden layers; an empty name clears the override. `visibleCount` ranges from 1 to `maxLayers`. HOST_LAYER is RAM-only with `FF` meaning none. Name and visibility writes do not alter keys or encoder mappings. VIA `11` reports all physical layers, including hidden layers. The expanded local builds have 32 Argos RGB layers, 255 tap dances, 128 macros and a 16 KiB macro buffer; older builds retain their firmware-reported counts and the legacy 10-layer Argos RGB store.
+Versions 1 and 2 limit UTF-8 names to 16 bytes; v3 and v4 advertise `nameMax=24` and support 32 layers. Name limits come from INFO. Names persist in the QMK keyboard datablock and can be accessed for hidden layers; an empty name clears the override. `visibleCount` ranges from 1 to `maxLayers`. HOST_LAYER is RAM-only with `FF` meaning none. Name and visibility writes do not alter keys or encoder mappings. VIA `11` reports all physical layers, including hidden layers. The expanded local builds have 32 Argos RGB layers, 255 tap dances, 128 macros and a 16 KiB macro buffer; older builds retain their firmware-reported counts and the legacy 10-layer Argos RGB store (`qmk_userspace/modules/wh1teend/layer_meta/layer_meta.c:117–196`).
 
 The configurator exposes `session.layerMeta` only after the INFO probe succeeds. The simulator defaults `layerMeta` to the value of its `argos` option; metadata is retained across simulated reconnects.
+
+EVENTS is RAM-only (`enabled` 0 or 1), disabled at boot and on suspend. Transitioning from disabled to enabled queues an initial snapshot; repeated enable is idempotent. The firmware coalesces changes to at most one unsolicited `A7 4C seq layerState:LE32 defaultLayerState:LE32 highestLayer` per 20 ms. `seq` wraps from `FF` to `00`; bytes 12–31 are zero. Highest layer is calculated from the union of both masks (0 if neither has any bits). These packets are never request replies (`layer_meta/layer_meta.c:82–114,129–147`; `hid_events.c:19–39` under `qmk_userspace/modules/wh1teend/`).
+
+## Tap-hold (protocol 1)
+
+The optional `wh1teend/tap_hold` module uses VIA custom channel `00`. The session exposes `tapHold` after the INFO probe succeeds. Unsupported commands or invalid fields return `FF` with the remaining address bytes unchanged.
+
+| Operation | Request bytes | Reply bytes | Header |
+|---|---|---|---:|
+| Info | `08 00 78` | `08 00 78 01 rows cols supported` | 3 |
+| Get global | `08 00 79` | `08 00 79 01 flags tapping:LE16 quick:LE16 flow:LE16` | 3 |
+| Set global | `07 00 79 01 flags tapping:LE16 quick:LE16 flow:LE16` | echo | 3 |
+| Get key | `08 00 7A row col` | `08 00 7A row col overrides term:LE16` | 5 |
+| Set key | `07 00 7A row col overrides term:LE16` | echo | 5 |
+| Reset key overrides | `07 00 7B` | echo | 3 |
+
+Global `flags` use bits 0 chordal hold, 1 permissive hold, 2 hold on other key press, and 3 Flow Tap. INFO `supported` adds bit 4 tapping-term and bit 5 quick-tap-term support (`3F` in v1). KEY uses two bits each for permissive (shift 0), hold-on-other (shift 2), and chordal (shift 4): 0 inherit, 1 on, 2 off, 3 invalid. Tapping terms of 0 inherit; configured quick/flow terms of 0 disable the respective behavior. Before the first global write, the firmware returns inherited Argos or built-in quick/flow values. Argos tap dances retain their own timing. Global SET persists the 8-byte versioned record; KEY SET persists one 3-byte record at `row * cols + col` within the key matrix array. RESET clears that array only (`qmk_userspace/modules/wh1teend/tap_hold/tap_hold.c:21–56,65–77,102–145,171–232`).
+
+## Host OS profiles (protocol 1)
+
+The optional `wh1teend/os_profile` module uses VIA custom channel `00`. The session exposes `osProfile` after the INFO probe succeeds.
+
+| Operation | Request bytes | Reply bytes | Header |
+|---|---|---|---:|
+| Info | `08 00 7C` | `08 00 7C 01 detectedOS applied` | 3 |
+| Get profile | `08 00 7D os` | `08 00 7D os enabled swapCtrlGui defaultLayer` | 4 |
+| Set profile | `07 00 7D os enabled swapCtrlGui defaultLayer` | echo | 4 |
+| Reapply detected OS profile | `07 00 7E` | echo | 3 |
+
+OS values are 0 unsure, 1 Linux, 2 Windows, 3 macOS and 4 iOS. `enabled`, `swapCtrlGui` and `applied` are each 0 or 1. `defaultLayer` is a physical layer index or `FF` to keep the underlying default. SET persists the named profile; it does not activate it. Detection or REAPPLY applies the detected profile at runtime (both Ctrl/GUI pairs and optional default layer), so INFO can still show the previous applied status after editing (`qmk_userspace/modules/wh1teend/os_profile/os_profile.c:41–65,67–106,141–177`).
+
+Backup v8 saves tap-hold settings/overrides and all five OS profiles when supported. It does not activate a restored OS profile or persist event subscriptions. Tap-hold v1 does not report whether returned globals were explicit or inherited, so backups preserve the values, not that distinction.

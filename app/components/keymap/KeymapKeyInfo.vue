@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import KeymapTapHoldEditor from '~/components/keymap/KeymapTapHoldEditor.vue'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '~/components/ui/card'
 import { cn } from '~/lib/utils'
@@ -142,6 +143,10 @@ watch([session, status, tapDance, macro], async ([device, connection, danceIndex
     </CardContent>
     <CardFooter class="grid gap-1 px-3">
       <slot v-if="textSlot !== undefined" name="text" :slot="textSlot" />
+      <KeymapTapHoldEditor
+        v-if="decoded.kind === 'mod-tap' || decoded.kind === 'layer-tap'"
+        :key="slot" :slot="slot" :disabled="disabled"
+      />
       <Button v-if="removeMods !== undefined" type="button" size="sm" variant="secondary" :disabled="disabled" @click="emit('pick', removeMods)">
         {{ t('keymap.removeMods') }}
       </Button>

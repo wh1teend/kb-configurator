@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeftIcon, CircleCheckIcon, CircleHelpIcon, CopyIcon, SearchIcon, ShieldIcon, TriangleAlertIcon } from '@lucide/vue'
+import AppOverlaySettings from '~/components/app/AppOverlaySettings.vue'
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
@@ -19,7 +20,7 @@ const { locale, t } = useI18n()
 const { session } = useKeyboard()
 const { layerNames } = useKeymap()
 const { notify } = useNotify()
-const { status: helper, checking, permission, statusError, getApps, refreshApps, getRules, putRules } = useHelper()
+const { status: helper, checking, permission, statusError, getApps, refreshApps, getRules, putRules, formatError: errorMessage } = useHelper()
 const connected = computed(() => helper.value !== null)
 const supportsLayers = computed(() => helper.value?.keyboards.some(keyboard => keyboard.hostLayers) ?? false)
 const names = computed(() => layerNames.value.length
@@ -84,12 +85,6 @@ const filtered = computed(() => {
   }))
 })
 
-function errorMessage(error: unknown) {
-  if (error instanceof TypeError) return t('apps.errors.network')
-  if (error instanceof DOMException && error.name === 'TimeoutError') return t('apps.errors.timeout')
-  return error instanceof Error ? error.message : String(error)
-}
-
 async function copyHelperPath() {
   try {
     await navigator.clipboard.writeText(BASTARD_AGENT_PATH)
@@ -124,7 +119,7 @@ function syncApps() {
   else void loadApps()
 }
 
-watch([connected, () => helper.value?.appsRefreshedAt], syncApps)
+watch([connected, () => helper.value?.appsRefreshedAt], syncApps, { immediate: true })
 
 function applyRules(snapshot: RuleSnapshot) {
   saved.value = snapshot
@@ -185,7 +180,7 @@ function resumeRulesSync() {
 
 watch([connected, () => helper.value?.rulesRevision], ([online], [wasOnline]) => {
   if (online) syncRules(!wasOnline)
-})
+}, { immediate: true })
 onBeforeUnmount(() => { leaving = true })
 
 function setRule(app: HelperApp, value: unknown) {
@@ -303,6 +298,8 @@ async function saveRules(overwrite = false) {
           </Alert>
         </CardContent>
       </Card>
+
+      <AppOverlaySettings :layer-names="layerNames" />
 
       <section class="min-w-0" aria-labelledby="app-rules-heading">
         <Card>

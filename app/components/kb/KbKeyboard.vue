@@ -12,6 +12,7 @@ const props = defineProps<{
   selected?: string | null
   highlights?: ReadonlyMap<string, 'primary' | 'secondary' | 'warning' | 'error' | 'muted' | 'selected'>
   keyColors?: ReadonlyMap<string, string>
+  tapHoldOverrides?: ReadonlySet<string>
   disabled?: ReadonlySet<string>
   layerNames?: readonly string[]
   encoderCodes?: ReadonlyMap<number, { ccw: number; cw: number }>
@@ -269,12 +270,14 @@ function onDrop(event: DragEvent) {
         :data-key-id="key.id"
         :data-highlight="highlights?.get(key.id)"
         :data-layer-key="key.face?.layerColor ? '' : undefined"
+        :data-tap-hold-override="tapHoldOverrides?.has(key.id) ? '' : undefined"
         :data-led-off="key.ledOff ? '' : undefined"
         :draggable="acceptKeycodeDrop && !disabled?.has(key.id) ? true : undefined"
         :data-dragging-key="draggedKey === key.id ? '' : undefined"
         :data-drop-target="dropTarget?.id === key.id ? dropTarget.mode : undefined"
         :aria-pressed="selected === key.id || highlights?.get(key.id) === 'selected'"
         :aria-label="key.ariaLabel"
+        :aria-description="tapHoldOverrides?.has(key.id) ? t('keymap.tapHold.overrideMarker') : undefined"
         :title="key.face?.title"
         :disabled="disabled?.has(key.id)"
         :style="{
@@ -422,6 +425,16 @@ function onDrop(event: DragEvent) {
   font-size: clamp(8px, calc(var(--unit) * .226), 14px);
   font-weight: 650;
   background: color-mix(in oklab, var(--led-color, var(--keycap-face)) 34%, var(--keycap-face));
+}
+.kb-cap[data-tap-hold-override]::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 11%;
+  inset-inline-end: 12%;
+  width: clamp(3px, calc(var(--unit) * .11), 6px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--primary);
 }
 .kb-circular-device {
   --device-color: color-mix(in oklab, var(--led-color, var(--keycap-face)) 34%, var(--keycap-face));

@@ -1,4 +1,6 @@
+import { createInjectionState } from '@vueuse/core'
 import type { AppLayerRule, RuleSnapshot } from '~/lib/appRules'
+import { HUD_LAYER_COUNT, type HudIdentity } from '~/lib/hudLayout'
 
 const HELPER_URL = 'http://127.0.0.1:47613'
 const STATUS_INTERVAL = 2000
@@ -12,6 +14,37 @@ export interface HelperApp {
 interface HelperAppsSnapshot {
   apps: HelperApp[]
   refreshedAt: string
+}
+
+export const hudPositions = ['bottom', 'top', 'center'] as const
+export const HUD_MAX_DELAY = 2000
+
+export interface HudSettings {
+  enabled: boolean
+  position: typeof hudPositions[number]
+  size: number
+  opacity: number
+  delayMs: number
+  excludedLayers: number[]
+}
+
+interface HudSnapshot {
+  settings: HudSettings
+  layouts: HudIdentity[]
+}
+
+type Endpoint = 'status' | 'apps' | 'apps/refresh' | 'rules' | 'hud' | 'hud/settings' | 'hud/layout'
+
+function readHudSettings(raw: unknown): HudSettings | undefined {
+  if (typeof raw !== 'object' || raw === null) return
+  const value = raw as Record<string, unknown>
+  const { enabled, position, size, opacity, delayMs, excludedLayers } = value
+  if (typeof enabled !== 'boolean' || !hudPositions.some(option => option === position)
+    || typeof size !== 'number' || !Number.isFinite(size) || size < 0.5 || size > 2
+    || typeof opacity !== 'number' || !Number.isFinite(opacity) || opacity < 0.2 || opacity > 1
+    || typeof delayMs !== 'number' || !Number.isInteger(delayMs) || delayMs < 0 || delayMs > HUD_MAX_DELAY
+    || !Array.isArray(excludedLayers) || !excludedLayers.every(layer => Number.isInteger(layer) && layer >= 0 && layer < HUD_LAYER_COUNT)) return
+  return value as unknown as HudSettings
 }
 
 type Permission = 'pairing' | 'needs-pairing'
@@ -43,19 +76,17 @@ interface HelperStatus {
   keyboards: { vid: number; pid: number; name: string; hostLayers: boolean }[]
 }
 
-export function useHelper() {
+const [provideHelper, injectHelper] = createInjectionState((active: () => boolean, appsOpen: () => boolean) => {
   const { t } = useI18n()
   const status = shallowRef<HelperStatus | null>(null)
   const checking = ref(true)
   const permission = ref<Permission | null>(null)
   const statusError = ref('')
+  const hud = shallowRef<HudSnapshot | null>()
+  const hudError = ref('')
+  let settingsRevision = 0
+  let savingHudSettings = false
   const lifetime = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
-
-  function stop() {
-    clearTimeout(timer)
-    lifetime.abort()
-  }
 
   function readRules(body: unknown): RuleSnapshot {
     if (typeof body !== 'object' || body === null || !('revision' in body) || typeof body.revision !== 'number'
@@ -66,12 +97,13 @@ export function useHelper() {
     return { revision: body.revision, rules: body.rules }
   }
 
-  async function request<T>(endpoint: 'status' | 'apps' | 'apps/refresh' | 'rules', options?: RequestInit): Promise<T> {
-    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(REQUEST_TIMEOUT)])
+  async function request<T>(endpoint: Endpoint, options?: RequestInit): Promise<T> {
+    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(REQUEST_TIMEOUT), ...(options?.signal ? [options.signal] : [])])
     const response = await fetch(`${HELPER_URL}/v1/${endpoint}`, {
-      signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
-      ...options,
+      cache: 'no-store', credentials: 'omit', redirect: 'error', ...options, signal,
     })
+    if (response.status === 404 && endpoint === 'hud') return null as T
+    if (response.status === 204) return undefined as T
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => null)
       const message = typeof body === 'object' && body !== null && 'error' in body ? body.error : undefined
@@ -91,34 +123,97 @@ export function useHelper() {
     return await response.json() as T
   }
 
-  async function poll() {
-    if (lifetime.signal.aborted) return
+  async function poll(signal: AbortSignal) {
+    let result: HelperStatus
     try {
-      const result = await request<HelperStatus>('status')
-      if (lifetime.signal.aborted) return
+      result = await request<HelperStatus>('status', { signal })
+      if (signal.aborted) return
       if (!Number.isSafeInteger(result?.rulesRevision) || result.rulesRevision < 0) throw new Error(t('apps.errors.update'))
+      if (result.version !== status.value?.version) hud.value = undefined
       permission.value = null
       status.value = result
       statusError.value = ''
     } catch (error) {
-      if (lifetime.signal.aborted) return
+      if (signal.aborted) return
       permission.value = error instanceof HelperPermissionError ? error.state : null
       status.value = null
+      hud.value = undefined
+      hudError.value = ''
       statusError.value = error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError')
         ? '' : error instanceof Error ? error.message : String(error)
+      return
     } finally {
-      if (!lifetime.signal.aborted) {
-        checking.value = false
-        timer = setTimeout(poll, STATUS_INTERVAL)
+      if (!signal.aborted) checking.value = false
+    }
+
+    if (savingHudSettings || hud.value === null || (hud.value && !appsOpen())) return
+    const revision = settingsRevision
+    try {
+      const snapshot = await request<HudSnapshot | null>('hud', { signal })
+      if (signal.aborted || revision !== settingsRevision) return
+      if (snapshot && (!readHudSettings(snapshot.settings) || !Array.isArray(snapshot.layouts))) {
+        throw new Error(t('apps.overlay.invalidSettings'))
       }
+      hud.value = snapshot
+      hudError.value = ''
+    } catch (error) {
+      if (!signal.aborted && revision === settingsRevision) hudError.value = formatError(error)
     }
   }
 
-  onMounted(poll)
-  onBeforeUnmount(stop)
+  function formatError(error: unknown) {
+    if (error instanceof TypeError) return t('apps.errors.network')
+    if (error instanceof DOMException && error.name === 'TimeoutError') return t('apps.errors.timeout')
+    return error instanceof Error ? error.message : String(error)
+  }
+
+  watch(active, (enabled, _, onCleanup) => {
+    if (!enabled) {
+      status.value = null
+      hud.value = undefined
+      return
+    }
+    checking.value = true
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout>
+    async function tick() {
+      await poll(controller.signal)
+      if (!controller.signal.aborted) timer = setTimeout(tick, STATUS_INTERVAL)
+    }
+    onCleanup(() => {
+      controller.abort()
+      clearTimeout(timer)
+    })
+    void tick()
+  }, { immediate: true })
+  onScopeDispose(() => lifetime.abort())
+
+  async function putHudSettings(settings: Partial<HudSettings>) {
+    savingHudSettings = true
+    settingsRevision++
+    try {
+      const result = readHudSettings(await request('hud/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings),
+      }))
+      if (!result) throw new Error(t('apps.overlay.invalidSettings'))
+      if (hud.value) hud.value = { ...hud.value, settings: result }
+      return result
+    } finally {
+      savingHudSettings = false
+    }
+  }
+
+  const hudLayoutError = useHudLayoutSync(
+    () => !!hud.value,
+    body => request<void>('hud/layout', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body,
+    }),
+    formatError,
+  )
 
   return {
     status: readonly(status), checking: readonly(checking), statusError: readonly(statusError), permission: readonly(permission),
+    hud: readonly(hud), hudError: readonly(hudError), hudLayoutError, putHudSettings, formatError,
     getApps: () => request<HelperAppsSnapshot>('apps'),
     refreshApps: () => request<HelperAppsSnapshot>('apps/refresh', { method: 'POST' }),
     getRules: async () => readRules(await request('rules')),
@@ -126,4 +221,12 @@ export function useHelper() {
       method: 'PUT', headers: { 'Content-Type': 'application/json', 'If-Match': `"${revision}"` }, body: JSON.stringify(rules),
     })),
   }
+}, { injectionKey: 'configurator.helper' })
+
+export { provideHelper }
+
+export function useHelper() {
+  const helper = injectHelper()
+  if (!helper) throw new Error('The helper client must be provided by the app root.')
+  return helper
 }

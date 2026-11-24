@@ -4,8 +4,10 @@ import { BASTARDKB_VENDOR_ID } from '../hid/webhid'
 import { ArgosClient, type ArgosKbInfo } from './argos'
 import { HidUnsupportedError } from './bytes'
 import { LayerMetaClient } from './layerMeta'
+import { OsProfileClient } from './osProfile'
 import { PointerClient } from './pointer'
 import { charybdisProfile, type CharybdisProfile } from './profiles'
+import { TapHoldClient } from './tapHold'
 import { TextSlotsClient } from './textSlots'
 import { ViaClient } from './via'
 
@@ -35,6 +37,8 @@ export interface KeyboardSession {
   pointer: PointerClient | null
   textSlots: TextSlotsClient | null
   layerMeta: LayerMetaClient | null
+  tapHold: TapHoldClient | null
+  osProfile: OsProfileClient | null
   info: KeyboardSessionInfo
   /** Resolve or clear a manually selected Max stride; replaces the Argos client to invalidate stale batches. */
   applyVariantProfile(this: KeyboardSession, pointerType: 1 | 3 | undefined): void
@@ -62,7 +66,7 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
     const layerMeta = new LayerMetaClient(transport)
     const layerMetaInfo = await probe(() => layerMeta.info())
     // Expanded local firmware ships layer metadata v3 and increases both physical keymap and Argos RGB layers.
-    const rgbLayers = knownVendor && layerMetaInfo?.version === 3 && layerCount === 32 ? 32 : 10
+    const rgbLayers = knownVendor && (layerMetaInfo?.version ?? 0) >= 3 && layerCount === 32 ? 32 : 10
     const argosProbe = new ArgosClient(transport, initialProfile?.ledCount, matrix && { layers: layerCount, ...matrix }, rgbLayers)
     const argosInfo = await probe(() => argosProbe.getKbInfo())
     const pointerInfo = argosInfo ? await probe(() => pointer.getDeviceInfo()) : null
@@ -86,6 +90,10 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
     }
     const textSlots = new TextSlotsClient(transport)
     const textSlotsInfo = await probe(() => textSlots.info())
+    const tapHold = new TapHoldClient(transport)
+    const tapHoldInfo = await probe(() => tapHold.info())
+    const osProfile = new OsProfileClient(transport, layerCount)
+    const osProfileInfo = await probe(() => osProfile.info())
     return {
       transport,
       via,
@@ -93,6 +101,8 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
       pointer: pointerInfo ? pointer : null,
       textSlots: textSlotsInfo ? textSlots : null,
       layerMeta: layerMetaInfo ? layerMeta : null,
+      tapHold: tapHoldInfo ? tapHold : null,
+      osProfile: osProfileInfo ? osProfile : null,
       info,
       applyVariantProfile(pointerType) {
         if (!usesVariantStride || resolvedPointerType !== undefined) return

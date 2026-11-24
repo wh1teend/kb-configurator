@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { Download, Info, Keyboard, Upload } from '@lucide/vue'
+import SettingsOperatingSystems from '~/components/settings/SettingsOperatingSystems.vue'
 import SettingsRange from '~/components/settings/SettingsRange.vue'
+import SettingsTyping from '~/components/settings/SettingsTyping.vue'
 import { Alert, AlertDescription } from '~/components/ui/alert'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
@@ -18,10 +20,13 @@ import { cn } from '~/lib/utils'
 const { session, status, layout, definitionSource, modelName, hardwareKey } = useKeyboard()
 const { invalidate, invalidateLayerMeta } = useKeymap()
 const { invalidate: invalidateTextSlots } = useTextSlots()
+const { invalidate: invalidateTapHoldOverrides } = useTapHoldOverrides()
 const { notify } = useNotify()
 const { confirm } = useConfirm()
 const { t, locale } = useI18n()
 const importFile = useTemplateRef<HTMLInputElement>('importFile')
+const typing = useTemplateRef<InstanceType<typeof SettingsTyping>>('typing')
+const osProfiles = useTemplateRef<InstanceType<typeof SettingsOperatingSystems>>('osProfiles')
 const termFields = [
   { key: 'combo', max: 200, write: (a: ArgosClient, value: number) => a.setGlobalComboTerm(value) },
   { key: 'tapping', max: 250, write: (a: ArgosClient, value: number) => a.setGlobalTappingTerm(value) },
@@ -29,13 +34,15 @@ const termFields = [
   { key: 'quick', max: 200, write: (a: ArgosClient, value: number) => a.setQuickTapTerm(value) },
 ] as const
 type Term = typeof termFields[number]['key']
-const terms = ref<Record<Term, number> | null>(null)
-const termMax = ref<Record<Term, number> | null>(null)
+const displayedTermFields = computed(() => session.value?.tapHold ? termFields.slice(0, 1) : termFields)
+const terms = ref<Partial<Record<Term, number>> | null>(null)
+const termMax = ref<Partial<Record<Term, number>> | null>(null)
 const termError = ref('')
 const argosVersion = computed(() => session.value?.info.argos?.protocolVersion.toString(16).padStart(3, '0').toUpperCase())
 const backupTask = ref<'export' | 'import' | null>(null)
 const progress = ref<{ completed: number; total: number; section: string } | null>(null)
-const blocked = computed(() => status.value !== 'connected' || backupTask.value !== null)
+const deviceBlocked = computed(() => status.value !== 'connected' || backupTask.value !== null)
+const blocked = computed(() => deviceBlocked.value || !!typing.value?.busy || !!osProfiles.value?.busy)
 const { change, flushWrites, pending } = useSettingWrites(blocked)
 let revision = 0
 
@@ -59,6 +66,8 @@ const backupSections: Record<string, string> = {
   Combos: 'combos',
   'Tap dances': 'tapDances',
   'Terms and Argos preferences': 'terms',
+  'Tap-hold': 'tapHold',
+  'OS profiles': 'osProfiles',
   'Pointing settings': 'pointer',
   'Global RGB': 'globalRgb',
   'Per-LED RGB': 'perLedRgb',
@@ -113,23 +122,22 @@ function backupError(error: unknown) {
 }
 
 async function loadTerms() {
-  const argos = session.value?.argos
+  const current = session.value
+  const argos = current?.argos
   const request = ++revision
   terms.value = null
   termMax.value = null
   termError.value = ''
   if (!argos) return
   try {
-    const { tappingTerm, comboTerm } = await argos.getKbInfo()
-    const values = { tapping: tappingTerm, combo: comboTerm, flow: await argos.getFlowTapTerm(), quick: await argos.getQuickTapTerm() }
+    const info = await argos.getKbInfo()
+    if (revision !== request) return
+    const values: Partial<Record<Term, number>> = current.tapHold ? { combo: info.comboTerm } : {
+      combo: info.comboTerm, tapping: info.tappingTerm, flow: await argos.getFlowTapTerm(), quick: await argos.getQuickTapTerm(),
+    }
     if (revision !== request) return
     terms.value = values
-    termMax.value = {
-      combo: Math.max(termFields[0].max, values.combo),
-      tapping: Math.max(termFields[1].max, values.tapping),
-      flow: Math.max(termFields[2].max, values.flow),
-      quick: Math.max(termFields[3].max, values.quick),
-    }
+    termMax.value = Object.fromEntries(displayedTermFields.value.map(({ key, max }) => [key, Math.max(max, values[key] ?? 0)]))
   } catch (error) {
     if (revision === request) {
       termError.value = errorText(error)
@@ -143,12 +151,16 @@ watch(session, loadTerms, { immediate: true })
 function changeTerm(field: typeof termFields[number], value: number) {
   const argos = session.value?.argos
   const values = terms.value
-  if (argos && values) change(field.key, values, field.key, value, () => field.write(argos, value), true)
+  if (argos && values?.[field.key] !== undefined) change(field.key, values, field.key, value, () => field.write(argos, value), true)
+}
+
+async function flushSettings() {
+  await Promise.all([flushWrites(), typing.value?.flushWrites(), osProfiles.value?.flushWrites()])
 }
 
 onBeforeRouteLeave(async () => {
-  if (backupTask.value && status.value === 'connected') return false
-  await flushWrites()
+  if (blocked.value && status.value === 'connected') return false
+  await flushSettings()
 })
 onBeforeUnmount(() => {
   revision++
@@ -163,7 +175,7 @@ async function download() {
   if (!current || !activeLayout || blocked.value) return
   backupTask.value = 'export'
   try {
-    await flushWrites()
+    await flushSettings()
     const json = await exportConfig(current, activeLayout, source, activeHardware)
     const date = new Date()
     const stamp = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`
@@ -211,7 +223,7 @@ async function upload(event: Event) {
   backupTask.value = 'import'
   let started = false
   try {
-    await flushWrites()
+    await flushSettings()
     const summary = await importConfig(current, activeLayout, await file.text(), value => {
       started = true
       progress.value = value
@@ -236,8 +248,9 @@ async function upload(event: Event) {
       invalidate()
       invalidateLayerMeta()
       invalidateTextSlots()
+      invalidateTapHoldOverrides()
       invalidateStoredMacros(current)
-      if (status.value === 'connected') await loadTerms()
+      if (status.value === 'connected') await Promise.all([loadTerms(), typing.value?.load(), osProfiles.value?.load()])
     }
     progress.value = null
     backupTask.value = null
@@ -252,29 +265,37 @@ async function upload(event: Event) {
       <p class="max-w-prose text-sm text-pretty text-muted-foreground">{{ t('settings.description') }}</p>
     </header>
 
+    <div v-if="session.tapHold || session.osProfile" :class="cn('grid min-w-0 items-start gap-4', session.tapHold && session.osProfile && '@4xl:grid-cols-2')">
+      <SettingsTyping v-if="session.tapHold" ref="typing" :blocked="deviceBlocked || !!osProfiles?.busy" />
+      <SettingsOperatingSystems v-if="session.osProfile" ref="osProfiles" :blocked="deviceBlocked || !!typing?.busy" />
+    </div>
+
     <div :class="cn('grid min-w-0 items-start gap-4', session.argos ? '@3xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'max-w-xl')">
-      <Card v-if="session.argos" role="region" aria-labelledby="terms-heading">
-        <CardHeader>
-          <CardTitle><h2 id="terms-heading">{{ t('settings.terms.title') }}</h2></CardTitle>
-          <CardDescription>{{ t('settings.terms.description') }}</CardDescription>
-        </CardHeader>
-        <CardContent class="flex flex-col gap-4">
-          <Alert v-if="termError" variant="destructive">
-            <AlertDescription>{{ t('settings.terms.readError', { error: termError }) }}</AlertDescription>
-          </Alert>
-          <Skeleton v-else-if="!terms || !termMax" role="status" class="h-48" :aria-label="t('settings.terms.loading')" />
-          <FieldGroup v-else class="@container gap-4">
-            <template v-for="(field, index) in termFields" :key="field.key">
-              <Separator v-if="index > 0" />
-              <SettingsRange
-                :label="t(`settings.terms.${field.key}.label`)" :description="t(`settings.terms.${field.key}.description`)"
-                :value="terms[field.key]" :min="0" :max="termMax[field.key]" :step="1" :unit="t('settings.milliseconds')"
-                :disabled="blocked || pending.has(field.key)" @change="value => changeTerm(field, value)"
-              />
-            </template>
-          </FieldGroup>
-        </CardContent>
-      </Card>
+      <div v-if="session.argos" class="flex min-w-0 flex-col gap-4">
+        <Card v-if="session.argos" role="region" aria-labelledby="terms-heading">
+          <CardHeader>
+            <CardTitle><h2 id="terms-heading">{{ t(session.tapHold ? 'settings.terms.combo.label' : 'settings.terms.title') }}</h2></CardTitle>
+            <CardDescription>{{ t(session.tapHold ? 'settings.terms.combo.description' : 'settings.terms.description') }}</CardDescription>
+          </CardHeader>
+          <CardContent class="flex flex-col gap-4">
+            <Alert v-if="termError" variant="destructive">
+              <AlertDescription>{{ t('settings.terms.readError', { error: termError }) }}</AlertDescription>
+            </Alert>
+            <Skeleton v-else-if="!terms || !termMax" role="status" :class="session.tapHold ? 'h-8' : 'h-48'" :aria-label="t('settings.terms.loading')" />
+            <FieldGroup v-else class="@container gap-4">
+              <template v-for="(field, index) in displayedTermFields" :key="field.key">
+                <Separator v-if="index > 0" />
+                <SettingsRange
+                  :label="t(`settings.terms.${field.key}.label`)"
+                  :description="session.tapHold ? undefined : t(`settings.terms.${field.key}.description`)"
+                  :value="terms[field.key] ?? 0" :min="0" :max="termMax[field.key] ?? field.max" :step="1" :unit="t('settings.milliseconds')"
+                  :disabled="blocked || pending.has(field.key)" @change="value => changeTerm(field, value)"
+                />
+              </template>
+            </FieldGroup>
+          </CardContent>
+        </Card>
+      </div>
 
       <div class="flex min-w-0 flex-col gap-4">
         <Card role="region" aria-labelledby="backup-heading">

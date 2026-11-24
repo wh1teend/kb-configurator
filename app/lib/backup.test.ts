@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { exportConfig, importConfig } from './backup'
 import { buildDefinition, definitionFor, definitionForVariant, hardwareKey, parseHardwareKey, parseLayout } from './keyboards'
+import { HostOs } from './protocol/osProfile'
 import { openSession } from './protocol/session'
 import { createSimulatedDevice } from './sim/device'
 
@@ -137,7 +138,7 @@ describe('keyboard configuration backup', () => {
       // Identical custom layouts do not override a known handedness mismatch.
       const layout = parseLayout(definitionFor(productId)!)
       const json = await exportConfig(source, layout, 'custom')
-      expect(JSON.parse(json)).toMatchObject({ version: 7, handedness: 'left', definitionSource: 'custom' })
+      expect(JSON.parse(json)).toMatchObject({ version: 8, handedness: 'left', definitionSource: 'custom' })
       const send = vi.spyOn(device, 'sendReport')
       await expect(importConfig(receiver, layout, json)).rejects.toThrow('handedness does not match')
       expect(send).not.toHaveBeenCalled()
@@ -438,7 +439,7 @@ describe('keyboard configuration backup', () => {
     }
   })
 
-  it('round-trips v7 capacities, and preflights atomic heap replacements before any writes', async () => {
+  it('round-trips expanded capacities, and preflights atomic heap replacements before any writes', async () => {
     const source = await openSession(createSimulatedDevice({ productId: 0x1834, expanded: true }))
     const device = createSimulatedDevice({ productId: 0x1834, expanded: true, textSlotHeapSize: 1024 })
     const receiver = await openSession(device)
@@ -453,7 +454,7 @@ describe('keyboard configuration backup', () => {
       await receiver.textSlots!.write(255, 'x'.repeat(1000))
       const original = await exportConfig(source, layout, 'builtin')
       const data = JSON.parse(original)
-      expect(data).toMatchObject({ version: 7, layerCount: 32, textSlots: { slotCount: 256, maxLen: 1024 }, macros: { count: 128 } })
+      expect(data).toMatchObject({ version: 8, layerCount: 32, textSlots: { slotCount: 256, maxLen: 1024 }, macros: { count: 128 } })
       expect(data.argos.tapDances).toHaveLength(255)
       expect(data.leds).toHaveLength(32)
       const send = vi.spyOn(device, 'sendReport')
@@ -472,6 +473,48 @@ describe('keyboard configuration backup', () => {
       expect(await receiver.via.getKeycode(31, 0, 0)).toBe(0x7f3f)
       expect(await receiver.layerMeta!.getName(31)).toBe('é'.repeat(12))
       expect(await receiver.argos!.getLed(31, 40)).toEqual(led)
+    } finally {
+      await Promise.all([source.close(), receiver.close()])
+    }
+  })
+
+  it('restores v8 tap-hold and OS profiles and validates them before any writes', async () => {
+    const opts = { productId: 0x1832, tapHold: true, osProfile: true } as const
+    const source = await openSession(createSimulatedDevice(opts))
+    const device = createSimulatedDevice(opts)
+    const receiver = await openSession(device)
+    try {
+      const layout = parseLayout(definitionFor(opts.productId)!)
+      const inherit = { permissiveHold: 'inherit', holdOnOtherKeyPress: 'inherit', chordalHold: 'inherit', tappingTerm: 0 } as const
+      const override = { ...inherit, permissiveHold: 'off', chordalHold: 'on', tappingTerm: 365 } as const
+      const profile = { enabled: true, swapCtrlGui: true, defaultLayer: 3 }
+      const global = { ...await source.tapHold!.getGlobal(), tappingTerm: 290, flowTap: false }
+      await source.tapHold!.setGlobal(global)
+      await source.tapHold!.setKey(0, 2, override)
+      await receiver.tapHold!.setKey(0, 1, override)
+      await source.osProfile!.setProfile(HostOs.MacOS, profile)
+      const json = await exportConfig(source, layout, 'builtin')
+      const send = vi.spyOn(device, 'sendReport')
+      const badKey = JSON.parse(json)
+      badKey.tapHold.keys[0][2].chordalHold = 'yes'
+      await expect(importConfig(receiver, layout, JSON.stringify(badKey))).rejects.toThrow('chordal hold override')
+      const badOs = JSON.parse(json)
+      badOs.osProfiles[HostOs.MacOS].defaultLayer = 8
+      await expect(importConfig(receiver, layout, JSON.stringify(badOs))).rejects.toThrow('OS profile default layer')
+      expect(send.mock.calls.every(([, report]) => (report as Uint8Array)[0] === 0x08)).toBe(true)
+      expect((await importConfig(receiver, layout, json)).written).toEqual(expect.arrayContaining(['Tap-hold', 'OS profiles']))
+      expect(await receiver.tapHold!.getGlobal()).toEqual(global)
+      expect(await receiver.tapHold!.getKey(0, 2)).toEqual(override)
+      expect(await receiver.tapHold!.getKey(0, 1)).toEqual(inherit)
+      expect(await receiver.osProfile!.getProfile(HostOs.MacOS)).toEqual(profile)
+      expect((await receiver.osProfile!.info()).applied).toBe(false)
+
+      const prior = JSON.parse(json)
+      prior.version = 7
+      delete prior.tapHold
+      delete prior.osProfiles
+      expect((await importConfig(receiver, layout, JSON.stringify(prior))).written).not.toContain('Tap-hold')
+      expect(await receiver.tapHold!.getKey(0, 2)).toEqual(override)
     } finally {
       await Promise.all([source.close(), receiver.close()])
     }

@@ -4,12 +4,14 @@ import {
 } from './keyboards'
 import type { ArgosComboDefinition, ArgosLed, ArgosTapDance } from './protocol/argos'
 import { HidUnsupportedError } from './protocol/bytes'
+import { HostOs, type OsProfile } from './protocol/osProfile'
 import type { PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from './protocol/pointer'
 import type { KeyboardSession } from './protocol/session'
+import { TapHoldFeature, type TapHoldGlobal, type TapHoldKey, type TapHoldOverride } from './protocol/tapHold'
 import { TEXT_SLOT_COUNT, TEXT_SLOT_MAX_LEN } from './protocol/textSlots'
 import type { ViaRgbColor, ViaClient } from './protocol/via'
 
-const VERSION = 7
+const VERSION = 8
 const LEGACY_LED_LAYERS = 10
 const MAX_LAYERS = 32
 const MAX_MACROS = 128
@@ -30,6 +32,13 @@ type ArgosBackup = {
   combos: ArgosComboDefinition[]
   tapDances: ArgosTapDance[]
 }
+type TapHoldBackup = {
+  rows: number
+  cols: number
+  supported: number
+  global: TapHoldGlobal
+  keys: TapHoldKey[][]
+}
 type Backup = {
   version: typeof VERSION
   vendorId: number
@@ -45,6 +54,8 @@ type Backup = {
   layers: number[][]
   layerMeta?: { visibleCount: number; names: string[] }
   textSlots?: { slotCount: number; maxLen: number; slots: string[] }
+  tapHold?: TapHoldBackup
+  osProfiles?: OsProfile[]
   encoderIndices?: number[]
   encoders?: Encoder[][]
   macros?: MacroBackup
@@ -115,7 +126,7 @@ function backupEncoderIndices(info: KeyboardSession['info'], layout: Layout): nu
 }
 
 export async function exportConfig(
-  { info, via, argos, pointer, textSlots, layerMeta }: KeyboardSession,
+  { info, via, argos, pointer, textSlots, layerMeta, tapHold, osProfile }: KeyboardSession,
   layout: Layout,
   definitionSource: Backup['definitionSource'],
   hardwareId?: string,
@@ -144,6 +155,14 @@ export async function exportConfig(
     const { slotCount, maxLen } = await textSlots.info()
     data.textSlots = { slotCount, maxLen, slots: await readEach(slotCount, slot => textSlots.read(slot)) }
   }
+  if (tapHold) {
+    const { rows, cols, supported } = await tapHold.info()
+    data.tapHold = {
+      rows, cols, supported, global: await tapHold.getGlobal(),
+      keys: await readEach(rows, row => readEach(cols, col => tapHold.getKey(row, col))),
+    }
+  }
+  if (osProfile) data.osProfiles = await readEach(HostOs.IOS + 1, os => osProfile.getProfile(os))
   if (encoderIndices.length) {
     data.encoderIndices = encoderIndices
     data.encoders = await readEach(layerCount, async layer => {
@@ -221,12 +240,53 @@ function numbers<K extends string>(value: unknown, keys: readonly K[], max: numb
   return Object.fromEntries(keys.map(key => [key, int(fields[key], max, `${field}: ${key}`)])) as Record<K, number>
 }
 
+function tapHoldOverride(value: unknown, field: string): TapHoldOverride {
+  if (value !== 'inherit' && value !== 'on' && value !== 'off') invalid(field)
+  return value
+}
+
+function parseTapHold(value: unknown, rows: number, cols: number): TapHoldBackup {
+  const backup = record(value, 'tap-hold')
+  if (backup.rows !== rows || backup.cols !== cols) invalid('tap-hold matrix dimensions do not match this keyboard')
+  const supported = int(backup.supported, 0x3f, 'tap-hold supported features')
+  const fields = record(backup.global, 'global tap-hold')
+  function feature<T>(bit: TapHoldFeature, value: T, inactive: T, field: string): T {
+    if (value !== inactive && !(supported & bit)) invalid(`tap-hold feature ${field} is not supported by the backup`)
+    return value
+  }
+  const global = {
+    chordalHold: feature(TapHoldFeature.ChordalHold, bool(fields.chordalHold, 'chordal hold'), false, 'chordal hold'),
+    permissiveHold: feature(TapHoldFeature.PermissiveHold, bool(fields.permissiveHold, 'permissive hold'), false, 'permissive hold'),
+    holdOnOtherKeyPress: feature(TapHoldFeature.HoldOnOtherKeyPress, bool(fields.holdOnOtherKeyPress, 'hold on other key press'), false, 'hold on other key press'),
+    flowTap: feature(TapHoldFeature.FlowTap, bool(fields.flowTap, 'flow tap'), false, 'flow tap'),
+    tappingTerm: feature(TapHoldFeature.TappingTerm, int(fields.tappingTerm, WORD, 'tapping term'), 0, 'tapping term'),
+    quickTapTerm: feature(TapHoldFeature.QuickTapTerm, int(fields.quickTapTerm, WORD, 'quick tap term'), 0, 'quick tap term'),
+    flowTapTerm: feature(TapHoldFeature.FlowTap, int(fields.flowTapTerm, WORD, 'flow tap term'), 0, 'flow tap term'),
+  }
+  const keys = size(backup.keys, rows, 'tap-hold rows').map(row =>
+    size(row, cols, 'tap-hold columns').map((key): TapHoldKey => {
+      const fields = record(key, 'per-key tap-hold override')
+      return {
+        permissiveHold: feature(TapHoldFeature.PermissiveHold, tapHoldOverride(fields.permissiveHold, 'permissive hold override'), 'inherit', 'permissive hold'),
+        holdOnOtherKeyPress: feature(TapHoldFeature.HoldOnOtherKeyPress, tapHoldOverride(fields.holdOnOtherKeyPress, 'hold on other key press override'), 'inherit', 'hold on other key press'),
+        chordalHold: feature(TapHoldFeature.ChordalHold, tapHoldOverride(fields.chordalHold, 'chordal hold override'), 'inherit', 'chordal hold'),
+        tappingTerm: feature(TapHoldFeature.TappingTerm, int(fields.tappingTerm, WORD, 'per-key tapping term'), 0, 'tapping term'),
+      }
+    }),
+  )
+  return { rows, cols, supported, global, keys }
+}
+
+function sameSettings<T extends object>(a: T, b: T) {
+  return (Object.keys(a) as (keyof T)[]).every(key => a[key] === b[key])
+}
+
 function sameKeys(a: readonly number[], b: readonly number[]) {
   return a.length === b.length && a.every((key, i) => key === b[i])
 }
 
 export async function importConfig(
-  { info, via, argos, pointer, textSlots, layerMeta }: KeyboardSession,
+  { info, via, argos, pointer, textSlots, layerMeta, tapHold, osProfile }: KeyboardSession,
   layout: Layout,
   json: string,
   onProgress?: (progress: ImportProgress) => void,
@@ -287,6 +347,7 @@ export async function importConfig(
   const layers = size(data.layers, savedLayerCount, 'keymap layers').map((layer, index) =>
     size(layer, rows * cols, `layer ${index}`).map(key => int(key, WORD, `layer ${index} keycode`)),
   )
+  const savedTapHold = version >= 8 && data.tapHold !== undefined ? parseTapHold(data.tapHold, rows, cols) : undefined
 
   // Stage every write only after its data and the receiver's capacities have been checked.
   const jobs: { section: string; write: () => Promise<void> }[] = []
@@ -343,6 +404,24 @@ export async function importConfig(
     } else {
       summary.skipped.push('Layer metadata (not supported by this firmware)')
     }
+  }
+
+  if (version >= 8 && data.osProfiles !== undefined) {
+    const profiles = size(data.osProfiles, HostOs.IOS + 1, 'OS profiles').map((item): OsProfile => {
+      const entry = record(item, 'OS profile')
+      return {
+        enabled: bool(entry.enabled, 'OS profile enabled'),
+        swapCtrlGui: bool(entry.swapCtrlGui, 'OS profile Ctrl/GUI swap'),
+        defaultLayer: entry.defaultLayer === null ? null : int(entry.defaultLayer, savedLayerCount - 1, 'OS profile default layer'),
+      }
+    })
+    if (osProfile) {
+      jobs.push({ section: 'OS profiles', write: async () => {
+        for (const [os, profile] of profiles.entries()) {
+          if (!sameSettings(profile, await osProfile.getProfile(os))) await osProfile.setProfile(os, profile)
+        }
+      } })
+    } else summary.skipped.push('OS profiles (not supported by this firmware)')
   }
 
   const encoderIndices = new Set(backupEncoderIndices(info, layout))
@@ -453,6 +532,21 @@ export async function importConfig(
       await argos.setWelcomeMessageDisplayed(welcome)
     } })
   } else summary.skipped.push('Combos', 'Tap dances', 'Terms and Argos preferences')
+
+  // Compare global tuning after restoring Argos terms, which can supply its inherited values.
+  if (savedTapHold) {
+    if (tapHold) {
+      const target = await tapHold.info()
+      if (target.rows !== rows || target.cols !== cols) invalid('tap-hold matrix dimensions do not match this keyboard')
+      if ((savedTapHold.supported & target.supported) !== savedTapHold.supported) invalid('tap-hold feature set exceeds this keyboard’s capabilities')
+      jobs.push({ section: 'Tap-hold', write: async () => {
+        if (!sameSettings(savedTapHold.global, await tapHold.getGlobal())) await tapHold.setGlobal(savedTapHold.global)
+        for (const [row, keys] of savedTapHold.keys.entries()) for (const [col, key] of keys.entries()) {
+          if (!sameSettings(key, await tapHold.getKey(row, col))) await tapHold.setKey(row, col, key)
+        }
+      } })
+    } else summary.skipped.push('Tap-hold (not supported by this firmware)')
+  }
 
   const pointing = data.pointer === undefined ? undefined : record(data.pointer, 'pointing settings')
   const pointingType = pointing && int(pointing.type, BYTE, 'pointing device type')
