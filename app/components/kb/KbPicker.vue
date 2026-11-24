@@ -374,8 +374,14 @@ function pick(code: number) {
         <Alert v-if="!filter && category === 'layer'">
           <AlertTitle>{{ t('picker.layerNames') }}</AlertTitle>
           <AlertDescription class="flex flex-wrap gap-2">
-            <Badge v-for="(name, index) in layers" :key="index" variant="secondary" class="h-auto whitespace-normal tabular-nums">
-              {{ index }} – {{ name || t('keymap.layerNumber', { index }) }}
+            <Badge
+              v-for="(name, index) in layers" :key="index" variant="outline"
+              class="h-7 gap-1.5 rounded-full px-2.5 whitespace-nowrap" :style="{ '--layer-color': `var(--layer-${index % 8})` }"
+            >
+              <span class="size-2 shrink-0 rounded-full bg-(--layer-color)" aria-hidden="true" />
+              <span class="font-mono text-xs">{{ index }}</span>
+              <!-- Same as the layer pills above the board: unnamed layers show only their number. -->
+              <span v-if="name && name !== t('keymap.layerNumber', { index })" class="text-foreground">{{ name }}</span>
             </Badge>
             <p v-if="layers.length > 16" class="w-full text-pretty">{{ t('picker.layerLimit') }}</p>
           </AlertDescription>
