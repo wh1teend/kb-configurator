@@ -5,8 +5,8 @@ import AppLogo from '~/components/app/AppLogo.vue'
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
-import { Checkbox } from '~/components/ui/checkbox'
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '~/components/ui/field'
+import { Field, FieldContent, FieldDescription, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from '~/components/ui/field'
+import { Switch } from '~/components/ui/switch'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { Separator } from '~/components/ui/separator'
 import { Spinner } from '~/components/ui/spinner'
@@ -87,8 +87,8 @@ async function run(action: () => Promise<void>, reopening = false) {
             </AlertDescription>
           </Alert>
 
-          <div class="grid grid-cols-2 gap-2">
-            <Button type="button" class="col-span-2" :disabled="!webHidAvailable || opening" @click="run(connect)">
+          <div class="grid grid-cols-1 gap-2 min-[420px]:grid-cols-2">
+            <Button type="button" class="min-[420px]:col-span-2" :disabled="!webHidAvailable || opening" @click="run(connect)">
               {{ t('connect.connect') }}
             </Button>
             <Button type="button" variant="outline" :disabled="!webHidAvailable || opening" @click="run(reconnect, true)">
@@ -117,10 +117,15 @@ async function run(action: () => Promise<void>, reopening = false) {
                   </Select>
                 </Field>
                 <AppHalfHardwareControls v-model="hardware" :board="model" :disabled="opening" />
-                <Field orientation="horizontal" class="gap-2" :data-disabled="opening">
-                  <Checkbox id="example-argos" v-model="argos" :disabled="opening" />
-                  <FieldLabel for="example-argos">{{ t('connect.argos') }}</FieldLabel>
-                </Field>
+                <FieldLabel for="example-argos">
+                  <Field orientation="horizontal" :data-disabled="opening || undefined">
+                    <FieldContent>
+                      <FieldTitle>{{ t('connect.argos') }}</FieldTitle>
+                      <FieldDescription>{{ t('connect.argosHint') }}</FieldDescription>
+                    </FieldContent>
+                    <Switch id="example-argos" v-model="argos" :disabled="opening" />
+                  </Field>
+                </FieldLabel>
                 <Button type="submit" variant="secondary" class="w-full" :disabled="opening">
                   {{ t('connect.loadExample') }}
                 </Button>

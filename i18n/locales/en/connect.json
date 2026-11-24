@@ -11,6 +11,7 @@
     "noGrant": "No previously granted keyboard was found. Use Connect to choose a keyboard.",
     "tryExample": "Try an example keymap",
     "argos": "Argos firmware",
+    "argosHint": "Combos, tap dance, per-key lighting and pointer modes.",
     "loadExample": "Load example",
     "otherKeyboard": "Using another VIA keyboard? {design} to load its layout.",
     "design": "Open Design",
