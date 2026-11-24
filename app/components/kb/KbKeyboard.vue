@@ -446,14 +446,18 @@ function onDrop(event: DragEvent) {
 .kb-small { font-size: clamp(7px, calc(var(--unit) * .16), 10px); }
 .kb-secondary {
   font-size: clamp(6px, calc(var(--unit) * .15), 9px);
-  color: var(--target-layer, var(--muted-foreground));
+  color: var(--muted-foreground);
   font-family: var(--font-mono);
   white-space: nowrap;
 }
 .kb-layer-label { color: var(--target-layer); }
+/* Layer keys: solid chip in the target layer's color with dark text, readable at small sizes. */
 .kb-cap[data-layer-key] .kb-secondary {
-  background: color-mix(in oklab, var(--target-layer) 18%, transparent);
-  padding-inline: .25em;
+  background: var(--target-layer);
+  color: var(--background);
+  font-weight: 700;
+  font-size: clamp(7px, calc(var(--unit) * .17), 10px);
+  padding: .05em .35em;
 }
 .kb-badge, .kb-secondary {
   border-radius: 2px;

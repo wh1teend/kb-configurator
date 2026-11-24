@@ -89,7 +89,7 @@ watch(layer, index => { if (index !== editing.value) editing.value = undefined }
       <div ref="list" class="min-w-0 flex-1 overflow-x-auto overscroll-x-contain px-1 py-1.5">
         <ToggleGroup
           type="single" :model-value="layer" :disabled="disabled" :aria-label="t('keymap.layers')"
-          :spacing="1" class="w-max" @update:model-value="selectLayer"
+          :spacing="1" class="mx-auto w-max" @update:model-value="selectLayer"
         >
           <ContextMenu v-for="(name, index) in names" :key="index">
             <ContextMenuTrigger as-child :disabled="disabled || !manage">
@@ -126,7 +126,7 @@ watch(layer, index => { if (index !== editing.value) editing.value = undefined }
               <EllipsisIcon aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
+          <DropdownMenuContent align="end" class="w-max whitespace-nowrap">
             <DropdownMenuGroup>
               <DropdownMenuItem :disabled="nameMax === undefined" @select="startRename(layer)">
                 <PencilIcon aria-hidden="true" />{{ t('keymap.renameSelectedLayer') }}
