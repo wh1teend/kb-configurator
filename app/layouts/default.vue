@@ -50,12 +50,12 @@ async function reconnectKeyboard() {
     <SidebarInset class="min-w-0">
       <div v-if="session || recovering" class="flex items-center gap-2 border-b px-3 py-2 md:hidden">
         <SidebarTrigger :aria-label="t('shell.toggleNav')" />
-        <span class="text-sm font-semibold">Charybdis</span>
+        <span class="text-sm font-semibold">BastardKB</span>
         <div class="ml-auto"><AppCommandButton compact /></div>
       </div>
       <header v-if="!session && !recovering && onConnectPage" class="absolute inset-x-0 top-0 flex items-center justify-between gap-4 p-4">
         <div class="flex flex-col">
-          <p class="text-lg leading-tight font-bold">Charybdis</p>
+          <p class="text-lg leading-tight font-bold">BastardKB</p>
           <p class="text-xs text-muted-foreground">{{ t('shell.configurator') }}</p>
         </div>
         <div class="flex items-center gap-2">

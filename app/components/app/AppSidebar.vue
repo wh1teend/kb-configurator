@@ -53,7 +53,7 @@ async function disconnectKeyboard() {
       </Button>
       <AppKeyboardInfo v-if="session && definition" :collapsed="compact" />
       <div v-else-if="!compact" class="flex flex-col">
-        <p class="font-semibold">Charybdis</p>
+        <p class="font-semibold">BastardKB</p>
         <p class="text-xs text-muted-foreground">{{ t('shell.configurator') }}</p>
       </div>
     </SidebarHeader>

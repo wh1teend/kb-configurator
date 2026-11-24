@@ -1,4 +1,4 @@
-# Charybdis Configurator
+# BastardKB Configurator
 
 Local WebHID configurator for BastardKB Charybdis and Dilemma keyboards running
 VIA-compatible QMK firmware. Use Chrome or Edge to connect. Some features

@@ -2,7 +2,7 @@
 const { locale, t } = useI18n()
 useHead(() => ({
   htmlAttrs: { lang: locale.value },
-  title: `Charybdis · ${t('shell.configurator')}`,
+  title: `BastardKB · ${t('shell.configurator')}`,
 }))
 </script>
 
