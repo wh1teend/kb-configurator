@@ -43,6 +43,7 @@ const backupTask = ref<'export' | 'import' | null>(null)
 const progress = ref<{ completed: number; total: number; section: string } | null>(null)
 const deviceBlocked = computed(() => status.value !== 'connected' || backupTask.value !== null)
 const blocked = computed(() => deviceBlocked.value || !!typing.value?.busy || !!osProfiles.value?.busy)
+const hasLeftColumn = computed(() => !!session.value?.tapHold || !!session.value?.argos)
 const { change, flushWrites, pending } = useSettingWrites(blocked)
 let revision = 0
 
@@ -265,13 +266,10 @@ async function upload(event: Event) {
       <p class="max-w-prose text-sm text-pretty text-muted-foreground">{{ t('settings.description') }}</p>
     </header>
 
-    <div v-if="session.tapHold || session.osProfile" :class="cn('grid min-w-0 items-start gap-4', session.tapHold && session.osProfile && '@4xl:grid-cols-2')">
-      <SettingsTyping v-if="session.tapHold" ref="typing" :blocked="deviceBlocked || !!osProfiles?.busy" />
-      <SettingsOperatingSystems v-if="session.osProfile" ref="osProfiles" :blocked="deviceBlocked || !!typing?.busy" />
-    </div>
-
-    <div :class="cn('grid min-w-0 items-start gap-4', session.argos ? '@3xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'max-w-xl')">
-      <div v-if="session.argos" class="flex min-w-0 flex-col gap-4">
+    <!-- Two independent columns so tall cards don't leave gaps next to short ones. -->
+    <div :class="cn('grid min-w-0 items-start gap-4', hasLeftColumn ? '@4xl:grid-cols-2' : 'max-w-xl')">
+      <div v-if="hasLeftColumn" class="flex min-w-0 flex-col gap-4">
+        <SettingsTyping v-if="session.tapHold" ref="typing" :blocked="deviceBlocked || !!osProfiles?.busy" />
         <Card v-if="session.argos" role="region" aria-labelledby="terms-heading">
           <CardHeader>
             <CardTitle><h2 id="terms-heading">{{ t(session.tapHold ? 'settings.terms.combo.label' : 'settings.terms.title') }}</h2></CardTitle>
@@ -296,8 +294,8 @@ async function upload(event: Event) {
           </CardContent>
         </Card>
       </div>
-
       <div class="flex min-w-0 flex-col gap-4">
+        <SettingsOperatingSystems v-if="session.osProfile" ref="osProfiles" :blocked="deviceBlocked || !!typing?.busy" />
         <Card role="region" aria-labelledby="backup-heading">
           <CardHeader>
             <CardTitle><h2 id="backup-heading">{{ t('settings.backup.title') }}</h2></CardTitle>
