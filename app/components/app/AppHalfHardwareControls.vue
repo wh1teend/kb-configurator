@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { allowedPointers, type Handedness, type HardwareConfig, type KeyboardModel, type PointerKind } from '~/lib/keyboards'
 import { changeEncoderSide, encoderLocked } from '~/lib/connectedHardware'
+import { Checkbox } from '~/components/ui/checkbox'
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '~/components/ui/field'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
+
+const { t } = useI18n()
+const id = useId()
 
 const props = defineProps<{
   board: KeyboardModel
@@ -11,9 +17,11 @@ const props = defineProps<{
 }>()
 const hardware = defineModel<HardwareConfig>({ required: true })
 const sides = ['left', 'right'] as const
-const sideLabel = { left: 'Left half', right: 'Right half' }
-const pointerLabel: Record<PointerKind, string> = {
-  none: 'None', trackball: 'Trackball', cirque: 'Cirque touchpad', procyon: 'Procyon touchpad',
+const pointerKeys: Record<PointerKind, string> = {
+  none: 'common.none',
+  trackball: 'shell.hardware.trackball',
+  cirque: 'shell.hardware.cirque',
+  procyon: 'shell.hardware.procyon',
 }
 const pointers = computed(() => allowedPointers(props.board))
 const pointerOptions = computed(() => {
@@ -25,54 +33,61 @@ const pointerOptions = computed(() => {
   }
 })
 
-function changePointer(side: Handedness, event: Event) {
-  const pointer = (event.target as HTMLSelectElement).value as PointerKind
-  if (pointerOptions.value[side].includes(pointer)) hardware.value = { ...hardware.value, [side]: { ...hardware.value[side], pointer } }
+function changePointer(side: Handedness, pointer: unknown) {
+  if (pointerOptions.value[side].includes(pointer as PointerKind)) {
+    hardware.value = { ...hardware.value, [side]: { ...hardware.value[side], pointer: pointer as PointerKind } }
+  }
 }
 
 function locked(side: Handedness) {
   return encoderLocked(hardware.value, side, props.encoderCount, props.encoderDetected)
 }
 
-function changeEncoder(side: Handedness, event: Event) {
-  const checked = (event.target as HTMLInputElement).checked
+function changeEncoder(side: Handedness, value: boolean | 'indeterminate') {
+  const checked = value === true
   hardware.value = changeEncoderSide(hardware.value, side, checked, props.encoderCount, props.encoderDetected)
 }
 </script>
 
 <template>
-  <div class="grid grid-cols-2 gap-2">
-    <fieldset
-      v-for="side in sides"
-      :key="side"
-      :disabled="disabled"
-      class="grid min-w-0 gap-1 rounded-box border border-base-content/15 px-2 pb-1.5"
-    >
-      <legend class="px-1 text-xs font-semibold">{{ sideLabel[side] }}</legend>
-      <label class="grid min-w-0 gap-1 text-xs text-base-content/75">
-        Pointer
-        <select
-          :value="hardware[side].pointer"
-          :aria-label="`${sideLabel[side]} pointer`"
-          :disabled="requiredPointer?.side === side && !!requiredPointer.kind"
-          :title="requiredPointer?.side === side ? 'Pointing device detected on this half' : undefined"
-          class="select select-sm w-full min-w-0 px-2 pr-6 text-xs"
-          @change="changePointer(side, $event)"
-        >
-          <option v-for="kind in pointerOptions[side]" :key="kind" :value="kind">{{ pointerLabel[kind] }}</option>
-        </select>
-      </label>
-      <label class="flex min-h-8 items-center gap-1.5 text-sm">
-        <input
-          type="checkbox"
-          class="checkbox checkbox-primary checkbox-sm"
-          :aria-label="`${sideLabel[side]} encoder`"
-          :checked="hardware[side].encoder"
-          :disabled="locked(side)"
-          @change="changeEncoder(side, $event)"
-        >
-        Encoder
-      </label>
-    </fieldset>
+  <div class="grid grid-cols-2 gap-3">
+    <FieldSet v-for="side in sides" :key="side" :disabled="disabled" class="min-w-0 gap-3">
+      <FieldLegend variant="label">{{ t(`shell.hardware.${side}`) }}</FieldLegend>
+      <FieldGroup class="gap-2">
+        <Field class="min-w-0 gap-1">
+          <FieldLabel :for="`${id}-${side}-pointer`">{{ t('shell.hardware.pointer') }}</FieldLabel>
+          <Select
+            :model-value="hardware[side].pointer"
+            :disabled="disabled || (requiredPointer?.side === side && !!requiredPointer.kind)"
+            @update:model-value="changePointer(side, $event)"
+          >
+            <SelectTrigger
+              :id="`${id}-${side}-pointer`"
+              size="sm"
+              class="w-full min-w-0"
+              :title="requiredPointer?.side === side ? t('shell.hardware.detected') : undefined"
+              :aria-label="t('shell.hardware.controlLabel', { control: t('shell.hardware.pointer'), half: t(`shell.hardware.${side}`) })"
+            >
+              <SelectValue>{{ t(pointerKeys[hardware[side].pointer]) }}</SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem v-for="kind in pointerOptions[side]" :key="kind" :value="kind">{{ t(pointerKeys[kind]) }}</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field orientation="horizontal" class="gap-2" :data-disabled="disabled || locked(side)">
+          <Checkbox
+            :id="`${id}-${side}-encoder`"
+            :aria-label="t('shell.hardware.controlLabel', { control: t('shell.hardware.encoder'), half: t(`shell.hardware.${side}`) })"
+            :model-value="hardware[side].encoder"
+            :disabled="disabled || locked(side)"
+            @update:model-value="changeEncoder(side, $event)"
+          />
+          <FieldLabel :for="`${id}-${side}-encoder`">{{ t('shell.hardware.encoder') }}</FieldLabel>
+        </Field>
+      </FieldGroup>
+    </FieldSet>
   </div>
 </template>

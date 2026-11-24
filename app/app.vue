@@ -1,5 +1,9 @@
 <script setup lang="ts">
-useHead({ htmlAttrs: { 'data-theme': 'dim' } })
+const { locale, t } = useI18n()
+useHead(() => ({
+  htmlAttrs: { lang: locale.value },
+  title: `Charybdis · ${t('shell.configurator')}`,
+}))
 </script>
 
 <template>

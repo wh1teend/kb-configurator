@@ -1,35 +1,44 @@
 <script setup lang="ts">
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '~/components/ui/alert-dialog'
+import { Button } from '~/components/ui/button'
+
+const { t } = useI18n()
 const { request, answer, cancelAll } = useConfirm()
-const dialog = useTemplateRef<HTMLDialogElement>('dialog')
-const titleId = useId()
-const messageId = useId()
+let opener: HTMLElement | undefined
 
-watch([request, dialog], ([current, element]) => {
-  if (!element) return
-  if (element.open) element.close()
-  if (current) element.showModal()
-}, { flush: 'post' })
+function cancel(open: boolean) {
+  if (!open) answer(false)
+}
 
+function restoreFocus() {
+  opener?.focus()
+  opener = undefined
+}
+
+watch(request, (current, previous) => {
+  if (current && !previous && document.activeElement instanceof HTMLElement) opener = document.activeElement
+})
 onUnmounted(cancelAll)
 </script>
 
 <template>
-  <dialog
-    ref="dialog"
-    class="modal"
-    :aria-labelledby="titleId"
-    :aria-describedby="request?.message ? messageId : undefined"
-    @cancel.prevent="answer(false)"
-  >
-    <div v-if="request" class="modal-box">
-      <h2 :id="titleId" class="text-lg font-bold text-balance">{{ request.title }}</h2>
-      <p v-if="request.message" :id="messageId" class="mt-2 text-sm text-pretty">{{ request.message }}</p>
-      <div class="modal-action">
-        <button type="button" class="btn" autofocus @click="answer(false)">Cancel</button>
-        <button type="button" class="btn" :class="request.danger ? 'btn-error' : 'btn-primary'" @click="answer(true)">
-          {{ request.confirmLabel ?? 'Confirm' }}
-        </button>
-      </div>
-    </div>
-  </dialog>
+  <AlertDialog :open="!!request" @update:open="cancel">
+    <AlertDialogContent @close-auto-focus.prevent="restoreFocus">
+      <AlertDialogHeader v-if="request">
+        <AlertDialogTitle>{{ request.title }}</AlertDialogTitle>
+        <AlertDialogDescription :class="{ 'sr-only': !request.message }">
+          {{ request.message ?? request.title }}
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter>
+        <AlertDialogCancel>{{ t('common.cancel') }}</AlertDialogCancel>
+        <Button type="button" :variant="request?.danger ? 'destructive' : 'default'" @click="answer(true)">
+          {{ request?.confirmLabel ?? t('common.confirm') }}
+        </Button>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
 </template>

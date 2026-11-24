@@ -1,8 +1,15 @@
 <script setup lang="ts">
 import AppConfirm from '~/components/app/AppConfirm.vue'
 import AppSidebar from '~/components/app/AppSidebar.vue'
-import AppToasts from '~/components/app/AppToasts.vue'
+import AppLanguageSwitch from '~/components/app/AppLanguageSwitch.vue'
+import { TriangleAlertIcon, XIcon } from '@lucide/vue'
+import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
+import { Button } from '~/components/ui/button'
+import { SidebarInset, SidebarProvider, SidebarTrigger } from '~/components/ui/sidebar'
+import { Toaster } from '~/components/ui/sonner'
+import 'vue-sonner/style.css'
 
+const { t } = useI18n()
 const { session, status, recover, handednessKnown } = useKeyboard()
 const route = useRoute()
 const router = useRouter()
@@ -33,52 +40,56 @@ async function reconnectKeyboard() {
 </script>
 
 <template>
-  <div class="flex min-h-dvh bg-base-100 font-sans text-base-content">
+  <SidebarProvider class="min-h-dvh bg-background text-foreground" :style="{ '--sidebar-width': '15rem', '--sidebar-width-icon': '3rem' }">
     <AppSidebar v-if="session || recovering" :recovering="recovering" />
 
-    <main class="relative flex min-w-0 flex-1 flex-col">
-      <div v-if="!session && !recovering && onConnectPage" class="absolute inset-x-0 top-0 z-10 px-4 pt-3">
-        <p class="text-lg leading-tight font-bold">Charybdis</p>
-        <p class="mt-0.5 text-xs text-base-content/75">Configurator</p>
+    <SidebarInset class="min-w-0">
+      <div v-if="session || recovering" class="flex items-center gap-2 border-b px-3 py-2 md:hidden">
+        <SidebarTrigger :aria-label="t('shell.toggleNav')" />
+        <span class="text-sm font-semibold">Charybdis</span>
+      </div>
+      <header v-if="!session && !recovering && onConnectPage" class="absolute inset-x-0 top-0 flex items-center justify-between gap-4 p-4">
+        <div class="flex flex-col">
+          <p class="text-lg leading-tight font-bold">Charybdis</p>
+          <p class="text-xs text-muted-foreground">{{ t('shell.configurator') }}</p>
+        </div>
+        <AppLanguageSwitch />
+      </header>
+
+      <div v-if="status === 'desynced' || recovering || (session && !handednessKnown && warningDismissedFor !== session.transport)" class="flex flex-col gap-3 px-4 pt-3">
+        <Alert v-if="status === 'desynced' || recovering" variant="destructive">
+          <TriangleAlertIcon aria-hidden="true" />
+          <AlertTitle>{{ t('shell.recovery.title') }}</AlertTitle>
+          <AlertDescription class="flex flex-wrap items-center gap-2">
+            <span>{{ t('shell.recovery.description') }}</span>
+            <Button type="button" variant="outline" size="sm" :disabled="recovering" @click="reconnectKeyboard">
+              {{ t(recovering ? 'shell.recovery.working' : 'shell.recovery.action') }}
+            </Button>
+          </AlertDescription>
+        </Alert>
+        <Alert v-if="session && !handednessKnown && warningDismissedFor !== session.transport" role="status">
+          <TriangleAlertIcon aria-hidden="true" />
+          <AlertTitle>{{ t('shell.firmwareWarning.title') }}</AlertTitle>
+          <AlertDescription>
+            <p>{{ t('shell.firmwareWarning.description') }}</p>
+            <i18n-t keypath="shell.firmwareWarning.guidance" tag="p">
+              <template #path><code>Firmwares/ec11/</code></template>
+            </i18n-t>
+            <Button type="button" variant="outline" size="sm" @click="warningDismissedFor = session.transport">
+              <XIcon data-icon="inline-start" aria-hidden="true" />
+              {{ t('shell.firmwareWarning.dismiss') }}
+            </Button>
+          </AlertDescription>
+        </Alert>
       </div>
 
-      <div class="flex-1" :class="{ 'px-4 pt-3 pb-4': !onConnectPage }">
-        <div v-if="status === 'desynced' || recovering" class="alert alert-error mb-4 flex flex-wrap gap-3">
-          <Icon name="lucide:triangle-alert" class="size-5 shrink-0" aria-hidden="true" />
-          <div role="alert" class="min-w-0 flex-1">
-            <p class="font-semibold">Lost sync with the keyboard</p>
-            <p class="text-sm text-pretty">Reconnect to resume sending commands.</p>
-          </div>
-          <button type="button" class="btn btn-sm" :disabled="recovering" @click="reconnectKeyboard">
-            {{ recovering ? 'Reconnecting…' : 'Reconnect' }}
-          </button>
-        </div>
-        <div
-          v-if="session && !handednessKnown && warningDismissedFor !== session.transport"
-          class="alert alert-warning alert-soft mb-4 flex items-start gap-3"
-        >
-          <Icon name="lucide:triangle-alert" class="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-          <div class="min-w-0 flex-1 text-sm" role="status">
-            <p class="font-semibold">Argos firmware not detected</p>
-            <p class="text-pretty">
-              Combos, key actions (tap dance), per-key RGB, trackball modes and term settings are unavailable.
-              To use these features, install Argos-enabled firmware, such as the Charybdis builds in <code>Firmwares/ec11/</code>.
-            </p>
-          </div>
-          <button
-            type="button"
-            class="btn btn-ghost btn-sm btn-square"
-            aria-label="Dismiss Argos firmware warning"
-            @click="warningDismissedFor = session.transport"
-          >
-            <Icon name="lucide:x" class="size-4" aria-hidden="true" />
-          </button>
-        </div>
+      <!-- Keep daisyUI's local theme variables on existing pages during the migration. -->
+      <div class="flex-1" :class="{ 'px-4 pt-3 pb-4': !onConnectPage }" :data-theme="onConnectPage ? undefined : 'dim'">
         <slot />
       </div>
-    </main>
+    </SidebarInset>
 
-    <AppToasts />
+    <Toaster theme="dark" rich-colors close-button :container-aria-label="t('common.notifications')" :toast-options="{ closeButtonAriaLabel: t('common.dismiss') }" />
     <AppConfirm />
-  </div>
+  </SidebarProvider>
 </template>

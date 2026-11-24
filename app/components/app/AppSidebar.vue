@@ -1,25 +1,36 @@
 <script setup lang="ts">
+import {
+  AlignLeftIcon, AppWindowIcon, CirclePlayIcon, CombineIcon, KeyboardIcon, PaletteIcon,
+  PanelLeftCloseIcon, PanelLeftOpenIcon, PanelsTopLeftIcon, SettingsIcon, ToyBrickIcon, UnplugIcon, XIcon,
+} from '@lucide/vue'
 import AppKeyboardInfo from './AppKeyboardInfo.vue'
+import AppLanguageSwitch from './AppLanguageSwitch.vue'
+import { Button } from '~/components/ui/button'
+import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '~/components/ui/sidebar'
+import { cn } from '~/lib/utils'
 
 const props = defineProps<{ recovering: boolean }>()
 const { session, definition, disconnect } = useKeyboard()
 const route = useRoute()
-const collapsed = ref(window.matchMedia('(max-width: 767px)').matches)
+const { t } = useI18n()
+const { state, isMobile, setOpenMobile, toggleSidebar } = useSidebar()
+const compact = computed(() => !isMobile.value && state.value === 'collapsed')
+const toggleLabel = computed(() => t(isMobile.value ? 'common.close' : compact.value ? 'shell.expand' : 'shell.collapse'))
 const disconnecting = ref(false)
 
 const links = computed(() => {
-  const argosRequired = session.value?.argos ? undefined : 'Requires Argos-enabled firmware'
-  const noRgb = session.value?.info.profile?.matrixLedCount === 0 ? 'This keyboard has no RGB lighting' : undefined
+  const argosRequired = session.value?.argos ? undefined : t('shell.unavailable.argos')
+  const noRgb = session.value?.info.profile?.matrixLedCount === 0 ? t('shell.unavailable.rgb') : undefined
   return [
-    { label: 'Keymap', to: '/keymap', icon: 'lucide:keyboard' },
-    { label: 'Combos', to: '/combos', icon: 'lucide:combine', unavailable: argosRequired },
-    { label: 'Macros', to: '/macros', icon: 'lucide:align-left' },
-    { label: 'Apps', to: '/apps', icon: 'lucide:app-window' },
-    { label: 'Keyboard settings', to: '/settings', icon: 'lucide:settings' },
-    { label: 'RGB configuration', to: '/rgb', icon: 'lucide:palette', unavailable: noRgb },
-    { label: 'Key actions', to: '/key-actions', icon: 'lucide:toy-brick', unavailable: argosRequired },
-    { label: 'Test keyboard', to: '/test', icon: 'lucide:circle-play' },
-    { label: 'Design', to: '/design', icon: 'lucide:panels-top-left' },
+    { label: t('shell.nav.keymap'), to: '/keymap', icon: KeyboardIcon },
+    { label: t('shell.nav.combos'), to: '/combos', icon: CombineIcon, unavailable: argosRequired },
+    { label: t('shell.nav.macros'), to: '/macros', icon: AlignLeftIcon },
+    { label: t('shell.nav.apps'), to: '/apps', icon: AppWindowIcon },
+    { label: t('shell.nav.settings'), to: '/settings', icon: SettingsIcon },
+    { label: t('shell.nav.rgb'), to: '/rgb', icon: PaletteIcon, unavailable: noRgb },
+    { label: t('shell.nav.actions'), to: '/key-actions', icon: ToyBrickIcon, unavailable: argosRequired },
+    { label: t('shell.nav.test'), to: '/test', icon: CirclePlayIcon },
+    { label: t('shell.nav.design'), to: '/design', icon: PanelsTopLeftIcon },
   ]
 })
 
@@ -35,73 +46,77 @@ async function disconnectKeyboard() {
 </script>
 
 <template>
-  <aside
-    class="sticky top-0 flex h-dvh shrink-0 flex-col border-r border-base-content/10 bg-base-300"
-    :class="collapsed ? 'w-14' : 'w-60'"
+  <Sidebar
+    collapsible="icon"
+    :mobile-title="t('shell.sidebarTitle')"
+    :mobile-description="t('shell.sidebarDescription')"
   >
-    <div
-      class="flex shrink-0 items-center border-b border-base-content/10"
-      :class="collapsed ? 'flex-col gap-1 py-2' : 'min-h-[61px] gap-0.5 px-2 py-1'"
-    >
-      <button
+    <SidebarHeader :class="cn('items-center border-b border-sidebar-border', compact ? 'flex-col' : 'min-h-16 flex-row')">
+      <Button
         type="button"
-        class="btn btn-ghost btn-sm btn-square"
-        :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
-        :aria-expanded="!collapsed"
-        aria-controls="app-navigation"
-        @click="collapsed = !collapsed"
+        variant="ghost"
+        size="icon"
+        class="shrink-0"
+        :aria-label="toggleLabel"
+        :title="toggleLabel"
+        @click="toggleSidebar"
       >
-        <Icon :name="collapsed ? 'lucide:chevrons-right' : 'lucide:chevrons-left'" class="size-5" aria-hidden="true" />
-      </button>
-      <AppKeyboardInfo v-if="session && definition" :collapsed="collapsed" />
-      <div v-else-if="!collapsed">
-        <p class="text-lg leading-tight font-bold">Charybdis</p>
-        <p class="mt-0.5 text-xs text-base-content/75">Configurator</p>
+        <component :is="isMobile ? XIcon : compact ? PanelLeftOpenIcon : PanelLeftCloseIcon" aria-hidden="true" />
+      </Button>
+      <AppKeyboardInfo v-if="session && definition" :collapsed="compact" />
+      <div v-else-if="!compact" class="flex flex-col">
+        <p class="font-semibold">Charybdis</p>
+        <p class="text-xs text-muted-foreground">{{ t('shell.configurator') }}</p>
       </div>
-    </div>
+    </SidebarHeader>
 
-    <nav id="app-navigation" aria-label="Keyboard configuration" class="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-2">
-      <template v-for="link in links" :key="link.to">
-        <span
-          v-if="link.unavailable"
-          role="link"
-          aria-disabled="true"
-          tabindex="0"
-          :aria-label="`${link.label} — ${link.unavailable}`"
-          :title="`${link.label} — ${link.unavailable}`"
-          class="btn btn-ghost pointer-events-auto! w-full shrink-0 cursor-not-allowed gap-3 px-2 font-semibold text-base-content/55 hover:bg-transparent"
-          :class="collapsed ? 'justify-center' : 'justify-start'"
-        >
-          <Icon :name="link.icon" class="size-4 shrink-0" aria-hidden="true" />
-          <span v-if="!collapsed">{{ link.label }}</span>
-        </span>
-        <NuxtLink
-          v-else
-          :to="link.to"
-          :aria-label="collapsed ? link.label : undefined"
-          :title="collapsed ? link.label : undefined"
-          class="btn w-full shrink-0 gap-3 px-2 font-semibold"
-          :class="[collapsed ? 'justify-center' : 'justify-start', route.path === link.to ? 'btn-primary' : 'btn-ghost']"
-        >
-          <Icon :name="link.icon" class="size-4 shrink-0" aria-hidden="true" />
-          <span v-if="!collapsed">{{ link.label }}</span>
-        </NuxtLink>
-      </template>
-    </nav>
+    <SidebarContent class="p-2">
+      <nav :aria-label="t('shell.navigation')">
+        <SidebarMenu>
+          <SidebarMenuItem v-for="link in links" :key="link.to">
+            <SidebarMenuButton v-if="link.unavailable" as-child>
+              <span
+                role="link"
+                aria-disabled="true"
+                tabindex="0"
+                :aria-label="t('shell.unavailable.label', { page: link.label, reason: link.unavailable })"
+                :title="link.unavailable"
+                class="pointer-events-auto!"
+              >
+                <component :is="link.icon" aria-hidden="true" />
+                <span>{{ link.label }}</span>
+              </span>
+            </SidebarMenuButton>
+            <SidebarMenuButton
+              v-else
+              as-child
+              :is-active="route.path === link.to"
+              :tooltip="link.label"
+            >
+              <NuxtLink :to="link.to" :aria-label="link.label" @click="setOpenMobile(false)">
+                <component :is="link.icon" aria-hidden="true" />
+                <span>{{ link.label }}</span>
+              </NuxtLink>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </nav>
+    </SidebarContent>
 
-    <footer class="flex shrink-0 justify-center border-t border-base-content/10 p-2">
-      <button
+    <SidebarFooter :class="cn('items-center border-t border-sidebar-border', compact ? 'flex-col' : 'flex-row justify-between')">
+      <AppLanguageSwitch :compact="compact" />
+      <Button
         type="button"
-        class="btn btn-ghost btn-sm"
-        :class="{ 'btn-square': collapsed }"
+        variant="ghost"
+        :size="compact ? 'icon' : 'sm'"
         :disabled="recovering || disconnecting"
-        :aria-label="collapsed ? 'Disconnect' : undefined"
-        :title="collapsed ? 'Disconnect' : undefined"
+        :aria-label="t('shell.disconnect')"
+        :title="compact ? t('shell.disconnect') : undefined"
         @click="disconnectKeyboard"
       >
-        <Icon name="lucide:unplug" class="size-4" aria-hidden="true" />
-        <span v-if="!collapsed">Disconnect</span>
-      </button>
-    </footer>
-  </aside>
+        <UnplugIcon data-icon="inline-start" aria-hidden="true" />
+        <span v-if="!compact">{{ t('shell.disconnect') }}</span>
+      </Button>
+    </SidebarFooter>
+  </Sidebar>
 </template>
