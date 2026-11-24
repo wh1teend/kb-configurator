@@ -1,10 +1,10 @@
-# Text Slots helper
+# bastard-agent
 
-Text Slots keys on a supported QMK keyboard send the stored UTF-8 text to this helper over USB. The helper enters it into the focused application using the OS input API, without changing your keyboard layout or clipboard. The text stays on the keyboard; use the Charybdis Configurator to assign and edit slots.
+Text Slots keys on a supported QMK keyboard send the stored UTF-8 text to bastard-agent over USB. The agent enters it into the focused application using the OS input API, without changing your keyboard layout or clipboard. The text stays on the keyboard; use the Charybdis Configurator to assign and edit slots.
 
 ## Install and run
 
-Use the executable from the **Release builds** GitHub Actions artifact for your OS and architecture, or build from this directory with a current stable Rust toolchain:
+Use the `bastard-agent-<target>` **Release builds** GitHub Actions artifact for your OS and architecture, or build from this directory with a current stable Rust toolchain:
 
 ```sh
 cargo build --release --locked
@@ -15,14 +15,14 @@ Keep the executable in a permanent location if you plan to enable **Start at log
 ### macOS
 
 1. Install the Xcode Command Line Tools (`xcode-select --install`) if building from source.
-2. Copy `target/release/text-slots-helper` (or the downloaded executable) somewhere permanent, then launch it. If needed, use `chmod +x text-slots-helper` before running `./text-slots-helper`.
+2. Copy `target/release/bastard-agent` (or the downloaded executable) somewhere permanent, then launch it. If needed, use `chmod +x bastard-agent` before running `./bastard-agent`.
 3. On the first run, follow the Accessibility prompt. In **System Settings → Privacy & Security → Accessibility**, allow the helper. macOS may show your terminal as the requesting app for a command-line launch; grant the permission to the requester you trust. Launch the helper directly from its permanent path before enabling login startup. If it still cannot type, grant the executable itself access and restart it.
 
 The tray-only app appears in the menu bar. A new build or a moved executable may need another Accessibility grant.
 
 ### Windows
 
-Copy `text-slots-helper.exe` (built under `target\release` if building from source) to a permanent folder and double-click it. Look in the system tray overflow if the icon is hidden. A source build needs the Rust MSVC toolchain and Visual Studio Build Tools with **Desktop development with C++**.
+Copy `bastard-agent.exe` (built under `target\release` if building from source) to a permanent folder and double-click it. Look in the system tray overflow if the icon is hidden. A source build needs the Rust MSVC toolchain and Visual Studio Build Tools with **Desktop development with C++**.
 
 Windows blocks normal apps from sending input to higher-integrity windows, including elevated applications. No administrator rights are needed for ordinary use or for **Start at login**.
 
@@ -36,7 +36,7 @@ Install `/etc/udev/rules.d/70-text-slots.rules` with this rule to allow the acti
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="a8f8", TAG+="uaccess"
 ```
 
-If you configure other VID/PID pairs, add one rule per pair with both `ATTRS{idVendor}` and `ATTRS{idProduct}` in lower-case hexadecimal. Apply it with `sudo udevadm control --reload-rules`, then unplug and reconnect the keyboard. `uaccess` applies to a local session; an SSH/service-only account may need an administrator to assign an appropriate narrowly scoped group rule. Do not run the helper as root. For a downloaded binary, run `chmod +x text-slots-helper` if needed, then `./text-slots-helper` from your graphical session.
+If you configure other VID/PID pairs, add one rule per pair with both `ATTRS{idVendor}` and `ATTRS{idProduct}` in lower-case hexadecimal. Apply it with `sudo udevadm control --reload-rules`, then unplug and reconnect the keyboard. `uaccess` applies to a local session; an SSH/service-only account may need an administrator to assign an appropriate narrowly scoped group rule. Do not run the helper as root. For a downloaded binary, run `chmod +x bastard-agent` if needed, then `./bastard-agent` from your graphical session.
 
 Install `zenity` if you want to approve configurator websites from the graphical permission dialog. Without a graphical session or `zenity`, edit `allowed_origins` manually and restart the helper.
 
@@ -48,11 +48,11 @@ Install `zenity` if you want to approve configurator websites from the graphical
 The tray displays the connected keyboard count, foreground app and its matching layer rule, **Per-app layers**, **Pause / Resume**, **Start at login**, **Open log folder**, and **Quit**. Pausing discards slot presses and clears the keyboard's active app layer. Disabling **Per-app layers** also clears the app layer but leaves text typing enabled. The helper rescans about every two seconds and shares the raw HID device with VIA and the Configurator rather than claiming exclusive access.
 
 ```sh
-text-slots-helper --headless  # type and switch app layers without a tray; run in a desktop session
-text-slots-helper --print     # print slot text; no typing, HID writes, app tracking, API, or tray
+bastard-agent --headless  # type and switch app layers without a tray; run in a desktop session
+bastard-agent --print     # print slot text; no typing, HID writes, app tracking, API, or tray
 ```
 
-Diagnostics go to stderr in these modes as well as to rotating log files. `--print` is useful without a graphical session. Press Ctrl+C to stop either command. On Windows, run the release GUI-subsystem executable from a console with `Start-Process -Wait -NoNewWindow .\text-slots-helper.exe -ArgumentList '--print'` in PowerShell, so it can attach to the existing console. Treat connected keyboards as trusted: any matching raw HID interface can send text to the focused application. Test in a text editor before using a new slot in a terminal or a form. Some applications or protected fields reject simulated input. The typing backend does not support NUL characters.
+Diagnostics go to stderr in these modes as well as to rotating log files. `--print` is useful without a graphical session. Press Ctrl+C to stop either command. On Windows, run the release GUI-subsystem executable from a console with `Start-Process -Wait -NoNewWindow .\bastard-agent.exe -ArgumentList '--print'` in PowerShell, so it can attach to the existing console. Treat connected keyboards as trusted: any matching raw HID interface can send text to the focused application. Test in a text editor before using a new slot in a terminal or a form. Some applications or protected fields reject simulated input. The typing backend does not support NUL characters.
 
 ## Configuration
 
@@ -60,9 +60,11 @@ The default accepts VID `0xA8F8` on HID usage page `0xFF60`, usage `0x61`. Addit
 
 | OS | Config directory | Log directory |
 | --- | --- | --- |
-| macOS | `~/Library/Application Support/text-slots-helper` | `~/Library/Logs/text-slots-helper` |
-| Windows | `%APPDATA%\text-slots-helper` | `%LOCALAPPDATA%\text-slots-helper\logs` |
-| Linux | `${XDG_CONFIG_HOME:-~/.config}/text-slots-helper` | `${XDG_STATE_HOME:-~/.local/state}/text-slots-helper/logs` |
+| macOS | `~/Library/Application Support/bastard-agent` | `~/Library/Logs/bastard-agent` |
+| Windows | `%APPDATA%\bastard-agent` | `%LOCALAPPDATA%\bastard-agent\logs` |
+| Linux | `${XDG_CONFIG_HOME:-~/.config}/bastard-agent` | `${XDG_STATE_HOME:-~/.local/state}/bastard-agent/logs` |
+
+Upgrading from `text-slots-helper`: quit the old app and launch `bastard-agent` from its permanent location. If the new config directory does not exist, the agent copies the previous `config.toml`, preserving trusted sites and rules. It leaves the old config and logs intact. The first tray or headless launch moves any enabled **Start at login** registration to the new name and executable.
 
 ```toml
 [[devices]]

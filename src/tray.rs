@@ -21,8 +21,6 @@ use crate::{
     sites::PairingStatus,
 };
 
-const TITLE: &str = "Text Slots";
-
 struct Tray {
     _api: api::Server,
     _watch: Watch,
@@ -62,6 +60,7 @@ impl Tray {
     ) -> Result<Self> {
         let login = Login::new().and_then(|login| Ok((login.enabled()?, login)))
             .inspect_err(|err| warn!(%err, "login startup unavailable")).ok();
+        let title = MenuItem::new(APP_NAME, false, None);
         let connected = MenuItem::new("0 keyboards connected", false, None);
         let foreground = MenuItem::new("In front: No app", false, None);
         let app_layers = CheckMenuItem::new("Per-app layers", true, true, None);
@@ -76,12 +75,12 @@ impl Tray {
         let open_log = MenuItem::new("Open log folder", true, None);
         let quit = MenuItem::new("Quit", true, None);
         let menu = Menu::with_items(&[
-            &connected, &foreground, &assignment, &app_layers, &refresh_apps, &allow_site, &trusted, &pause, &login_item, &open_log, &quit,
+            &title, &connected, &foreground, &assignment, &app_layers, &refresh_apps, &allow_site, &trusted, &pause, &login_item, &open_log, &quit,
         ])?;
         let builder = TrayIconBuilder::new()
             .with_id(APP_NAME)
-            .with_title(TITLE)
-            .with_tooltip(TITLE)
+            .with_title(APP_NAME)
+            .with_tooltip(APP_NAME)
             .with_menu(Box::new(menu));
         #[cfg(target_os = "macos")]
         let builder = builder.with_icon_templated(make_icon()?);
@@ -198,7 +197,7 @@ impl event_loop::App for Tray {
                 let noun = if count == 1 { "keyboard" } else { "keyboards" };
                 let status = format!("{count} {noun} connected");
                 self.connected.set_text(&status);
-                if let Err(err) = self.icon.set_tooltip(Some(format!("{TITLE} — {status}"))) {
+                if let Err(err) = self.icon.set_tooltip(Some(format!("{APP_NAME} — {status}"))) {
                     warn!(%err, "updating tray tooltip failed");
                 }
             }

@@ -2,7 +2,7 @@ use std::{env, path::Path};
 
 use anyhow::{Context, Result, ensure};
 
-use crate::APP_NAME;
+use crate::{APP_NAME, LEGACY_NAME};
 
 pub struct Login {
     #[cfg(target_os = "macos")]
@@ -13,12 +13,14 @@ pub struct Login {
 
 impl Login {
     pub fn new() -> Result<Self> {
+        Self::named(APP_NAME)
+    }
+
+    fn named(name: &str) -> Result<Self> {
         #[cfg(target_os = "macos")]
         {
             let dirs = directories::BaseDirs::new().context("cannot locate the home directory")?;
-            Ok(Self {
-                file: dirs.home_dir().join("Library/LaunchAgents/io.github.wh1teend.text-slots-helper.plist"),
-            })
+            Ok(Self::launch_agent_at(dirs.home_dir(), name))
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -33,8 +35,15 @@ impl Login {
             let path = desktop_exec(path)?;
             #[cfg(target_os = "windows")]
             let path = format!("\"{path}\"");
-            let application = builder.set_app_name(APP_NAME).set_app_path(&path).build()?;
+            let application = builder.set_app_name(name).set_app_path(&path).build()?;
             Ok(Self { application })
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn launch_agent_at(home: &Path, name: &str) -> Self {
+        Self {
+            file: home.join("Library/LaunchAgents").join(format!("io.github.wh1teend.{name}.plist")),
         }
     }
 
@@ -62,7 +71,9 @@ impl Login {
             let escaped = path.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
             let parent = self.file.parent().context("no LaunchAgents directory")?;
             fs::create_dir_all(parent)?;
-            fs::write(&self.file, format!(
+            use std::io::Write;
+            let mut entry = tempfile::NamedTempFile::new_in(parent)?;
+            write!(entry,
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
                  <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
                  <plist version=\"1.0\"><dict>\n\
@@ -70,7 +81,8 @@ impl Login {
                  <key>ProgramArguments</key><array><string>{escaped}</string></array>\n\
                  <key>RunAtLoad</key><true/>\n\
                  </dict></plist>\n"
-            ))?;
+            )?;
+            entry.persist(&self.file).map_err(|err| err.error)?;
         }
         #[cfg(not(target_os = "macos"))]
         {
@@ -80,6 +92,44 @@ impl Login {
                 self.application.disable()?;
             }
         }
+        Ok(())
+    }
+}
+
+pub fn migrate() -> Result<()> {
+    let old = Login::named(LEGACY_NAME)?;
+    if old.enabled()? {
+        migrate_enabled(&old, &Login::new()?)?;
+    }
+    Ok(())
+}
+
+fn migrate_enabled(old: &Login, new: &Login) -> Result<()> {
+    // Preserve the old item if creating the new registration fails.
+    if !new.enabled()? {
+        new.set_enabled(true)?;
+    }
+    old.set_enabled(false)
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn enabled_legacy_item_is_replaced_by_new_label_and_running_binary() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let old = Login::launch_agent_at(home.path(), LEGACY_NAME);
+        let new = Login::launch_agent_at(home.path(), APP_NAME);
+        std::fs::create_dir_all(old.file.parent().unwrap())?;
+        std::fs::write(&old.file, "legacy registration")?;
+
+        migrate_enabled(&old, &new)?;
+
+        assert!(!old.enabled()?);
+        let entry = std::fs::read_to_string(&new.file)?;
+        assert!(entry.contains("<key>Label</key><string>io.github.wh1teend.bastard-agent</string>"));
+        assert!(entry.contains("bastard_agent-"));
         Ok(())
     }
 }

@@ -17,7 +17,7 @@ mod x11_input;
 use std::{
     env, fs,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::{Arc, mpsc::{Receiver, SyncSender, channel, sync_channel}},
 };
@@ -25,17 +25,18 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use directories::BaseDirs;
-use tracing::{Level, error};
+use tracing::{Level, error, warn};
 use tracing_subscriber::{filter::Targets, fmt::writer::MakeWriterExt, prelude::*};
 
 use devices::{Config, Watch};
 use input::TextInput;
 use layers::Layers;
-const APP_NAME: &str = "text-slots-helper";
-const HELP: &str = "Usage: text-slots-helper [--headless | --print]\n\
+const APP_NAME: &str = env!("CARGO_PKG_NAME");
+const LEGACY_NAME: &str = "text-slots-helper";
+const HELP: &str = concat!("Usage: ", env!("CARGO_PKG_NAME"), " [--headless | --print]\n\
     No arguments: run in the system tray and type received text.\n\
     --headless: type received text without a tray.\n\
-    --print: print received text to stdout without typing or starting a tray.";
+    --print: print received text to stdout without typing or starting a tray.");
 
 type Notify = Arc<dyn Fn(Event) + Send + Sync>;
 
@@ -102,9 +103,78 @@ fn main() -> ExitCode {
     }
 }
 
+fn migrate_config(root: &Path) -> Result<PathBuf> {
+    use io::ErrorKind::{AlreadyExists, NotFound};
+
+    let dir = root.join(APP_NAME);
+    let destination = dir.join("config.toml");
+    if dir.try_exists()? {
+        return Ok(destination);
+    }
+    let mut source = match fs::File::open(root.join(LEGACY_NAME).join("config.toml")) {
+        Ok(file) => file,
+        Err(err) if err.kind() == NotFound => return Ok(destination),
+        Err(err) => return Err(err.into()),
+    };
+    let mut temp = tempfile::NamedTempFile::new_in(root)?;
+    io::copy(&mut source, &mut temp)?;
+    temp.as_file().sync_all()?;
+    match fs::create_dir(&dir) {
+        Ok(()) => {
+            if let Err(err) = temp.persist_noclobber(&destination)
+                && err.error.kind() != AlreadyExists
+            {
+                let _ = fs::remove_dir(&dir);
+                return Err(err.error.into());
+            }
+        }
+        Err(err) if err.kind() == AlreadyExists => {}
+        Err(err) => return Err(err.into()),
+    }
+    Ok(destination)
+}
+
+#[cfg(test)]
+mod migration_tests {
+    use super::*;
+
+    #[test]
+    fn copies_legacy_config_once_without_modifying_the_source() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let old = root.path().join(LEGACY_NAME);
+        fs::create_dir(&old)?;
+        let legacy = old.join("config.toml");
+        let original = "# saved settings\nallowed_origins = [\"https://example.com\"]\napp_rules_revision = 4\n\
+            [[app_layers]]\napp = \"editor\"\nname = \"Editor\"\nlayer = 2\n";
+        fs::write(&legacy, original)?;
+        let new = migrate_config(root.path())?;
+        assert_eq!(fs::read_to_string(&new)?, original);
+        let config = Config::read(&new)?;
+        assert_eq!(config.allowed_origins, ["https://example.com"]);
+        assert_eq!(config.app_layers[0].layer, 2);
+        assert_eq!(config.app_rules_revision, 4);
+        fs::write(&new, "api_port = 47510\n")?;
+        assert_eq!(migrate_config(root.path())?, new);
+        assert_eq!(fs::read_to_string(&new)?, "api_port = 47510\n");
+        assert_eq!(fs::read_to_string(legacy)?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn an_existing_empty_new_directory_is_not_migrated() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let old = root.path().join(LEGACY_NAME);
+        fs::create_dir(&old)?;
+        fs::write(old.join("config.toml"), "api_port = 47510\n")?;
+        fs::create_dir(root.path().join(APP_NAME))?;
+        assert!(!migrate_config(root.path())?.try_exists()?);
+        Ok(())
+    }
+}
+
 fn run(mode: Mode) -> Result<()> {
     let dirs = BaseDirs::new().context("cannot locate platform directories")?;
-    let config_path = dirs.config_dir().join(APP_NAME).join("config.toml");
+    let config_path = migrate_config(dirs.config_dir()).context("migrating the previous helper config")?;
     let log_dir: PathBuf = if cfg!(target_os = "macos") {
         dirs.home_dir().join("Library/Logs").join(APP_NAME)
     } else {
@@ -123,7 +193,7 @@ fn run(mode: Mode) -> Result<()> {
         .context("opening the log")?;
     let log = tracing_subscriber::fmt::layer().with_ansi(false);
     let subscriber = tracing_subscriber::registry()
-        .with(Targets::new().with_target("text_slots_helper", Level::INFO));
+        .with(Targets::new().with_target(module_path!(), Level::INFO));
     if mode == Mode::Tray {
         subscriber
             .with(log.with_writer(appender))
@@ -137,6 +207,11 @@ fn run(mode: Mode) -> Result<()> {
     }
 
     let mut config = devices::Config::read(&config_path)?;
+    if mode != Mode::Print
+        && let Err(err) = login::migrate()
+    {
+        warn!(error = %format_args!("{err:#}"), "could not migrate Start at login");
+    }
     let layers = (mode != Mode::Print).then(|| {
         Arc::new(layers::Layers::new(config_path, std::mem::take(&mut config.app_layers), config.app_rules_revision))
     });

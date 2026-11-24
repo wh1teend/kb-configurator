@@ -28,7 +28,7 @@ impl TextInput {
     pub fn new(_config: &crate::devices::Config) -> Self {
         #[cfg(target_os = "macos")]
         if !macos_accessibility_client::accessibility::application_is_trusted_with_prompt() {
-            warn!("Allow the helper in System Settings → Privacy & Security → Accessibility to enable typing");
+            warn!(concat!("Allow ", env!("CARGO_PKG_NAME"), " in System Settings → Privacy & Security → Accessibility to enable typing"));
             return Self(None);
         }
         #[cfg(target_os = "linux")]

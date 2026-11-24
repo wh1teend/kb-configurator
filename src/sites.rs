@@ -153,8 +153,8 @@ impl Sites {
 }
 
 fn dialog(origin: &str) -> Result<bool> {
-    let title = "Text Slots Helper — Trusted sites";
-    let question = format!("Allow {origin} to read your running apps and edit per-app layer rules?");
+    let title = concat!(env!("CARGO_PKG_NAME"), " — Trusted sites");
+    let question = format!("{} wants your permission to let {origin} read your running apps and edit per-app layer rules.", crate::APP_NAME);
     #[cfg(not(target_os = "linux"))]
     {
         use rfd::{MessageButtons, MessageDialogResult, MessageLevel};

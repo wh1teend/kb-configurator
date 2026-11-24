@@ -16,16 +16,16 @@ jobs:
         include:
           - runner: macos-15
             target: aarch64-apple-darwin
-            binary: text-slots-helper
+            binary: bastard-agent
           - runner: macos-15-intel
             target: x86_64-apple-darwin
-            binary: text-slots-helper
+            binary: bastard-agent
           - runner: windows-latest
             target: x86_64-pc-windows-msvc
-            binary: text-slots-helper.exe
+            binary: bastard-agent.exe
           - runner: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            binary: text-slots-helper
+            binary: bastard-agent
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v6
@@ -39,6 +39,6 @@ jobs:
       - run: cargo build --release --locked --target ${{ matrix.target }}
       - uses: actions/upload-artifact@v7
         with:
-          name: text-slots-helper-${{ matrix.target }}
+          name: bastard-agent-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/${{ matrix.binary }}
           if-no-files-found: error
