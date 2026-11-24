@@ -3,6 +3,7 @@ import AppCommandButton from '~/components/app/AppCommandButton.vue'
 import AppCommandPalette from '~/components/app/AppCommandPalette.vue'
 import AppConfirm from '~/components/app/AppConfirm.vue'
 import AppSidebar from '~/components/app/AppSidebar.vue'
+import AppLogo from '~/components/app/AppLogo.vue'
 import AppLanguageSwitch from '~/components/app/AppLanguageSwitch.vue'
 import { TriangleAlertIcon, XIcon } from '@lucide/vue'
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
@@ -50,13 +51,17 @@ async function reconnectKeyboard() {
     <SidebarInset class="min-w-0">
       <div v-if="session || recovering" class="flex items-center gap-2 border-b px-3 py-2 md:hidden">
         <SidebarTrigger :aria-label="t('shell.toggleNav')" />
+        <AppLogo class="size-5 shrink-0" />
         <span class="text-sm font-semibold">BastardKB</span>
         <div class="ml-auto"><AppCommandButton compact /></div>
       </div>
       <header v-if="!session && !recovering && onConnectPage" class="absolute inset-x-0 top-0 flex items-center justify-between gap-4 p-4">
-        <div class="flex flex-col">
-          <p class="text-lg leading-tight font-bold">BastardKB</p>
-          <p class="text-xs text-muted-foreground">{{ t('shell.configurator') }}</p>
+        <div class="flex items-center gap-3">
+          <AppLogo class="size-10 shrink-0" />
+          <div class="flex flex-col">
+            <p class="text-lg leading-tight font-bold">BastardKB</p>
+            <p class="text-xs text-muted-foreground">{{ t('shell.configurator') }}</p>
+          </div>
         </div>
         <div class="flex items-center gap-2">
           <AppCommandButton compact />
