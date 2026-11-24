@@ -38,12 +38,14 @@ describe('VIA layer metadata', () => {
     }
   })
 
-  it('checks UTF-8 name size and bounds before sending writes', async () => {
+  it('reads capabilities for a new client and rejects invalid lengths and bounds without writes', async () => {
     const device = createSimulatedDevice({ productId: 0x1832 })
     const { layerMeta, transport, close } = await openSession(device)
     const send = vi.spyOn(device, 'sendReport')
     try {
       await expect(new LayerMetaClient(transport).setName(1, NAME + '!')).rejects.toThrow('UTF-8')
+      expect(Array.from(send.mock.lastCall![1] as Uint8Array).slice(0, 3)).toEqual([0x08, 0, 0x74])
+      send.mockClear()
       await expect(layerMeta!.setName(1, NAME + '!')).rejects.toThrow('UTF-8')
       await expect(layerMeta!.setName(8, 'x')).rejects.toThrow('Layer')
       await expect(layerMeta!.setVisibleCount(0)).rejects.toThrow('Visible layer count')

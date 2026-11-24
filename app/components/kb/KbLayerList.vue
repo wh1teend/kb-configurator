@@ -18,6 +18,18 @@ const byteCount = computed(() => encoder.encode(draft.value).length)
 const counterId = useId()
 const firmwareRequired = 'Needs firmware with the layer_meta module'
 const removeTitle = computed(() => props.localOnly ? firmwareRequired : layer.value === 0 ? 'Layer 0 cannot be deleted' : 'Delete selected layer')
+const scrollable = computed(() => props.names.length > 8)
+const list = useTemplateRef<HTMLDivElement>('list')
+
+watch([layer, () => props.names.length, editing], () => {
+  const panel = list.value
+  const row = panel?.querySelector(`[data-layer-index="${layer.value}"]`)
+  if (!scrollable.value || !panel || !row) return
+  const item = row.getBoundingClientRect()
+  const bounds = panel.getBoundingClientRect()
+  if (item.top < bounds.top) panel.scrollTop += item.top - bounds.top
+  else if (item.bottom > bounds.bottom) panel.scrollTop += item.bottom - bounds.bottom
+}, { flush: 'post' })
 
 async function startRename(index: number) {
   if (!props.manage || props.disabled || props.nameMax === undefined) return
@@ -41,9 +53,12 @@ watch(layer, index => { if (index !== editing.value) editing.value = undefined }
 <template>
   <div class="w-max max-w-full text-center" role="group" aria-label="Layers">
     <h2 class="mb-2 text-sm font-semibold text-base-content/75">Layers</h2>
-    <div class="join join-vertical rounded-box bg-base-content/10">
+    <div
+      ref="list" class="rounded-box bg-base-content/10"
+      :class="scrollable ? 'flex max-h-72 w-32 max-w-full flex-col overflow-y-auto overscroll-y-contain [scrollbar-gutter:stable]' : 'join join-vertical'"
+    >
       <template v-for="(name, index) in names" :key="index">
-        <form v-if="manage && editing === index" class="join-item flex flex-col gap-1 border-0 p-1" @submit.prevent="finishRename(index)">
+        <form v-if="manage && editing === index" :data-layer-index="index" class="join-item flex flex-col gap-1 border-0 p-1" @submit.prevent="finishRename(index)">
           <input
             ref="nameInput" v-model="draft" type="text" class="input input-xs w-full"
             :aria-label="`Rename layer ${index}`" :aria-describedby="counterId"
@@ -55,12 +70,16 @@ watch(layer, index => { if (index !== editing.value) editing.value = undefined }
           </span>
         </form>
         <button
-          v-else type="button" class="btn join-item min-h-9 justify-center text-sm tabular-nums"
-          :class="layer === index ? 'btn-primary' : 'btn-ghost'"
-          :aria-pressed="layer === index" :disabled="disabled"
+          v-else type="button" class="btn min-h-9 text-sm tabular-nums"
+          :class="[layer === index ? 'btn-primary' : 'btn-ghost', scrollable ? 'btn-sm shrink-0 justify-start gap-1 rounded-none px-2 text-left' : 'join-item justify-center']"
+          :data-layer-index="index" :title="scrollable ? name : undefined" :aria-pressed="layer === index" :disabled="disabled"
           @click="layer = index" @dblclick="startRename(index)"
         >
-          {{ index }} {{ name || `Layer ${index}` }}
+          <template v-if="scrollable">
+            <span class="w-5 shrink-0 text-right">{{ index }}</span>
+            <span class="min-w-0 truncate">{{ name || `Layer ${index}` }}</span>
+          </template>
+          <template v-else>{{ index }} {{ name || `Layer ${index}` }}</template>
         </button>
       </template>
     </div>

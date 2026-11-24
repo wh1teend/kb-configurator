@@ -59,7 +59,11 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
     }
     const initialProfile = deviceProfile()
     const matrix = initialProfile && { rows: initialProfile.rows, cols: initialProfile.cols }
-    const argosProbe = new ArgosClient(transport, initialProfile?.ledCount, matrix && { layers: layerCount, ...matrix })
+    const layerMeta = new LayerMetaClient(transport)
+    const layerMetaInfo = await probe(() => layerMeta.info())
+    // Expanded local firmware ships layer metadata v3 and increases both physical keymap and Argos RGB layers.
+    const rgbLayers = knownVendor && layerMetaInfo?.version === 3 && layerCount === 32 ? 32 : 10
+    const argosProbe = new ArgosClient(transport, initialProfile?.ledCount, matrix && { layers: layerCount, ...matrix }, rgbLayers)
     const argosInfo = await probe(() => argosProbe.getKbInfo())
     const pointerInfo = argosInfo ? await probe(() => pointer.getDeviceInfo()) : null
     const pointerType = pointerInfo?.type
@@ -82,8 +86,6 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
     }
     const textSlots = new TextSlotsClient(transport)
     const textSlotsInfo = await probe(() => textSlots.info())
-    const layerMeta = new LayerMetaClient(transport)
-    const layerMetaInfo = await probe(() => layerMeta.info())
     return {
       transport,
       via,

@@ -1,8 +1,8 @@
 import type { HidTransport } from '../hid/transport'
 import { exchange, uint } from './bytes'
 
-/** Maximum UTF-8 byte length of a layer name (protocol versions 1 and 2). */
-export const LAYER_NAME_MAX_BYTES = 16
+/** Maximum UTF-8 byte length of a v3 layer name; use INFO for the connected limit. */
+export const LAYER_NAME_MAX_BYTES = 24
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -27,8 +27,9 @@ export class LayerMetaClient {
     const maxLayers = data.getUint8(4)
     const visibleCount = data.getUint8(5)
     const nameMax = data.getUint8(6)
-    // Version 2 only adds the host-layer command; names and count are unchanged.
-    if (version < 1 || visibleCount < 1 || visibleCount > maxLayers || nameMax < 1 || nameMax > LAYER_NAME_MAX_BYTES) {
+    const versionNameMax = version === 3 ? LAYER_NAME_MAX_BYTES : 16
+    if (version < 1 || version > 3 || maxLayers > 32 || visibleCount < 1 || visibleCount > maxLayers ||
+      nameMax < 1 || nameMax > versionNameMax) {
       throw new Error('Unsupported Layer Metadata protocol or invalid capabilities')
     }
     this.limits = { maxLayers, nameMax }
@@ -45,8 +46,7 @@ export class LayerMetaClient {
 
   async setName(layer: number, name: string): Promise<void> {
     const bytes = encoder.encode(name)
-    const currentLimit = this.limits?.nameMax ?? LAYER_NAME_MAX_BYTES
-    uint(bytes.length, currentLimit, 'Layer name UTF-8 byte length')
+    uint(bytes.length, this.limits?.nameMax ?? LAYER_NAME_MAX_BYTES, 'Layer name UTF-8 byte length')
     const { maxLayers, nameMax } = this.limits ?? await this.info()
     uint(layer, maxLayers - 1, 'Layer')
     uint(bytes.length, nameMax, 'Layer name UTF-8 byte length')

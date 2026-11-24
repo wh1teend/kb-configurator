@@ -26,6 +26,10 @@ export type SimulatedDeviceOptions = (
   layerMeta?: boolean
   /** Initial simulated secure state; locked by default. */
   secureUnlocked?: boolean
+  /** Expanded firmware by default for composed Argos demos; legacy fixture forms retain old limits. */
+  expanded?: boolean
+  /** Override expanded Text Slots heap capacity for simulator fault tests. */
+  textSlotHeapSize?: number
 }
 
 /** An in-memory Raw HID keyboard with controls for the next reply. */
@@ -96,7 +100,10 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
     ...(hardware.right.encoder ? [0xda, 0xd9] : []), // wheel up/down, right
   ]
   const encoderStride = encoderCount * 2
-  const layers = argos || productId === 0x1836 || productId === 0x1837 ? 8 : Math.max(4, compiled.keymap.length)
+  const expanded = options.expanded ?? Boolean(options.model && argos)
+  const layers = expanded ? 32 : argos || productId === 0x1836 || productId === 0x1837 ? 8 : Math.max(4, compiled.keymap.length)
+  const rgbLayers = expanded ? 32 : 10
+  const macroCount = expanded ? 128 : 16
   let secureUnlocked = options.secureUnlocked ?? false
   const matrix = new Uint8Array(rows) // All built-in targets fit one byte per row.
   const layerSize = rows * cols
@@ -105,7 +112,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const keys = new DataView(keyBytes.buffer)
   const encoders = new Uint16Array(layers * encoderStride)
   // Non-Argos RP2040 defaults: 4096 bytes minus core/VIA, keys, and optional encoder map.
-  const macros = new Uint8Array(argos ? 8192 : 4096 - 41 - keys.byteLength - encoders.byteLength)
+  const macros = new Uint8Array(expanded ? 16384 : argos ? 8192 : 4096 - 41 - keys.byteLength - encoders.byteLength)
 
   const resetKeymap = () => {
     for (let layer = 0; layer < layers; layer++) {
@@ -129,19 +136,20 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const emit = (data: DataView) => {
     if (opened) for (const listener of listeners) listener({ data })
   }
-  const textSlots = hasTextSlots ? simulateTextSlots(emit) : null
-  const layerMeta = hasLayerMeta ? simulateLayerMeta(layers) : null
+  const heapSize = expanded ? uint(options.textSlotHeapSize ?? 24576, 0xffff, 'Text slot heap size') : 0
+  const textSlots = hasTextSlots ? simulateTextSlots(emit, expanded ? 2 : 1, heapSize) : null
+  const layerMeta = hasLayerMeta ? simulateLayerMeta(layers, expanded ? 3 : 2) : null
 
   const rgbMax = board.family === 'Dilemma' ? 176 : 255
   const rgb = { enabled: true, brightness: board.family === 'Dilemma' ? 128 : 64, hue: 0, sat: 255, speed: 32, effect: 13 }
   const rgbEeprom = { ...rgb }
   const comboCount = 24
   const comboKeys = 4
-  const tapDanceCount = 50
+  const tapDanceCount = expanded ? 255 : 50
   const combos = Array.from({ length: comboCount }, () => new Uint16Array(1 + comboKeys))
   const taps = Array.from({ length: tapDanceCount }, () => new Uint16Array(5))
-  const leds = new Uint8Array(10 * ledCount * 6)
-  for (let layer = 1; layer < 10; layer++) {
+  const leds = new Uint8Array(rgbLayers * ledCount * 6)
+  for (let layer = 1; layer < rgbLayers; layer++) {
     const color = fullSaturationRgb((layer * 36) & 255).map(value => Math.trunc(value * rgb.brightness / rgbMax))
     color.push(0, 1, 1)
     for (let i = 0; i < ledCount; i++) leds.set(color, (layer * ledCount + i) * 6)
@@ -214,7 +222,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
             break
         }
         break
-      case 0x0c: data[1] = 16; break
+      case 0x0c: data[1] = macroCount; break
       case 0x0d: view.setUint16(1, macros.length); break
       case 0x0e:
       case 0x0f:
@@ -408,7 +416,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
       matrix[row] = down ? matrix[row]! | mask : matrix[row]! & ~mask
       if (down && !wasDown && textSlots) {
         const slot = keys.getUint16(keyAddress(0, row, col)) - TEXT_SLOT_KEYCODE_BASE
-        if (slot >= 0 && slot < TEXT_SLOT_COUNT) textSlots.press(slot)
+        if (slot >= 0 && slot < (expanded ? TEXT_SLOT_COUNT : 32)) textSlots.press(slot)
       }
     },
     setSecureUnlocked(unlocked) { secureUnlocked = unlocked },

@@ -18,6 +18,7 @@ describe('keycodes', () => {
     ['OSM(MOD_LSFT)', 0x52a2],
     ['TD(7)', 0x5707],
     ['QK_MACRO_3', 0x7703],
+    ['QK_MACRO_127', 0x777f],
     ['MS_WHLU', 0x00d9],
     ['DPI_MOD', 0x7e00],
     ['INVY', 0x7e1f],
@@ -42,7 +43,7 @@ describe('keycodes', () => {
   })
 
   it('rejects malformed input instead of guessing', () => {
-    for (const bad of ['', 'KC_NOPE', 'LT(16, KC_A)', 'LT(1, MO(2))', 'C(RCTL(KC_A))', 'MO(1', 'MT(MOD_X, KC_A)']) {
+    for (const bad of ['', 'KC_NOPE', 'LT(16, KC_A)', 'LT(1, MO(2))', 'C(RCTL(KC_A))', 'MO(1', 'MT(MOD_X, KC_A)', 'QK_MACRO_128']) {
       expect(() => parseKeycode(bad), bad).toThrow(KeycodeParseError)
     }
   })

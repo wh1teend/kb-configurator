@@ -357,12 +357,13 @@ export function useKeymap() {
 
   async function readLayerLeds(s: KeyboardSession, first: number, end: number): Promise<ArgosLed[][] | null | undefined> {
     const { argos, info } = s
-    if (!argos) return undefined
+    const limit = Math.min(end, info.argos?.rgbLayerCount ?? 0)
+    if (!argos || first >= limit) return undefined
     const ledCount = info.profile?.ledCount
-    if (ledCount === undefined || end > 10) return null
+    if (ledCount === undefined) return null
     const layers: ArgosLed[][] = []
     try {
-      for (let layer = first; layer < end; layer++) {
+      for (let layer = first; layer < limit; layer++) {
         const leds: ArgosLed[] = []
         for (let index = 0; index < ledCount; index++) {
           if (session.value !== s) throw new Error('Keyboard disconnected')

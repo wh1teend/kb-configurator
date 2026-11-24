@@ -3,10 +3,13 @@ import type { ArgosComboDefinition, ArgosLed, ArgosTapDance } from './protocol/a
 import { HidUnsupportedError } from './protocol/bytes'
 import type { PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from './protocol/pointer'
 import type { KeyboardSession } from './protocol/session'
+import { TEXT_SLOT_COUNT, TEXT_SLOT_MAX_LEN } from './protocol/textSlots'
 import type { ViaRgbColor, ViaClient } from './protocol/via'
 
 const VERSION = 7
-const LED_LAYERS = 10 // The Argos LED store is independent of the VIA layer count.
+const LEGACY_LED_LAYERS = 10
+const MAX_LAYERS = 32
+const MAX_MACROS = 128
 const MODES = 14
 const WORD = 0xffff
 const BYTE = 0xff
@@ -78,6 +81,31 @@ function layoutFingerprint(layout: Layout): string {
   return layout.keys.map(({ row, col }) => `${row},${col}`).sort().join(';')
 }
 
+async function planTextSlotWrites(
+  client: NonNullable<KeyboardSession['textSlots']>,
+  slots: readonly { text: string; byteLength: number }[],
+  heapFree: number,
+) {
+  const writes = []
+  for (const [slot, { text, byteLength }] of slots.entries()) {
+    const old = await client.read(slot)
+    if (old !== text) writes.push({ slot, text, byteLength, oldLength: textEncoder.encode(old).length })
+  }
+  // Each replacement must coexist with the old record until commit. Reclaim space
+  // first, then stage growing records with the largest reclaimable old records first.
+  writes.sort((a, b) => {
+    const growingA = a.byteLength > a.oldLength
+    const growingB = b.byteLength > b.oldLength
+    if (growingA !== growingB) return Number(growingA) - Number(growingB)
+    return growingA ? b.oldLength - a.oldLength : a.byteLength - b.byteLength
+  })
+  for (const { byteLength, oldLength } of writes) {
+    if (byteLength > heapFree) invalid('text slots do not fit this keyboard’s shared heap without clearing existing text')
+    heapFree += oldLength - byteLength
+  }
+  return writes
+}
+
 function backupEncoderIndices(info: KeyboardSession['info'], layout: Layout): number[] {
   if (info.encoderCount !== undefined) return Array.from({ length: info.encoderCount }, (_, index) => index)
   return info.encoders ? layoutEncoderIndices(layout) : []
@@ -133,7 +161,7 @@ export async function exportConfig(
     data.macros = macros
   }
   if (argos) {
-    const { themeId, welcomeShown, tappingTerm, comboTerm, comboCount, tapDanceCount } = await argos.getKbInfo()
+    const { themeId, welcomeShown, tappingTerm, comboTerm, comboCount, tapDanceCount, rgbLayerCount } = await argos.getKbInfo()
     data.argos = {
       themeId, welcomeShown,
       terms: { tapping: tappingTerm, combo: comboTerm, flow: await argos.getFlowTapTerm(), quick: await argos.getQuickTapTerm() },
@@ -144,7 +172,7 @@ export async function exportConfig(
       }),
       tapDances: await readEach(tapDanceCount, index => argos.getTapDance(index)),
     }
-    if (ledCount) data.leds = await readEach(LED_LAYERS, layer => readEach(ledCount, index => argos.getLed(layer, index)))
+    if (ledCount) data.leds = await readEach(rgbLayerCount, layer => readEach(ledCount, index => argos.getLed(layer, index)))
   }
   if (pointer) {
     data.pointer = {
@@ -229,7 +257,8 @@ export async function importConfig(
     : null
   if (data.vendorId !== info.vendorId) invalid('vendor ID does not match this keyboard')
   if (data.productId !== info.productId) invalid('product ID does not match this keyboard')
-  if (data.layerCount !== info.layerCount) invalid('layer count does not match this keyboard')
+  const savedLayerCount = int(data.layerCount, info.layerCount, 'layer count exceeds this keyboard’s capacity')
+  if (!savedLayerCount) invalid('layer count')
   const matrix = record(data.matrix, 'matrix dimensions')
   const { rows, cols } = info.matrix ?? invalid('keyboard matrix size is unknown')
   if (matrix.rows !== rows || matrix.cols !== cols) invalid('matrix dimensions do not match this keyboard')
@@ -241,7 +270,7 @@ export async function importConfig(
     invalid('handedness does not match this keyboard')
   }
   if (data.layoutFingerprint !== layoutFingerprint(layout)) invalid('layout fingerprint does not match this keyboard')
-  const layers = size(data.layers, info.layerCount, 'keymap layers').map((layer, index) =>
+  const layers = size(data.layers, savedLayerCount, 'keymap layers').map((layer, index) =>
     size(layer, rows * cols, `layer ${index}`).map(key => int(key, WORD, `layer ${index} keycode`)),
   )
 
@@ -254,8 +283,8 @@ export async function importConfig(
 
   if (version >= 4 && data.textSlots !== undefined) {
     const backup = record(data.textSlots, 'text slots')
-    const slotCount = int(backup.slotCount, BYTE, 'text slot count')
-    const maxLen = int(backup.maxLen, BYTE, 'text slot byte limit')
+    const slotCount = int(backup.slotCount, TEXT_SLOT_COUNT, 'text slot count')
+    const maxLen = int(backup.maxLen, TEXT_SLOT_MAX_LEN, 'text slot byte limit')
     if (!slotCount || !maxLen) invalid('text slot capacity')
     const target = textSlots ? await textSlots.info() : undefined
     if (target && slotCount > target.slotCount) invalid(`text slot count exceeds this keyboard’s ${target.slotCount} slots`)
@@ -264,13 +293,17 @@ export async function importConfig(
       const bytes = textEncoder.encode(text).length
       if (bytes > maxLen) invalid(`TS_${slot} exceeds the backup’s ${maxLen} UTF-8 byte limit`)
       if (target && bytes > target.maxLen) invalid(`TS_${slot} exceeds this keyboard’s ${target.maxLen} UTF-8 byte limit`)
-      return text
+      return { text, byteLength: bytes }
     })
-    if (textSlots) {
+    if (textSlots && target) {
+      // Validate the entire heap restore before staging any writes.
+      const writes = target.heapFree === undefined
+        ? slots.map(({ text }, slot) => ({ slot, text }))
+        : await planTextSlotWrites(textSlots, slots, target.heapFree)
       jobs.push({ section: 'Text slots', write: async () => {
-        for (const [slot, text] of slots.entries()) await textSlots.write(slot, text)
+        for (const { slot, text } of writes) await textSlots.write(slot, text)
       } })
-    } else if (slots.some(Boolean)) {
+    } else if (slots.some(({ text }) => Boolean(text))) {
       summary.skipped.push('Text slots (not supported by this firmware)')
     }
   }
@@ -278,12 +311,13 @@ export async function importConfig(
   if (version >= 5 && data.layerMeta !== undefined) {
     const backup = record(data.layerMeta, 'layer metadata')
     const { names } = backup
-    if (!Array.isArray(names) || !names.length || names.length > BYTE) invalid('layer names')
+    if (!Array.isArray(names) || !names.length || names.length > MAX_LAYERS) invalid('layer names')
     const visibleCount = int(backup.visibleCount, names.length, 'visible layer count')
     if (!visibleCount) invalid('visible layer count')
     if (layerMeta) {
       const { maxLayers, nameMax } = await layerMeta.info()
-      const validated = size(names, maxLayers, 'layer names').map((name, layer) => {
+      if (names.length > maxLayers) invalid('layer names exceed this keyboard’s layer metadata capacity')
+      const validated = names.map((name, layer) => {
         if (typeof name !== 'string') invalid(`layer ${layer} name must be a string`)
         if (textEncoder.encode(name).length > nameMax) invalid(`layer ${layer} name exceeds this keyboard’s ${nameMax} UTF-8 byte limit`)
         return name
@@ -301,7 +335,7 @@ export async function importConfig(
   const encoderPlacementDiffers = savedHardware && currentHardware
     && (savedHardware.left.encoder !== currentHardware.left.encoder || savedHardware.right.encoder !== currentHardware.right.encoder)
   if (data.encoders !== undefined && encoderIndices.size && !encoderPlacementDiffers) {
-    const layers = size(data.encoders, info.layerCount, 'encoder layers')
+    const layers = size(data.encoders, savedLayerCount, 'encoder layers')
     const saved = version < 7 ? [0, 1] : data.encoderIndices
     if (!Array.isArray(saved) || !saved.length || saved.length > 256) invalid('encoder indices')
     const indices = saved.map(value => int(value, BYTE, 'encoder index'))
@@ -326,7 +360,8 @@ export async function importConfig(
   if (macroSize) {
     const macros = record(data.macros, 'macros')
     const count = await via.getMacroCount()
-    if (macros.count !== count) invalid('macro count does not match this keyboard')
+    const savedCount = int(macros.count, MAX_MACROS, 'macro count')
+    if (!savedCount || savedCount > count) invalid('macro count exceeds this keyboard’s capacity')
     const values = macros.bytes
     if (!Array.isArray(values) || values.length > WORD) invalid('macro buffer')
     if (values.at(-1) !== 0) invalid('macro buffer has an unfinished write')
@@ -363,7 +398,9 @@ export async function importConfig(
       if (new Set(nonzero).size !== nonzero.length || nonzero.some((key, i) => keys[i] !== key)) invalid(`combo ${index} keys must be unique and contiguous`)
       return { result, keys }
     })
-    const dances = size(settings.tapDances, tapDanceCount, 'tap dances').map(dance =>
+    const savedDances = settings.tapDances
+    if (!Array.isArray(savedDances) || savedDances.length > tapDanceCount) invalid('tap dances exceed this keyboard’s capacity')
+    const dances = savedDances.map(dance =>
       numbers(dance, ['onTap', 'onHold', 'onDoubleTap', 'onTapHold', 'tappingTerm'], WORD, 'tap dance'),
     )
     jobs.push({ section: 'Combos', write: async () => {
@@ -459,7 +496,7 @@ export async function importConfig(
   const firstLedLayer = Array.isArray(savedLeds) && savedLeds[0]
   const savedLedCount = version >= 6
     ? backedUpLedCount
-    : Array.isArray(savedLeds) && savedLeds.length === LED_LAYERS && Array.isArray(firstLedLayer)
+    : Array.isArray(savedLeds) && savedLeds.length === LEGACY_LED_LAYERS && Array.isArray(firstLedLayer)
       && savedLeds.every(layer => Array.isArray(layer) && layer.length === firstLedLayer.length)
       ? firstLedLayer.length
       : null
@@ -469,7 +506,10 @@ export async function importConfig(
     summary.skipped.push(`Per-LED RGB (LED count differs: backup ${savedLedCount}, keyboard ${ledCount})`)
   } else if (savedLeds !== undefined && argos && ledCount) {
     if (version >= 6 && savedLedCount === null) invalid('per-LED RGB requires a backup LED count')
-    const leds = size(savedLeds, LED_LAYERS, 'RGB layers').map(layer =>
+    if (!Array.isArray(savedLeds) || !savedLeds.length || savedLeds.length > (info.argos?.rgbLayerCount ?? LEGACY_LED_LAYERS)) {
+      invalid('RGB layers exceed this keyboard’s capacity')
+    }
+    const leds = savedLeds.map(layer =>
       size(layer, ledCount, 'layer LED colors').map((value): ArgosLed => {
         const led = record(value, 'LED color')
         return {

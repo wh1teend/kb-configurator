@@ -18,6 +18,9 @@ describe('layer management planning', () => {
     expect(remapLayerKeycode(parseKeycode(`${fn}(0)`), 1)).toBe(parseKeycode(`${fn}(0)`))
     expect(remapLayerKeycode(parseKeycode(`${fn}(1)`), 1)).toBe(0)
     expect(remapLayerKeycode(parseKeycode(`${fn}(2)`), 1)).toBe(parseKeycode(`${fn}(1)`))
+    expect(remapLayerKeycode(parseKeycode(`${fn}(31)`), 16)).toBe(parseKeycode(`${fn}(30)`))
+    expect(remapLayerKeycode(parseKeycode(`${fn}(31)`), 31)).toBe(0)
+    expect(() => parseKeycode(`${fn}(32)`)).toThrow()
   })
 
   it('preserves raw tap and mod bits when moving LT and LM', () => {
@@ -25,6 +28,10 @@ describe('layer management planning', () => {
     expect(remapLayerKeycode(parseKeycode('LM(7, MOD_RCTL | MOD_RSFT)'), 1)).toBe(parseKeycode('LM(6, MOD_RCTL | MOD_RSFT)'))
     expect(remapLayerKeycode(parseKeycode('LT(1, KC_A)'), 1)).toBe(0)
     expect(remapLayerKeycode(parseKeycode('LM(1, MOD_LCTL)'), 1)).toBe(0)
+    expect(remapLayerKeycode(parseKeycode('LT(15, KC_A)'), 16)).toBe(parseKeycode('LT(15, KC_A)'))
+    expect(remapLayerKeycode(parseKeycode('LM(15, MOD_LCTL)'), 16)).toBe(parseKeycode('LM(15, MOD_LCTL)'))
+    expect(() => parseKeycode('LT(16, KC_A)')).toThrow()
+    expect(() => parseKeycode('LM(16, MOD_LCTL)')).toThrow()
     for (const code of codes('MT(MOD_LCTL, KC_A)', 'OSM(MOD_LCTL)', 'TD(4)', 'KC_TRNS', 'KC_A')) {
       expect(layerOfKeycode(code)).toBeUndefined()
       expect(remapLayerKeycode(code, 1)).toBe(code)
@@ -96,6 +103,40 @@ describe('layer management planning', () => {
     expect(planAddLayer(3, layers[3]!, [none, red]).leds).toEqual([{ layer: 3, index: 1, before: red, after: none }])
     expect(planAddLayer(3, layers[3]!, null)).toMatchObject({ rgbUnavailable: true, leds: [] })
     expect(planDeleteLayer({ ...input, leds: null }, 1)).toMatchObject({ rgbUnavailable: true, leds: [] })
+  })
+
+  it('preserves layer 31 assignments, names and RGB while moving them into layer 30', () => {
+    const none = { r: 0, g: 0, b: 0, passthrough: false, on: false, custom: false }
+    const red = { ...none, r: 64, custom: true, on: true }
+    const layers = Array.from({ length: 32 }, (_, index) => index === 31 ? snapshot(['MO(31)'], 'TG(31)') : snapshot(['KC_TRNS']))
+    const names = Array.from({ length: 32 }, (_, index) => index === 31 ? 'Top' : '')
+    const input = { visibleCount: 32, layers, names, defaultNames: [], combos: [], tapDances: [], pointerModes: [{ activateOnLayer: 31 }] }
+    const plan = planDeleteLayer({ ...input, leds: [[none], [red]] }, 30)
+    expect(plan.visibleCount).toBe(31)
+    expect(plan.layers.map(change => [change.index, change.after])).toEqual([
+      [30, snapshot(['MO(30)'], 'TG(30)')], [31, snapshot(['KC_TRNS'])],
+    ])
+    expect(plan.names.map(change => [change.index, change.after])).toEqual([[30, 'Top'], [31, '']])
+    expect(plan.pointerModes[0]?.after.activateOnLayer).toBe(30)
+    expect(plan.leds).toEqual([
+      { layer: 30, index: 0, before: none, after: red },
+      { layer: 31, index: 0, before: red, after: none },
+    ])
+    expect(planAddLayer(31, layers[31]!, [red]).leds).toEqual([{ layer: 31, index: 0, before: red, after: none }])
+  })
+
+  it('clears the last addressable RGB layer when a newer non-RGB layer moves into it', () => {
+    const none = { r: 0, g: 0, b: 0, passthrough: false, on: false, custom: false }
+    const red = { ...none, r: 64, custom: true, on: true }
+    const layers = Array.from({ length: 12 }, () => snapshot(['KC_TRNS']))
+    const input = { visibleCount: 12, layers, names: [], defaultNames: [], combos: [], tapDances: [], pointerModes: [] }
+    expect(planDeleteLayer({ ...input, leds: [[none], [red]] }, 8)).toMatchObject({
+      rgbUnavailable: false,
+      leds: [
+        { layer: 8, index: 0, before: none, after: red },
+        { layer: 9, index: 0, before: red, after: none },
+      ],
+    })
   })
 
   it('never deletes base or a hidden layer, and warns when the firmware pointer index becomes hidden', () => {

@@ -66,11 +66,21 @@ export function useTextSlots() {
       throw new Error('The text slot is not ready to save.')
     }
     state.saving = slot
+    const isCurrent = () => session.value === current && cache.value === state
     try {
       await client.write(slot, text)
       // Replace this cached value only after the keyboard acknowledges the write.
-      if (session.value === current) state.texts.set(slot, text)
+      if (isCurrent()) state.texts.set(slot, text)
     } finally {
+      try {
+        if (isCurrent() && status.value === 'connected') {
+          const info = await client.info()
+          if (isCurrent()) state.info = info
+        }
+      } catch {
+        // Preserve the write's result; do not display a stale free-space reading.
+        if (isCurrent() && state.info) state.info = { ...state.info, heapFree: undefined }
+      }
       state.saving = null
     }
   }

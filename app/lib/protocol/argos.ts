@@ -7,6 +7,8 @@ export interface ArgosKbInfo {
   tapDanceCount: number
   comboCount: number
   comboKeyCount: number
+  /** Argos RGB storage layers, independent of visible VIA layers. */
+  rgbLayerCount: number
   themeId: number
   keycodesVersion: string
   welcomeShown: boolean
@@ -40,11 +42,12 @@ export class ArgosClient {
     private readonly transport: HidTransport,
     private readonly ledCount?: number,
     private readonly matrix?: { layers: number; rows: number; cols: number },
+    private readonly rgbLayerCount = 10,
   ) {}
 
   /** Return a new client with the same detected capacities and a fixed LED stride. */
   withLedCount(ledCount: number | undefined): ArgosClient {
-    const client = new ArgosClient(this.transport, ledCount, this.matrix)
+    const client = new ArgosClient(this.transport, ledCount, this.matrix, this.rgbLayerCount)
     client.comboCount = this.comboCount
     client.comboKeyCount = this.comboKeyCount
     client.tapDanceCount = this.tapDanceCount
@@ -58,6 +61,7 @@ export class ArgosClient {
       tapDanceCount: data.getUint8(4),
       comboCount: data.getUint8(5),
       comboKeyCount: data.getUint8(6),
+      rgbLayerCount: this.rgbLayerCount,
       themeId: data.getUint8(7),
       keycodesVersion: `${data.getUint8(8)}.${data.getUint8(9)}.${data.getUint8(10)}`,
       welcomeShown: data.getUint8(11) !== 0,
@@ -150,7 +154,7 @@ export class ArgosClient {
         : 'LED addressing requires a known Argos LED stride')
     }
     if (!ledCount) throw new Error('Keyboard has no Argos LED matrix')
-    uint(layer, 9, 'RGB layer')
+    uint(layer, this.rgbLayerCount - 1, 'RGB layer')
     uint(offset, ledCount - 1, 'LED offset')
     uint(index, ledCount - 1 - offset, 'LED index')
   }

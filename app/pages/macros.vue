@@ -208,6 +208,7 @@ async function save() {
       <div class="card bg-base-200 shadow-sm">
         <div class="card-body gap-2 p-5">
           <h1 id="macros-title" class="text-balance text-lg font-bold">Macros</h1>
+          <p class="text-sm tabular-nums text-base-content/75">{{ slots.length }} macro slots</p>
           <fieldset :disabled="unavailable" class="min-w-0 space-y-4">
             <div class="flex flex-wrap items-center gap-2">
               <select v-model="selected" aria-label="Macro slot" class="select w-48 max-w-full border-transparent bg-base-content/10 font-semibold">

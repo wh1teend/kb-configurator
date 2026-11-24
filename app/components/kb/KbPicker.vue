@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import KbPickerAnsi from './KbPickerAnsi.vue'
 import {
-  basicKeycode, decodeKeycode, formatMods, hex, keycodeTable, lookup, MOD, parseKeycode, QK_KB, withLayerTap, withModTap,
+  basicKeycode, decodeKeycode, formatMods, hex, keycodeTable, lookup, MOD, parseKeycode, QK_KB, QK_MACRO, QK_MACRO_MAX, withLayerTap, withModTap,
 } from '~/lib/keycodes'
 import { layerOfKeycode } from '~/lib/layerOps'
 import { keyboardLanguages, keyLegend, pickerLabel } from '~/lib/legends'
+import { readStoredMacroCount } from '~/lib/storedMacros'
 
 const props = defineProps<{
   layerCount: number
@@ -14,6 +15,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ pick: [code: number] }>()
 const { languageId, language } = useKeyboardLanguage()
+const { session, status } = useKeyboard()
 
 const categories = ['Basic', 'Modifiers', 'Mod-Tap', 'Lightning', 'Macro', 'Audio', 'Layer keys', 'Mouse keys', 'Others'] as const
 type Category = typeof categories[number]
@@ -25,6 +27,26 @@ const filter = computed(() => query.value.trim().toLowerCase())
 const advanced = ref('')
 const advancedError = ref('')
 const popoverId = useId()
+const macroCount = ref<number>()
+const macroCountFailed = ref(false)
+const macroChoices = computed<Choice[]>(() =>
+  Array.from({ length: Math.min(macroCount.value ?? 0, QK_MACRO_MAX - QK_MACRO + 1) }, (_, index) => ({
+    code: QK_MACRO + index, label: `Macro ${index}`,
+  })),
+)
+watch([session, status], async ([board, connection], _, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  macroCount.value = undefined
+  macroCountFailed.value = false
+  if (!board || connection !== 'connected') return
+  try {
+    const count = await readStoredMacroCount(board)
+    if (active) macroCount.value = count
+  } catch {
+    if (active) macroCountFailed.value = true
+  }
+}, { immediate: true })
 
 const layers = computed(() => props.layerNames?.slice(0, props.layerCount) ?? Array.from({ length: props.layerCount }, () => ''))
 const hasBasic = computed(() => basicKeycode(props.current) !== undefined)
@@ -90,7 +112,7 @@ const catalog = computed<Record<Category, Group[]>>(() => ({
     { name: 'LED Matrix', choices: named('led_matrix') },
     { name: 'Others', choices: [...lightingOthers, ...named('rgb').filter(({ code }) => code < 0x782b || code > 0x7834)] },
   ],
-  Macro: [{ name: 'Macro', choices: named('macro') }],
+  Macro: macroChoices.value.length ? [{ name: 'Macro', choices: macroChoices.value }] : [],
   Audio: [{ name: 'Audio', choices: named('audio') }],
   'Layer keys': layerFns.map(([fn, title, info]) => ({
     name: `${fn}: ${title}`, info, wraps: fn === 'LT',
@@ -148,6 +170,10 @@ function submitCode() {
     const code = parseKeycode(advanced.value)
     const targetLayer = layerOfKeycode(code)
     if (targetLayer !== undefined && targetLayer >= layers.value.length) throw new Error(`Layer ${targetLayer} is not visible.`)
+    if (code >= QK_MACRO && code <= QK_MACRO_MAX) {
+      if (macroCount.value === undefined) throw new Error('The keyboard’s macro count is not available yet.')
+      if (code - QK_MACRO >= macroCount.value) throw new Error(`Macro ${code - QK_MACRO} is not available on this keyboard.`)
+    }
     advancedError.value = ''
     emit('pick', code)
   } catch (error) {
@@ -193,12 +219,18 @@ function submitCode() {
 
     <div class="picker-results min-w-0 space-y-4 p-3">
       <KbPickerAnsi v-if="!filter && category === 'Basic'" :disabled="disabled" @pick="emit('pick', $event)" />
+      <p v-if="!filter && category === 'Macro' && !macroChoices.length" class="text-sm text-pretty text-base-content/75" role="status">
+        {{ macroCountFailed ? 'Could not read the number of macro slots.' : macroCount === 0 ? 'This keyboard reports no macro slots.' : 'Loading macro slots…' }}
+      </p>
       <div v-if="!filter && category === 'Layer keys'" class="flex flex-wrap items-center gap-2 rounded-box bg-info/10 px-4 py-3">
         <span class="text-info">Layer names</span>
         <span v-for="(name, index) in layers" :key="index" class="badge badge-sm bg-base-300 tabular-nums">
           {{ index }} – {{ name || `Layer ${index}` }}
         </span>
       </div>
+      <p v-if="!filter && category === 'Layer keys' && layers.length > 16" class="text-sm text-pretty text-base-content/75">
+        QMK limits Layer-Tap (LT) and Layer-Mod (LM) to layers 0–15. For layers 16–31, use another layer action such as MO or TG.
+      </p>
       <p v-if="!hasBasic && visibleGroups.some(group => group.wraps)" class="text-xs text-base-content/75">
         This slot has no basic keycode. Mod-Tap and Layer-Tap will use <code>KC_NO</code> (no action) for the tap.
       </p>

@@ -410,6 +410,70 @@ describe('keyboard configuration backup', () => {
     }
   })
 
+  it('round-trips v7 capacities, and preflights atomic heap replacements before any writes', async () => {
+    const source = await openSession(createSimulatedDevice({ productId: 0x1834, expanded: true }))
+    const device = createSimulatedDevice({ productId: 0x1834, expanded: true, textSlotHeapSize: 1024 })
+    const receiver = await openSession(device)
+    try {
+      const layout = parseLayout(definitionFor(0x1834)!)
+      const text = 'é'.repeat(256)
+      const led = { r: 1, g: 2, b: 3, custom: true, passthrough: false, on: true }
+      await source.textSlots!.write(255, text)
+      await source.via.setKeycode(31, 0, 0, 0x7f3f)
+      await source.layerMeta!.setName(31, 'é'.repeat(12))
+      await source.argos!.setLed(31, 40, led)
+      await receiver.textSlots!.write(255, 'x'.repeat(1000))
+      const original = await exportConfig(source, layout, 'builtin')
+      const data = JSON.parse(original)
+      expect(data).toMatchObject({ version: 7, layerCount: 32, textSlots: { slotCount: 256, maxLen: 1024 }, macros: { count: 128 } })
+      expect(data.argos.tapDances).toHaveLength(255)
+      expect(data.leds).toHaveLength(32)
+      const send = vi.spyOn(device, 'sendReport')
+      await expect(importConfig(receiver, layout, original)).rejects.toThrow('shared heap')
+      expect(send.mock.calls.every(([, report]) => {
+        const bytes = report as Uint8Array
+        return bytes[0] === 0x08 // Only preflight capacity and slot reads.
+      })).toBe(true)
+      expect(await receiver.textSlots!.read(255)).toBe('x'.repeat(1000))
+      await receiver.textSlots!.write(255, '')
+      await receiver.textSlots!.write(255 - 1, 'y'.repeat(1000))
+      const restored = await importConfig(receiver, layout, original)
+      expect(restored.written).toContain('Text slots')
+      expect(await receiver.textSlots!.read(254)).toBe('')
+      expect(await receiver.textSlots!.read(255)).toBe(text)
+      expect(await receiver.via.getKeycode(31, 0, 0)).toBe(0x7f3f)
+      expect(await receiver.layerMeta!.getName(31)).toBe('é'.repeat(12))
+      expect(await receiver.argos!.getLed(31, 40)).toEqual(led)
+    } finally {
+      await Promise.all([source.close(), receiver.close()])
+    }
+  })
+
+  it('imports an eight-layer legacy backup on expanded firmware without changing later key/RGB layers', async () => {
+    const productId = 0x1834
+    const source = await openSession(createSimulatedDevice({ productId }))
+    const receiver = await openSession(createSimulatedDevice({ productId, expanded: true }))
+    try {
+      const layout = parseLayout(definitionFor(productId)!)
+      await source.via.setKeycode(7, 0, 0, 0x002b)
+      await source.textSlots!.write(31, 'legacy')
+      await receiver.via.setKeycode(31, 0, 0, 0x002a)
+      const highLed = await receiver.argos!.getLed(31, 40)
+      const data = JSON.parse(await exportConfig(source, layout, 'builtin'))
+      data.version = 6
+      data.variantId = null
+      delete data.hardwareKey
+      delete data.encoderIndices
+      await importConfig(receiver, layout, JSON.stringify(data))
+      expect(await receiver.via.getKeycode(7, 0, 0)).toBe(0x002b)
+      expect(await receiver.via.getKeycode(31, 0, 0)).toBe(0x002a)
+      expect(await receiver.textSlots!.read(31)).toBe('legacy')
+      expect(await receiver.argos!.getLed(31, 40)).toEqual(highLed)
+    } finally {
+      await Promise.all([source.close(), receiver.close()])
+    }
+  })
+
   it('rejects a different layout and unverifiable older versions before sending any HID report', async () => {
     const productId = 0x1832
     const device = createSimulatedDevice({ productId, argos: false })

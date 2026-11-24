@@ -7,6 +7,8 @@ export type HidTransportState = 'ready' | 'desynced' | 'closed'
 export interface HidRequestOptions {
   headerLength: number
   timeoutMs?: number
+  /** One command-specific replacement byte accepted only in an FF reply, inside the echoed header. */
+  unsupportedHeaderByte?: { index: number; value: number }
 }
 
 /** A matched firmware reply or the VIA unhandled response. */
@@ -53,7 +55,7 @@ export class HidTransport {
 
   request(bytes: ArrayLike<number>, options: HidRequestOptions): Promise<HidReply> {
     if (options.headerLength === 0) return Promise.reject(new RangeError('A reply must have a nonempty header'))
-    return this.enqueue(bytes, options.headerLength, options.timeoutMs ?? this.timeoutMs) as Promise<HidReply>
+    return this.enqueue(bytes, options.headerLength, options.timeoutMs ?? this.timeoutMs, options.unsupportedHeaderByte) as Promise<HidReply>
   }
 
   /** Queue a command that is known not to send any reply. */
@@ -72,12 +74,17 @@ export class HidTransport {
     return this.closing
   }
 
-  private enqueue(bytes: ArrayLike<number>, headerLength: number, timeoutMs: number): Promise<HidReply | undefined> {
+  private enqueue(bytes: ArrayLike<number>, headerLength: number, timeoutMs: number, unsupportedHeaderByte?: HidRequestOptions['unsupportedHeaderByte']): Promise<HidReply | undefined> {
     if (this.state !== 'ready') return Promise.reject(this.stateError())
     if (!Number.isInteger(headerLength) || headerLength < 0 || headerLength > bytes.length ||
         !Number.isInteger(bytes.length) || bytes.length < 1 || bytes.length > REPORT_SIZE ||
         !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
       return Promise.reject(new RangeError('Invalid HID packet, header length, or timeout'))
+    }
+    if (unsupportedHeaderByte && (!Number.isInteger(unsupportedHeaderByte.index) ||
+      unsupportedHeaderByte.index < 1 || unsupportedHeaderByte.index >= headerLength ||
+      !Number.isInteger(unsupportedHeaderByte.value) || unsupportedHeaderByte.value < 0 || unsupportedHeaderByte.value > 255)) {
+      return Promise.reject(new RangeError('Invalid unsupported HID header byte'))
     }
     const report = new Uint8Array(REPORT_SIZE)
     for (let i = 0; i < bytes.length; i++) {
@@ -85,12 +92,12 @@ export class HidTransport {
       if (!Number.isInteger(byte) || byte < 0 || byte > 255) return Promise.reject(new RangeError('Invalid HID byte'))
       report[i] = byte
     }
-    const result = this.tail.then(() => this.exchange(report, headerLength, timeoutMs))
+    const result = this.tail.then(() => this.exchange(report, headerLength, timeoutMs, unsupportedHeaderByte))
     this.tail = result.then(() => {}, () => {})
     return result
   }
 
-  private exchange(report: Uint8Array<ArrayBuffer>, headerLength: number, timeoutMs: number): Promise<HidReply | undefined> {
+  private exchange(report: Uint8Array<ArrayBuffer>, headerLength: number, timeoutMs: number, unsupportedHeaderByte?: HidRequestOptions['unsupportedHeaderByte']): Promise<HidReply | undefined> {
     if (this.state !== 'ready') return Promise.reject(this.stateError())
     return new Promise((resolve, reject) => {
       const finish = () => {
@@ -108,7 +115,10 @@ export class HidTransport {
           if (!headerLength || data.byteLength !== REPORT_SIZE) return false
           const id = data.getUint8(0)
           if (id !== report[0] && id !== 0xff) return false
-          for (let i = 1; i < headerLength; i++) if (data.getUint8(i) !== report[i]) return false
+          for (let i = 1; i < headerLength; i++) {
+            const byte = data.getUint8(i)
+            if (byte !== report[i] && !(id === 0xff && i === unsupportedHeaderByte?.index && byte === unsupportedHeaderByte.value)) return false
+          }
           finish()
           resolve({ kind: id === 0xff ? 'unsupported' : 'ok', data })
           return true

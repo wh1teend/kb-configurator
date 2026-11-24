@@ -36,8 +36,9 @@ const productId = computed(() => session.value?.info.productId ?? 0)
 const profile = computed(() => session.value?.info.profile)
 const hasRgb = computed(() => profile.value?.matrixLedCount !== 0)
 const ledCount = computed(() => profile.value?.ledCount ?? 0)
-const available = computed(() => Boolean(session.value?.argos && ledCount.value))
-const supportedLayer = computed(() => layer.value < 10)
+const rgbLayerCount = computed(() => session.value?.info.argos?.rgbLayerCount ?? 0)
+const available = computed(() => Boolean(session.value?.argos && rgbLayerCount.value && ledCount.value))
+const supportedLayer = computed(() => layer.value < rgbLayerCount.value)
 const toolsDisabled = computed(() => !available.value || !supportedLayer.value || reading.value || working.value || status.value !== 'connected')
 const keycodes = computed(() => layers.value.get(layer.value)?.keys ?? new Map<string, number>())
 const encoderCodes = computed(() => layers.value.get(layer.value)?.encoders)
@@ -94,7 +95,7 @@ watch([session, status, layer, refresh], async ([current, connection, targetLaye
   problem.value = ''
   inspected.value = false
   const count = ledCount.value
-  if (!current?.argos || !count || targetLayer >= 10 || connection !== 'connected') return
+  if (!current?.argos || !count || targetLayer >= rgbLayerCount.value || connection !== 'connected') return
   let cancelled = false
   onCleanup(() => { cancelled = true })
   reading.value = true
@@ -269,7 +270,7 @@ async function editLayer(tool: typeof tools[number]) {
           </div>
           <p v-if="inspectedMode" class="text-sm text-pretty" role="status">{{ inspectedMode }}</p>
           <p v-else-if="!available" class="text-sm text-pretty text-base-content/70">Per-key overrides require supported Argos firmware.</p>
-          <p v-else-if="!supportedLayer" class="text-sm text-pretty text-base-content/70">Argos RGB overrides are available on layers 0–9.</p>
+          <p v-else-if="!supportedLayer" class="text-sm text-pretty text-base-content/70">Argos RGB overrides are available on layers 0–{{ rgbLayerCount - 1 }}.</p>
           <p v-else-if="reading" class="text-sm text-base-content/70" role="status">Reading layer colors…</p>
           <p v-else-if="selected === null" class="text-sm text-pretty text-base-content/70">Select a key to edit its color.</p>
           <p v-else-if="selectedIndex === undefined" class="text-sm text-pretty text-base-content/70">This key has no addressable LED.</p>

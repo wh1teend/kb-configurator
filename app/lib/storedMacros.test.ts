@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { invalidateStoredMacros, readStoredMacros } from './storedMacros'
+import { invalidateStoredMacros, readStoredMacroCount, readStoredMacros } from './storedMacros'
 
 function reader() {
   return { via: {
@@ -19,6 +19,7 @@ describe('stored macro snapshots', () => {
     expect(await second).toEqual([{ kind: 'text', text: 'B' }])
     await readStoredMacros(board)
     expect(board.via.getMacroBuffer).toHaveBeenCalledExactlyOnceWith(0, 5)
+    expect(board.via.getMacroCount).toHaveBeenCalledTimes(1)
   })
 
   it('reads fresh data after a write invalidates the snapshot', async () => {
@@ -29,5 +30,21 @@ describe('stored macro snapshots', () => {
 
     expect((await readStoredMacros(board)).macros[0]).toEqual([{ kind: 'text', text: 'C' }])
     expect(board.via.getMacroBuffer).toHaveBeenCalledTimes(2)
+  })
+
+  it('shares a lightweight picker count with a later editor read and loads all 128 slots', async () => {
+    const board = reader()
+    board.via.getMacroCount.mockResolvedValue(128)
+    const bytes = new Uint8Array(130)
+    bytes[127] = 90
+    board.via.getMacroBufferSize.mockResolvedValue(bytes.length)
+    board.via.getMacroBuffer.mockResolvedValue(bytes)
+
+    await expect(readStoredMacroCount(board)).resolves.toBe(128)
+    expect(board.via.getMacroBuffer).not.toHaveBeenCalled()
+    const stored = await readStoredMacros(board)
+    expect(stored.macros).toHaveLength(128)
+    expect(stored.macros[127]).toEqual([{ kind: 'text', text: 'Z' }])
+    expect(board.via.getMacroCount).toHaveBeenCalledTimes(1)
   })
 })

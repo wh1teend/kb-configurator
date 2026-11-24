@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { BASTARD_AGENT_PATH } from '~/lib/bastardAgent'
+import { TextSlotOutOfSpaceError } from '~/lib/protocol/textSlots'
 import { TextSlotsFull } from '~/lib/textSlotAllocation'
 
 type TextMode = 'assign' | 'edit' | 'split'
@@ -20,6 +21,7 @@ const popover = useTemplateRef<HTMLElement>('popover')
 const setup = useTemplateRef<HTMLDetailsElement>('setup')
 const text = ref('')
 const problem = ref('')
+const heapFull = ref(false)
 const references = ref(0)
 const full = shallowRef<{ error: TextSlotsFull; mode: TextMode }>()
 const loading = ref(false)
@@ -33,6 +35,13 @@ const available = computed(() => supported.value && (props.slot === undefined ||
 const maxLen = computed(() => cache.value?.info?.maxLen ?? 0)
 const encoder = new TextEncoder()
 const bytes = computed(() => encoder.encode(text.value).length)
+const heapFree = computed(() => cache.value?.info?.heapFree)
+const kb = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
+const capacityLabel = computed(() => {
+  const space = heapFree.value
+  const count = `${bytes.value} / ${maxLen.value} bytes`
+  return space === undefined ? count : `${count} · ${kb.format(space / 1024)} KB free on keyboard`
+})
 const canSave = computed(() => !props.disabled && ready.value && !saving.value && maxLen.value > 0
   && bytes.value <= maxLen.value && (props.slot !== undefined || bytes.value > 0) && available.value)
 
@@ -49,6 +58,7 @@ async function prepare() {
   const owner = session.value
   loading.value = true
   ready.value = false
+  heapFull.value = false
   problem.value = ''
   full.value = undefined
   references.value = 0
@@ -92,6 +102,7 @@ function onBeforeToggle(event: ToggleEvent) {
 async function submitText(mode: TextMode, clearHistory = false) {
   if (!canSave.value) return
   problem.value = ''
+  heapFull.value = false
   full.value = undefined
   saving.value = true
   try {
@@ -99,6 +110,7 @@ async function submitText(mode: TextMode, clearHistory = false) {
     closePopover()
   } catch (error) {
     if (error instanceof TextSlotsFull) full.value = { error, mode }
+    else if (error instanceof TextSlotOutOfSpaceError) heapFull.value = true
     else problem.value = error instanceof Error ? error.message : String(error)
   } finally {
     saving.value = false
@@ -139,7 +151,7 @@ async function copyPath() {
       />
       <div class="flex flex-wrap items-center justify-between gap-2">
         <p :id="`${id}-size`" class="text-xs tabular-nums" :class="maxLen && bytes > maxLen ? 'text-error' : 'text-base-content/75'">
-          {{ loading ? 'Reading keyboard…' : `${bytes} / ${maxLen} UTF-8 bytes` }}
+          {{ loading ? 'Reading keyboard…' : capacityLabel }}
         </p>
         <div class="flex flex-wrap gap-2">
           <button v-if="references > 1" type="button" class="btn btn-sm" :disabled="!canSave" @click="submitText('split')">Only this key</button>
@@ -151,6 +163,13 @@ async function copyPath() {
       <p v-if="problem" role="alert" class="text-error">
         {{ problem }} <button v-if="!ready" type="button" class="link" @click="prepare">Retry</button>
       </p>
+      <div v-if="heapFull" role="alert" class="space-y-1">
+        <p class="font-semibold text-error">The keyboard’s text storage is full.</p>
+        <p class="text-xs text-base-content/85">
+          <template v-if="heapFree !== undefined">{{ heapFree }} bytes free. </template>
+          Shorten this text or remove text keys you no longer need. Unused text slots are reclaimed automatically when space runs out, unless undo or redo still references them.
+        </p>
+      </div>
       <div v-if="full" class="space-y-1">
         <p role="alert" class="font-semibold text-error">{{ full.error.message }}</p>
         <template v-if="full.error.heldByHistory">

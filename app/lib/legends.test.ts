@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import german from '~/data/languages/german.json'
 import french from '~/data/languages/french.json'
 import russian from '~/data/languages/russian.json'
-import { parseKeycode } from './keycodes'
-import { keyboardLanguages, keyLegend, pickerLabel } from './legends'
+import { decodeKeycode, parseKeycode } from './keycodes'
+import { keyboardLanguages, keyLegend, pickerLabel, textSlotIndex } from './legends'
 
 describe('keyboard languages', () => {
   it('generates base, shift and AltGr legends from QMK aliases', () => {
@@ -44,5 +44,17 @@ describe('keyboard languages', () => {
     ['KC_VOLD', 'Vol −', 'Volume Down'],
   ])('provides a readable short encoder legend for %s', (code, short, label) => {
     expect(keyLegend(parseKeycode(code))).toMatchObject({ label, short })
+  })
+
+  it('renders and parses all 256 reserved Text Slots v2 keycodes without including the next code', () => {
+    expect(parseKeycode('TS_0')).toBe(0x7e40)
+    expect(parseKeycode('TS_255')).toBe(0x7f3f)
+    expect(decodeKeycode(0x7f3f).text).toBe('TS_255')
+    expect(keyLegend(0x7f3f)).toMatchObject({ label: 'TS 255', title: 'TS_255' })
+    expect(keyLegend(0x7f3f, undefined, [], new Map([[255, 'Example']]))).toMatchObject({
+      label: 'Example', title: 'TS_255 · Example',
+    })
+    expect(textSlotIndex(0x7f40)).toBeUndefined()
+    expect(() => parseKeycode('TS_256')).toThrow()
   })
 })

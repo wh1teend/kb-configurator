@@ -8,7 +8,7 @@ import { decodeKeycode } from '~/lib/keycodes'
 import type { AddLayerPlan } from '~/lib/layerOps'
 import { textSlotIndex } from '~/lib/legends'
 import { TEXT_SLOT_KEYCODE_BASE } from '~/lib/protocol/textSlots'
-import { allocateTextSlot, readTextSlotUsage, TextSlotsFull } from '~/lib/textSlotAllocation'
+import { allocateTextSlot, readTextSlotUsage, TextSlotsFull, writeTextSlotWithReclaim, type TextSlotUsage } from '~/lib/textSlotAllocation'
 
 const { session, layout, status, definition } = useKeyboard()
 const {
@@ -23,6 +23,7 @@ const layer = ref(0)
 const selected = ref<string | null>(null)
 const copyTarget = ref<number>()
 const busy = ref(false)
+const layerOperation = ref('')
 const addPreview = shallowRef<AddLayerPlan>()
 const addDialog = useTemplateRef<HTMLDialogElement>('addDialog')
 
@@ -112,23 +113,36 @@ async function submitText(text: string, mode: 'assign' | 'edit' | 'split', clear
     const state = textSlots.value
     if (!state?.info || state.texts.size !== state.info.slotCount) throw new Error(state?.error || 'Could not read the text slots.')
     if (!sameTarget()) throw new Error('The selected key changed.')
-    if (mode === 'edit' && previous !== undefined) {
-      if (state.texts.get(previous) !== text) await saveTextSlot(previous, text)
-      return
-    }
-    const usage = await inspectTextSlots(board)
-    if (!sameTarget()) throw new Error('The selected key changed.')
-    const { slotCount } = state.info
-    const splitFrom = mode === 'split' ? previous : undefined
+    let pinned = pinnedTextSlots()
+    let usage: TextSlotUsage | undefined
     let slot: number
-    try {
-      slot = allocateTextSlot(text, slotCount, state.texts, usage, splitFrom, pinnedTextSlots())
-    } catch (error) {
-      if (!clearHistory || !(error instanceof TextSlotsFull) || !error.heldByHistory) throw error
-      slot = allocateTextSlot(text, slotCount, state.texts, usage, splitFrom)
-      clearEditHistory()
+    if (mode === 'edit' && previous !== undefined) {
+      slot = previous
+    } else {
+      usage = await inspectTextSlots(board)
+      if (!sameTarget()) throw new Error('The selected key changed.')
+      const { slotCount } = state.info
+      const splitFrom = mode === 'split' ? previous : undefined
+      try {
+        slot = allocateTextSlot(text, slotCount, state.texts, usage, splitFrom, pinned)
+      } catch (error) {
+        if (!clearHistory || !(error instanceof TextSlotsFull) || !error.heldByHistory) throw error
+        slot = allocateTextSlot(text, slotCount, state.texts, usage, splitFrom)
+        clearEditHistory()
+        pinned = pinnedTextSlots()
+      }
     }
-    if (state.texts.get(slot) !== text) await saveTextSlot(slot, text)
+    if (state.texts.get(slot) !== text) {
+      await writeTextSlotWithReclaim(slot, text, {
+        texts: state.texts, pinned,
+        readUsage: async () => usage ?? await inspectTextSlots(board),
+        write: async (index, value) => {
+          if (!sameTarget() || textSlots.value !== state) throw new Error('The selected key changed.')
+          await saveTextSlot(index, value)
+        },
+      })
+    }
+    if (mode === 'edit') return
     if (!sameTarget()) throw new Error('The selected key changed.')
     const code = TEXT_SLOT_KEYCODE_BASE + slot
     if (code !== before) await assignWithHistory(targetLayer, id, before, code)
@@ -153,6 +167,7 @@ async function startAdd() {
   if (locked.value) return
   const board = session.value
   busy.value = true
+  layerOperation.value = 'Checking the next layer…'
   try {
     const preview = await prepareAddLayer()
     if (session.value !== board) return
@@ -161,6 +176,7 @@ async function startAdd() {
   } catch (error) {
     reportError('Could not add layer', error)
   } finally {
+    layerOperation.value = ''
     if (!addPreview.value) busy.value = false
   }
 }
@@ -168,6 +184,7 @@ async function startAdd() {
 async function applyAdd(preview: AddLayerPlan, keep: boolean) {
   const board = session.value
   addPreview.value = undefined
+  layerOperation.value = 'Adding layer…'
   try {
     await addLayer(preview, keep)
     if (session.value === board) {
@@ -177,6 +194,7 @@ async function applyAdd(preview: AddLayerPlan, keep: boolean) {
   } catch (error) {
     reportError('Could not add layer', error)
   } finally {
+    layerOperation.value = ''
     busy.value = false
   }
 }
@@ -190,12 +208,16 @@ async function removeLayer(index: number) {
   const board = session.value
   if (locked.value || !board?.layerMeta) return
   busy.value = true
+  layerOperation.value = 'Checking affected layers…'
   try {
     await trackball.value?.flushWrites()
     const plan = await prepareDeleteLayer(index)
     const following = layerNames.value.slice(index + 1).map((name, offset) => `${name} → ${index + offset}`)
+    const move = following.length > 4
+      ? `Move layers ${index + 1}–${plan.visibleCount} down one position.`
+      : following.length ? `Move layers down: ${following.join(', ')}.` : ''
     const message = [
-      following.length ? `Move layers down: ${following.join(', ')}.` : '',
+      move,
       `Clear the old layer ${plan.visibleCount} and hide it. References to the deleted layer become KC_NO; higher references move down.`,
       `Affected keymap references: ${plan.keyReferences} matrix, ${plan.encoderReferences} encoder.`,
       plan.combos.length ? `Combos: ${plan.combos.map(change => `#${change.index}${change.after.keys.length === 0 && change.before.keys.some(Boolean) ? ' (remove)' : ''}`).join(', ')}.` : '',
@@ -206,11 +228,13 @@ async function removeLayer(index: number) {
       plan.autoMouse ? `The firmware’s auto mouse layer stays at index ${plan.autoMouse.index}, which ${plan.autoMouse.name ? `will now be ${plan.autoMouse.name}` : 'will be hidden'}.` : '',
       'This clears keymap undo history.',
     ].filter(Boolean).join(' ')
+    layerOperation.value = ''
     if (session.value !== board || !await confirm({
       title: `Delete layer ${index} · ${layerNames.value[index]}?`,
       message, confirmLabel: 'Delete layer', danger: true,
     }) || session.value !== board) return
 
+    layerOperation.value = 'Moving and updating affected layers…'
     await deleteLayer(plan)
     if (session.value !== board) return
     layer.value = Math.min(layer.value > index ? layer.value - 1 : layer.value, plan.visibleCount - 1)
@@ -221,6 +245,7 @@ async function removeLayer(index: number) {
   } catch (error) {
     reportError('Could not delete layer', error)
   } finally {
+    layerOperation.value = ''
     busy.value = false
   }
 }
@@ -314,7 +339,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
     </KeymapBoard>
     <div class="flex flex-wrap items-center justify-between gap-2 px-2">
       <p class="text-sm text-base-content/75" aria-live="polite">
-        <code v-if="currentCode" class="font-mono">{{ currentCode }}</code>
+        <span v-if="layerOperation">{{ layerOperation }}</span>
+        <code v-else-if="currentCode" class="font-mono">{{ currentCode }}</code>
         <span v-else-if="pointerSelected">Pointing device settings</span>
         <template v-else>{{ session.info.encoders ? 'Select a key or encoder slot to edit.' : 'Select a key to edit.' }}</template>
       </p>

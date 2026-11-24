@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { EditHistory } from './history'
 import type { LayerSnapshot } from './layerOps'
 import { openSession } from './protocol/session'
-import { TEXT_SLOT_KEYCODE_BASE as TS } from './protocol/textSlots'
+import { TextSlotOutOfSpaceError, TEXT_SLOT_KEYCODE_BASE as TS } from './protocol/textSlots'
 import { createSimulatedDevice } from './sim/device'
-import { allocateTextSlot, readTextSlotUsage, textSlotsInHistory, TextSlotsFull, type TextSlotUsage } from './textSlotAllocation'
+import { allocateTextSlot, readTextSlotUsage, textSlotsInHistory, TextSlotsFull, writeTextSlotWithReclaim, type TextSlotUsage } from './textSlotAllocation'
 
 const texts = new Map([[0, ''], [1, 'Shared'], [2, 'Unused old text'], [3, '']])
 const usage: TextSlotUsage = new Map([[0, ['Inactive layer key']], [1, ['Encoder CW', 'Combo result']]])
@@ -92,6 +92,51 @@ describe('text slots reserved by keymap history', () => {
 
     history.clear()
     expect(allocateTextSlot('Text C', 2, saved, live, undefined, textSlotsInHistory(history.reachableSteps()))).toBe(1)
+  })
+})
+
+describe('pooled Text Slots v2 storage', () => {
+  it('allocates the reported final slot and reclaims only unbound, history-free text when the heap is full', async () => {
+    const session = await openSession(createSimulatedDevice({
+      variant: 'charybdis-3x6-ec11', expanded: true, textSlotHeapSize: 1024,
+    }))
+    try {
+      const client = session.textSlots!
+      const saved = new Map([[0, 'a'.repeat(256)], [1, 'h'.repeat(256)], [255, 'old '.repeat(128)]])
+      for (const [slot, text] of saved) await client.write(slot, text)
+      const info = await client.info()
+      expect(info).toMatchObject({ slotCount: 256, maxLen: 1024, heapFree: 0 })
+
+      const live = new Map(Array.from({ length: 254 }, (_, index) => [
+        index === 0 ? 0 : index + 1, [`Live key ${index}`],
+      ]))
+      const pinned = new Set([1])
+      const text = 'é'.repeat(200)
+      const slot = allocateTextSlot(text, info.slotCount, saved, live, undefined, pinned)
+      expect(slot).toBe(255)
+      const write = vi.fn((index: number, value: string) => client.write(index, value))
+      await writeTextSlotWithReclaim(slot, text, { texts: saved, pinned, readUsage: async () => live, write })
+
+      expect(write.mock.calls).toEqual([[255, text], [255, ''], [255, text]])
+      expect(await client.read(0)).toBe(saved.get(0))
+      expect(await client.read(1)).toBe(saved.get(1))
+      expect(await client.read(255)).toBe(text)
+      expect((await client.info()).heapFree).toBe(112)
+    } finally {
+      await session.close()
+    }
+  })
+
+  it('propagates heap exhaustion after one retry without clearing the live or pinned text', async () => {
+    const saved = new Map([[0, 'assigned'], [1, 'historical'], [2, 'unused'], [3, '']])
+    const readUsage = vi.fn(async () => new Map([[0, ['Live key']]]))
+    const write = vi.fn(async (_: number, text: string) => {
+      if (text) throw new TextSlotOutOfSpaceError()
+    })
+    await expect(writeTextSlotWithReclaim(0, 'new', { texts: saved, pinned: new Set([1]), readUsage, write }))
+      .rejects.toBeInstanceOf(TextSlotOutOfSpaceError)
+    expect(readUsage).toHaveBeenCalledOnce()
+    expect(write.mock.calls).toEqual([[0, 'new'], [2, ''], [0, 'new']])
   })
 })
 

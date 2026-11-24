@@ -107,9 +107,9 @@ Optional `BK_HAS_POINTING_DEVICE` routes `90 0C` to the pointing module; without
 
 Mode IDs `0`–`13`: normal, sniping, dragscroll, cursor, brightness, zoom, volume, tab switch, history, custom 1–5. Only custom IDs `9`–`13` fill the directional words or accept custom keys. Do not query other modes: the mode getter indexes `activate_on_layer` without a validity check. DPI step is one byte; other DPI values are LE. Set stores a truncated unsigned step `(dpi - min) / step`, without validating the range; active applied DPI is clamped only later. Use the bounds and step from `getModeInfo`. Device `type`: `0` unknown (no other fields populated), `1` Procyon, `2` trackball, `3` Cirque. Auto mouse writes also apply to the current runtime; EEPROM timeout may read zero before the first set even when QMK currently uses its compile-time timeout. Sources: `bk_pointing_device/bk_pointing_modes.h:27–45`, `bk_pointing_device/bk_pointing_modes.c:88–113,305–339,356–394,414–434`, `bk_pointing_device/bk_pointing_device.c:122–155,165–242,374–395`.
 
-## Text Slots (protocol 1)
+## Text Slots (protocols 1 and 2)
 
-The optional `wh1teend/text_slots` module uses VIA custom channel `00` via `via_custom_value_command_kb()` (`quantum/via.c:218–281,412–417`). It is independent of Argos. `FF` from INFO means the session exposes no Text Slots client. All listed fields are bytes.
+The optional `wh1teend/text_slots` module uses VIA custom channel `00` via `via_custom_value_command_kb()` (`quantum/via.c:218–281,412–417`), independent of Argos. `FF` from INFO means the session exposes no Text Slots client. The following legacy v1 fields are all bytes:
 
 | Operation | Request bytes | Reply bytes | Header |
 |---|---|---|---:|
@@ -121,19 +121,31 @@ Slots are indexed `0`–`31`, with up to 126 UTF-8 bytes each. READ accepts offs
 
 Assign `TS_0`–`TS_31` (`7E40`–`7E5F`) to send slot text on key-down; holding or releasing a key does not send text. Empty slots emit nothing. Each input report is `A7 54 eventId slot totalLen offset chunk[26]`; offsets increase in 26-byte increments, and an 8-bit event ID advances once per nonempty activation. These reports are unsolicited, not replies. A host should reassemble chunks by event ID and discard incomplete events after 500 ms. HID clients that treat the next input report as a reply can be confused if a slot key is pressed while awaiting a command.
 
-The demo supports Text Slots and encoders by default, except in its VIA-only (`argos:false`) configuration. `textSlots` and `encoders` can be overridden independently. Its `pressTextSlot(slot)` hook triggers a slot directly, while `pressKey` recognizes slot assignments on the simulated base layer.
+Expanded v2 (`qmk_userspace/modules/wh1teend/text_slots/text_slots.c:222–271,274–294`):
 
-## Layer metadata (protocol 1)
+| Operation | Request bytes | Reply bytes | Header |
+|---|---|---|---:|
+| Get capabilities | `08 00 70` | `08 00 70 02 slotCount maxLen:LE heapFree:LE heapSize:LE` | 3 |
+| Read slot | `08 00 71 slot offset:LE` | `08 00 71 slot offset:LE totalLen:LE chunk[24]` | 6 |
+| Write slot | `07 00 72 slot offset:LE totalLen:LE chunk[24]` | echo; see error below | 6 |
+
+INFO encodes 256 slots as a zero count byte and reports a 1024-byte per-slot ceiling. `heapFree` excludes committed text but includes uncommitted staging space. Offset zero starts a new write; the firmware needs the full new length free before it can replace the old entry. It allocates or compacts a shared EEPROM heap, stages contiguous 24-byte chunks there, and commits the table entry on the final chunk. A zero-length offset-zero write clears the slot. An out-of-space initial write returns `FF 00 72 FE offset:LE …`; only that command permits the substituted slot byte in a matched unsupported reply. Other invalid requests preserve the header except byte 0. Compaction is not a power-loss journal.
+
+The v2 reserved range is `TS_0`–`TS_255` (`7E40`–`7F3F`). Event packets are `A7 55 eventId slot totalLen:LE offset:LE chunk[24]` (up to 43 packets); the configurator also still accepts legacy `A7 54` reports. Empty slots send no packets. Expanded Argos demos use v2; stock/legacy test fixtures preserve v1. `pressTextSlot(slot)` simulates an activation; `pressKey` recognizes base-layer text slots.
+
+## Layer metadata (protocols 1–3)
 
 The optional `wh1teend/layer_meta` module shares VIA custom channel `00` with Text Slots. All fields below are bytes; unhandled commands or invalid fields echo with the leading byte replaced by `FF`.
 
 | Operation | Request bytes | Reply bytes | Header |
 |---|---|---|---:|
 | Get metadata info | `08 00 74` | `08 00 74 version maxLayers visibleCount nameMax` | 3 |
-| Get a layer name | `08 00 75 layer` | `08 00 75 layer len utf8[16]` | 4 |
-| Set a layer name | `07 00 75 layer len utf8[16]` | echo | 4 |
+| Get a layer name | `08 00 75 layer` | `08 00 75 layer len utf8[nameMax]` | 4 |
+| Set a layer name | `07 00 75 layer len utf8[nameMax]` | echo | 4 |
 | Set visible layer count | `07 00 76 count` | echo | 4 |
+| Get host layer (v2+) | `08 00 77` | `08 00 77 layer` | 3 |
+| Set host layer (v2+) | `07 00 77 layer` | echo | 4 |
 
-Version `01` uses a 16-byte UTF-8 name limit. Names can be read or written for any layer `0..maxLayers-1`, including hidden layers; an empty name clears the label override. `visibleCount` is `1..maxLayers` and defaults to `maxLayers`. Firmware persists the count and names in the QMK keyboard datablock (`4C 4D 01 visibleCount`, then one `[len, utf8[16]]` record per layer). Neither setter alters the keymap or encoder map. VIA `11` still reports the full physical layer count, including hidden layers.
+Versions 1 and 2 limit UTF-8 names to 16 bytes; v3 advertises `nameMax=24` and supports 32 layers (`qmk_userspace/modules/wh1teend/layer_meta/layer_meta.c:86–143`). Name limits come from INFO. Names persist in the QMK keyboard datablock and can be accessed for hidden layers; an empty name clears the override. `visibleCount` ranges from 1 to `maxLayers`. HOST_LAYER is RAM-only with `FF` meaning none. Name and visibility writes do not alter keys or encoder mappings. VIA `11` reports all physical layers, including hidden layers. The expanded local builds have 32 Argos RGB layers, 255 tap dances, 128 macros and a 16 KiB macro buffer; older builds retain their firmware-reported counts and the legacy 10-layer Argos RGB store.
 
 The configurator exposes `session.layerMeta` only after the INFO probe succeeds. The simulator defaults `layerMeta` to the value of its `argos` option; metadata is retained across simulated reconnects.

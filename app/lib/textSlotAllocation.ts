@@ -3,6 +3,7 @@ import { layoutEncoderIndices } from './keyboards'
 import { textSlotIndex } from './legends'
 import type { LayerSnapshot } from './layerOps'
 import type { KeyboardSession } from './protocol/session'
+import { TextSlotOutOfSpaceError } from './protocol/textSlots'
 
 export type TextSlotUsage = ReadonlyMap<number, readonly string[]>
 
@@ -56,6 +57,32 @@ export function allocateTextSlot(
   }
   if (free !== undefined) return free
   throw new TextSlotsFull(count, usage, heldByHistory)
+}
+
+export async function writeTextSlotWithReclaim(
+  slot: number,
+  text: string,
+  { texts, pinned, readUsage, write }: {
+    texts: ReadonlyMap<number, string>
+    pinned: ReadonlySet<number>
+    readUsage: () => Promise<TextSlotUsage>
+    write: (slot: number, text: string) => Promise<void>
+  },
+): Promise<void> {
+  try {
+    await write(slot, text)
+  } catch (error) {
+    if (!(error instanceof TextSlotOutOfSpaceError)) throw error
+    const usage = await readUsage()
+    let reclaimed = false
+    for (const [unused, storedText] of texts) {
+      if (!storedText || usage.get(unused)?.length || pinned.has(unused)) continue
+      await write(unused, '')
+      reclaimed = true
+    }
+    if (!reclaimed) throw error
+    await write(slot, text)
+  }
 }
 
 export async function readTextSlotUsage(

@@ -139,7 +139,8 @@ const QK_LAYER_TAP = 0x4000
 const QK_LAYER_MOD = 0x5000
 const QK_ONE_SHOT_MOD = 0x52a0
 const QK_TAP_DANCE = 0x5700
-const QK_MACRO = 0x7700
+export const QK_MACRO = 0x7700
+export const QK_MACRO_MAX = 0x777f
 
 /** Underlying basic key, if this is a plain key or includes a basic-key action. */
 export function basicKeycode(code: number | undefined): number | undefined {
@@ -218,7 +219,7 @@ export function decodeKeycode(code: number): DecodedKeycode {
     const i = code - QK_TAP_DANCE
     return { code, text: `TD(${i})`, label: `TD ${i}`, sub: 'Tap dance', kind: 'tap-dance' }
   }
-  if (code >= QK_MACRO && code < QK_MACRO + 0x80) {
+  if (code >= QK_MACRO && code <= QK_MACRO_MAX) {
     const i = code - QK_MACRO
     return { code, text: `QK_MACRO_${i}`, label: `M${i}`, sub: 'Macro', kind: 'macro' }
   }
@@ -289,7 +290,7 @@ function atom(tok: string): number {
   const named = byName.get(tok) ?? byName.get(tok.toUpperCase())
   if (named !== undefined) return named
   const macro = /^QK_MACRO_(\d+)$/i.exec(tok)
-  if (macro) return QK_MACRO + Number(macro[1])
+  if (macro) return QK_MACRO + int(macro[1]!, QK_MACRO_MAX - QK_MACRO)
   throw new KeycodeParseError(`Unknown keycode "${tok}"`)
 }
 
