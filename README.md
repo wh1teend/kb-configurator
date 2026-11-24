@@ -1,6 +1,6 @@
 # bastard-agent
 
-Text Slots keys on a supported QMK keyboard send the stored UTF-8 text to bastard-agent over USB. The agent enters it into the focused application using the OS input API, without changing your keyboard layout or clipboard. The text stays on the keyboard; use the Charybdis Configurator to assign and edit slots.
+Text Slots keys on a supported QMK keyboard send the stored UTF-8 text to bastard-agent over USB. The agent enters it into the focused application using the OS input API, without changing your keyboard layout or clipboard. The text stays on the keyboard; use the BastardKB Configurator to assign and edit slots.
 
 bastard-agent supports Text Slots event v2 (256 slots, up to 1024 UTF-8 bytes per slot, subject to available keyboard storage) and v1 (32 slots, up to 126 UTF-8 bytes per slot).
 
@@ -78,7 +78,7 @@ On Linux, add `input_backend = "x11"` or `input_backend = "wayland"` at the top 
 
 ## Per-app layers
 
-Run the helper normally or with `--headless`, connect a keyboard with layer metadata protocol v2 or newer, then open **Apps** in the Charybdis Configurator. Foreground changes apply immediately on macOS, Windows and X11. Each app can overlay one layer until it loses focus. Apps without a rule leave no overlay. Rules use macOS bundle IDs or lowercase executable filenames (including `.exe` on Windows); the optional `name` is a label.
+Run the helper normally or with `--headless`, connect a keyboard with layer metadata protocol v2 or newer, then open **Apps** in the BastardKB Configurator. Foreground changes apply immediately on macOS, Windows and X11. Each app can overlay one layer until it loses focus. Apps without a rule leave no overlay. Rules use macOS bundle IDs or lowercase executable filenames (including `.exe` on Windows); the optional `name` is a label.
 
 The helper updates the app list on macOS app launches and exits, Windows window show/destroy events (coalesced for about 300 ms), and X11 client-list changes. **Refresh app list** in the tray and **Refresh apps** in the configurator force a rescan. The app list contains app IDs and names, not window titles or executable paths.
 
@@ -112,4 +112,4 @@ The default web origins are `http://localhost:3017` and `http://127.0.0.1:3017`.
 
 Unknown eligible sites receive a readable HTTP 403 with `error: "origin_not_allowed"` and `pairing: true` only while their dialog awaits a decision. Otherwise `pairing` is `false`. A valid CORS/private-network preflight can claim an explicitly opened window, but it returns no data and grants no permission. Ineligible origins cannot claim a window. Local commands such as `curl` may call the API without an `Origin`.
 
-VIA and Argos may take an unsolicited Text Slots report as a command reply if you press a slot key during a request. Avoid slot presses while those apps are reading or saving settings. The Charybdis Configurator recognizes and routes these reports separately.
+VIA and Argos may take an unsolicited Text Slots report as a command reply if you press a slot key during a request. Avoid slot presses while those apps are reading or saving settings. The BastardKB Configurator recognizes and routes these reports separately.
