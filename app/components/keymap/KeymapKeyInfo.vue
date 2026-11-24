@@ -154,7 +154,8 @@ watch([session, status, tapDance, macro], async ([device, connection, danceIndex
       <Button v-if="canEditDance" as-child size="sm" variant="link">
         <NuxtLink
           :class="cn(disabled && 'pointer-events-none opacity-60')" :aria-disabled="disabled || undefined"
-          :to="{ path: '/key-actions', query: { layer, key: slot, dance: tapDance } }" @click="disabled && $event.preventDefault()"
+          :to="{ path: '/keymap', query: { tab: 'tapdance', layer, key: slot, dance: tapDance } }"
+          @click="disabled && $event.preventDefault()"
         >
           {{ t('keymap.editTapDance') }}
         </NuxtLink>

@@ -12,7 +12,7 @@ const labelId = useId()
   <Field class="gap-1" :data-disabled="disabled">
     <div class="flex justify-between gap-2">
       <FieldLabel :id="labelId">{{ label }}</FieldLabel>
-      <span aria-hidden="true" class="text-sm text-muted-foreground tabular-nums">{{ value }}</span>
+      <span aria-hidden="true" class="font-mono text-sm text-muted-foreground tabular-nums">{{ value }}</span>
     </div>
     <Slider
       :min="0" :max="255" :model-value="[value]" :thumb-labelledby="labelId" :disabled="disabled"

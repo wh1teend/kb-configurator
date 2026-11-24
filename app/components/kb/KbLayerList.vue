@@ -1,9 +1,12 @@
 <script setup lang="ts">
-import { PencilIcon, PlusIcon, Trash2Icon } from '@lucide/vue'
+import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon } from '@lucide/vue'
 import { Button } from '~/components/ui/button'
+import { ContextMenu, ContextMenuContent, ContextMenuGroup, ContextMenuItem, ContextMenuTrigger } from '~/components/ui/context-menu'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '~/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '~/components/ui/dropdown-menu'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '~/components/ui/field'
 import { Input } from '~/components/ui/input'
+import { ToggleGroup, ToggleGroupItem } from '~/components/ui/toggle-group'
 import { cn } from '~/lib/utils'
 
 const props = defineProps<{
@@ -22,33 +25,32 @@ const { t } = useI18n()
 const editing = ref<number>()
 const draft = ref('')
 const nameId = useId()
-let renameTrigger: HTMLElement | undefined
 const encoder = new TextEncoder()
 const byteCount = computed(() => encoder.encode(draft.value).length)
 const counterId = useId()
 const invalidName = computed(() => props.nameMax !== undefined && byteCount.value > props.nameMax)
-const removeTitle = computed(() => t(props.localOnly ? 'keymap.layerMetaRequired'
-  : layer.value === 0 ? 'keymap.baseLayerProtected' : 'keymap.deleteSelectedLayer'))
-const scrollable = computed(() => props.names.length > 8)
 const list = useTemplateRef<HTMLDivElement>('list')
 
 watch([layer, () => props.names.length], () => {
   const panel = list.value
   const row = panel?.querySelector(`[data-layer-index="${layer.value}"]`)
-  if (!scrollable.value || !panel || !row) return
+  if (!panel || !row) return
   const item = row.getBoundingClientRect()
   const bounds = panel.getBoundingClientRect()
-  if (item.top < bounds.top) panel.scrollTop += item.top - bounds.top
-  else if (item.bottom > bounds.bottom) panel.scrollTop += item.bottom - bounds.bottom
+  if (item.left < bounds.left) panel.scrollLeft += item.left - bounds.left
+  else if (item.right > bounds.right) panel.scrollLeft += item.right - bounds.right
 }, { flush: 'post' })
 
 function storedName(index: number) {
   return props.storedNames?.[index] ?? ''
 }
 
-function startRename(index: number, event: MouseEvent) {
+function selectLayer(index: unknown) {
+  if (typeof index === 'number' && !props.disabled) layer.value = index
+}
+
+function startRename(index: number) {
   if (!props.manage || props.disabled || props.nameMax === undefined) return
-  if (event.currentTarget instanceof HTMLElement) renameTrigger = event.currentTarget
   layer.value = index
   draft.value = storedName(index)
   editing.value = index
@@ -63,9 +65,10 @@ function focusName(event: Event) {
 }
 
 function restoreRenameFocus(event: Event) {
-  if (!renameTrigger) return
+  const trigger = list.value?.querySelector<HTMLElement>(`[data-layer-index="${layer.value}"]`)
+  if (!trigger) return
   event.preventDefault()
-  renameTrigger.focus()
+  trigger.focus({ preventScroll: true })
 }
 
 function finishRename() {
@@ -80,51 +83,69 @@ watch(layer, index => { if (index !== editing.value) editing.value = undefined }
 </script>
 
 <template>
-  <div class="flex w-max max-w-full flex-col items-center gap-2" role="group" :aria-label="t('keymap.layers')">
-    <h2 class="text-sm font-semibold text-muted-foreground">{{ t('keymap.layers') }}</h2>
-    <div
-      ref="list"
-      :class="cn('flex w-28 max-w-full flex-col gap-1 rounded-lg bg-muted/50 p-1 sm:w-32',
-        scrollable && 'max-h-72 overflow-y-auto overscroll-y-contain [scrollbar-gutter:stable]')"
-    >
-      <Button
-        v-for="(name, index) in names" :key="index" type="button" size="sm"
-        :variant="layer === index ? 'default' : 'ghost'"
-        class="justify-start tabular-nums"
-        :data-layer-index="index" :title="name || t('keymap.layerNumber', { index })"
-        :aria-pressed="layer === index" :disabled="disabled"
-        @click="layer = index" @dblclick="startRename(index, $event)"
-      >
-        <span class="w-5 shrink-0 text-right">{{ index }}</span>
-        <span class="min-w-0 truncate">{{ name || t('keymap.layerNumber', { index }) }}</span>
-      </Button>
-    </div>
-    <div v-if="manage" class="flex max-w-32 flex-wrap items-center justify-center gap-1">
-      <Button
-        type="button" variant="ghost" size="icon-sm"
-        :aria-label="t('keymap.renameSelectedLayer')" :title="t('keymap.renameSelectedLayer')"
-        :disabled="disabled || nameMax === undefined" @click="startRename(layer, $event)"
-      >
-        <PencilIcon aria-hidden="true" />
-      </Button>
-      <span :title="removeTitle">
-        <Button
-          type="button" variant="ghost" size="icon-sm" :aria-label="t('keymap.deleteSelectedLayer')"
-          :disabled="disabled || !canDelete || layer === 0" @click="emit('delete', layer)"
+  <div class="flex min-w-0 flex-col gap-1">
+    <div class="flex min-w-0 items-center gap-1.5">
+      <h2 class="sr-only">{{ t('keymap.layers') }}</h2>
+      <div ref="list" class="min-w-0 flex-1 overflow-x-auto overscroll-x-contain px-1 py-1.5">
+        <ToggleGroup
+          type="single" :model-value="layer" :disabled="disabled" :aria-label="t('keymap.layers')"
+          :spacing="1" class="w-max" @update:model-value="selectLayer"
         >
-          <Trash2Icon aria-hidden="true" />
-        </Button>
-      </span>
-      <span v-if="localOnly || canAdd" :title="localOnly ? t('keymap.layerMetaRequired') : undefined">
-        <Button type="button" variant="ghost" size="sm" :disabled="disabled || !canAdd" @click="emit('add')">
-          <PlusIcon data-icon="inline-start" aria-hidden="true" />
-          {{ t('keymap.addLayer') }}
-        </Button>
-      </span>
+          <ContextMenu v-for="(name, index) in names" :key="index">
+            <ContextMenuTrigger as-child :disabled="disabled || !manage">
+              <ToggleGroupItem
+                :value="index" :data-layer-index="index" :title="name || t('keymap.layerNumber', { index })"
+                class="h-8 max-w-44 shrink-0 gap-1.5 rounded-full border border-border bg-background px-2.5 aria-pressed:border-(--layer-color) aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                :style="{ '--layer-color': `var(--layer-${index % 8})` }"
+                @dblclick="startRename(index)"
+              >
+                <span class="size-2 shrink-0 rounded-full bg-(--layer-color)" aria-hidden="true" />
+                <span class="font-mono text-xs">{{ index }}</span>
+                <!-- Unnamed layers already show their number; skip the "Layer N" fallback text. -->
+                <span v-if="name && name !== t('keymap.layerNumber', { index })" class="truncate">{{ name }}</span>
+              </ToggleGroupItem>
+            </ContextMenuTrigger>
+            <ContextMenuContent v-if="manage">
+              <ContextMenuGroup>
+                <ContextMenuItem :disabled="disabled || nameMax === undefined" @select="startRename(index)">
+                  <PencilIcon aria-hidden="true" />{{ t('keymap.renameLayer') }}
+                </ContextMenuItem>
+                <ContextMenuItem variant="destructive" :disabled="disabled || !canDelete || index === 0" @select="emit('delete', index)">
+                  <Trash2Icon aria-hidden="true" />{{ t('keymap.deleteLayer') }}
+                </ContextMenuItem>
+              </ContextMenuGroup>
+            </ContextMenuContent>
+          </ContextMenu>
+        </ToggleGroup>
+      </div>
+      <template v-if="manage">
+        <DropdownMenu>
+          <DropdownMenuTrigger as-child>
+            <Button type="button" variant="ghost" size="icon" :disabled="disabled || !names.length"
+              :aria-label="t('keymap.layerOptions')" :title="t('keymap.layerOptions')">
+              <EllipsisIcon aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuGroup>
+              <DropdownMenuItem :disabled="nameMax === undefined" @select="startRename(layer)">
+                <PencilIcon aria-hidden="true" />{{ t('keymap.renameSelectedLayer') }}
+              </DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" :disabled="!canDelete || layer === 0" @select="emit('delete', layer)">
+                <Trash2Icon aria-hidden="true" />{{ t('keymap.deleteSelectedLayer') }}
+              </DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <span :title="t(localOnly ? 'keymap.layerMetaRequired' : !canAdd ? 'keymap.allLayersVisible' : 'keymap.addLayer')">
+          <Button type="button" variant="outline" size="icon" :aria-label="t('keymap.addLayer')"
+            :disabled="disabled || !canAdd" @click="emit('add')">
+            <PlusIcon aria-hidden="true" />
+          </Button>
+        </span>
+      </template>
     </div>
-    <p v-if="manage && localOnly" class="max-w-28 text-center text-xs text-muted-foreground sm:max-w-32">
-      {{ t('keymap.localNames') }}
-    </p>
+    <p v-if="manage && localOnly" class="text-xs text-muted-foreground">{{ t('keymap.localNames') }}</p>
     <Dialog :open="editing !== undefined" @update:open="open => { if (!open) editing = undefined }">
       <DialogContent v-if="editing !== undefined" :show-close-button="false" @open-auto-focus="focusName" @close-auto-focus="restoreRenameFocus">
         <DialogHeader>

@@ -5,9 +5,18 @@ import { Alert, AlertDescription } from '~/components/ui/alert'
 import { Skeleton } from '~/components/ui/skeleton'
 
 const props = defineProps<{
-  busy?: boolean; disabledSlots?: ReadonlySet<string>; selected?: string | null; pointerDpi?: number; manageLayers?: boolean
+  busy?: boolean
+  disabledSlots?: ReadonlySet<string>
+  selected?: string | null
+  pointerDpi?: number
+  pointerEditor?: boolean
+  acceptKeycodeDrop?: boolean
+  highlights?: ReadonlyMap<string, 'selected'>
 }>()
-const emit = defineEmits<{ select: [id: string]; blank: []; rename: [index: number, name: string]; add: []; delete: [index: number] }>()
+const emit = defineEmits<{
+  select: [id: string]; blank: []; rename: [index: number, name: string]; add: []; delete: [index: number]
+  assign: [id: string, code: number]
+}>()
 const layer = defineModel<number>({ required: true })
 const { session, layout, status } = useKeyboard()
 const { layers, layerNames, layerMetadata, loadLayer } = useKeymap()
@@ -36,19 +45,20 @@ watch([session, layout, layer, status], async ([current, board, index, connectio
 </script>
 
 <template>
-  <div v-if="layout && session" class="flex items-start gap-2 rounded-xl border bg-card p-2 sm:gap-4 sm:p-4">
+  <div v-if="layout && session" class="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-2 sm:p-3">
     <KbLayerList
-      v-model="layer" :names="layerNames" :disabled="lock" class="shrink-0"
-      :manage="manageLayers" :name-max="layerMetadata?.nameMax" :stored-names="layerMetadata?.names"
+      v-model="layer" :names="layerNames" :disabled="lock"
+      manage :name-max="layerMetadata?.nameMax" :stored-names="layerMetadata?.names"
       :local-only="localNames" :can-add="canAdd" :can-delete="canDelete"
       @rename="(index, name) => emit('rename', index, name)" @add="emit('add')" @delete="emit('delete', $event)"
     />
-    <fieldset :disabled="lock" class="min-w-0 flex-1">
+    <fieldset :disabled="lock" class="min-w-0">
       <KbKeyboard
         v-if="layerData" :layout="layout" :keycodes="layerData.keys" :encoder-codes="layerData.encoders"
-        :pointer-editor="manageLayers" :pointer-dpi="pointerDpi"
-        :layer-names="layerNames" :selected="selected" :disabled="disabledSlots"
-        @select="emit('select', $event)" @blank="emit('blank')"
+        :pointer-editor="pointerEditor" :pointer-dpi="pointerDpi" :active-layer="layer"
+        :layer-names="layerNames" :selected="selected" :disabled="disabledSlots" :highlights="highlights"
+        :accept-keycode-drop="acceptKeycodeDrop && !lock"
+        @select="emit('select', $event)" @blank="emit('blank')" @assign="(id, code) => emit('assign', id, code)"
       >
         <template v-if="$slots.inspector" #inspector><slot name="inspector" /></template>
       </KbKeyboard>

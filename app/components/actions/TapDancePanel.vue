@@ -2,7 +2,6 @@
 import { TriangleAlertIcon } from '@lucide/vue'
 import ActionEditor from '~/components/actions/ActionEditor.vue'
 import KbPicker from '~/components/kb/KbPicker.vue'
-import KeymapBoard from '~/components/keymap/KeymapBoard.vue'
 import { Alert, AlertDescription } from '~/components/ui/alert'
 import { decodeKeycode } from '~/lib/keycodes'
 import type { ArgosTapDance, ArgosTapDanceActions } from '~/lib/protocol/argos'
@@ -13,13 +12,14 @@ const actions = ['onTap', 'onHold', 'onDoubleTap', 'onTapHold'] as const
 const tapDanceBase = 0x5700
 const onlyTap = (onTap: number): ArgosTapDance => ({ onTap, onHold: 0, onDoubleTap: 0, onTapHold: 0, tappingTerm: 0 })
 
-const { session, layout, status } = useKeyboard()
+const props = defineProps<{ activeTab: boolean; blocked: boolean }>()
+const layer = defineModel<number>({ required: true })
+const { session, status } = useKeyboard()
 const { layers, layerNames, loadLayer, setKey, setEncoder, invalidate } = useKeymap()
 const { notify } = useNotify()
 const { confirm } = useConfirm()
 const { t } = useI18n()
 const route = useRoute()
-const layer = ref(0)
 const selected = ref<string | null>(null)
 const active = ref<Action>('onTap')
 const draft = ref(onlyTap(0))
@@ -58,7 +58,7 @@ const disabledSlots = computed(() => {
 })
 const currentCode = computed(() => selected.value === null ? undefined : codeAt(selected.value))
 const currentName = computed(() => currentCode.value === undefined ? '' : decodeKeycode(currentCode.value).text)
-const editorDisabled = computed(() => busy.value || reading.value || !saved.value || status.value !== 'connected')
+const editorDisabled = computed(() => props.blocked || busy.value || reading.value || !saved.value || status.value !== 'connected')
 const invalidTerm = computed(() => typeof term.value !== 'number' || !Number.isInteger(term.value) || term.value < 0 || term.value > 65535)
 const firstAction = computed(() => actions.findIndex(action => draft.value[action] !== 0))
 const dirty = computed(() => {
@@ -74,8 +74,7 @@ function useDance(dance: ArgosTapDance) {
   term.value = dance.tappingTerm
 }
 
-watch(session, () => { layer.value = 0 })
-watch([session, layer], () => {
+function resetSelection() {
   selection++
   selected.value = null
   saved.value = null
@@ -83,12 +82,13 @@ watch([session, layer], () => {
   term.value = 0
   active.value = 'onTap'
   reading.value = false
-}, { flush: 'sync' })
-onScopeDispose(() => { selection++ })
-onBeforeRouteLeave(() => !busy.value || !session.value)
+}
 
-watch([() => route.query, session, status], async ([query, board, connection], _, onCleanup) => {
-  if (!board?.argos || connection !== 'connected'
+watch([session, layer, () => props.activeTab], resetSelection, { flush: 'sync' })
+onScopeDispose(() => { selection++ })
+
+watch([() => route.query, () => props.activeTab, session, status], async ([query, activeTab, board, connection], _, onCleanup) => {
+  if (!activeTab || !board?.argos || connection !== 'connected'
     || typeof query.layer !== 'string' || !/^\d+$/.test(query.layer)
     || typeof query.key !== 'string' || typeof query.dance !== 'string' || !/^\d+$/.test(query.dance)) return
   const index = Number(query.layer)
@@ -97,6 +97,8 @@ watch([() => route.query, session, status], async ([query, board, connection], _
   let active = true
   onCleanup(() => { active = false })
   layer.value = index
+  await nextTick()
+  if (!active || layer.value !== index) return
   const version = selection
   try {
     await loadLayer(index)
@@ -111,7 +113,7 @@ watch([() => route.query, session, status], async ([query, board, connection], _
 async function selectKey(id: string) {
   const argos = session.value?.argos
   const code = codeAt(id)
-  if (!argos || code === undefined || busy.value || status.value !== 'connected') return
+  if (!argos || code === undefined || props.blocked || busy.value || status.value !== 'connected') return
   if (selected.value === id && (saved.value || reading.value)) return
   if (disabledSlots.value.has(id)) return
 
@@ -262,16 +264,17 @@ async function remove() {
     busy.value = false
   }
 }
+
+defineExpose({ selected, busy, disabledSlots, selectKey, resetSelection })
 </script>
 
 <template>
-  <section v-if="session && layout" class="flex min-w-0 flex-col gap-3" :aria-label="t('actions.title')">
+  <section v-if="session" class="flex min-w-0 flex-col gap-3" :aria-label="t('actions.title')">
     <Alert v-if="!session.argos" role="status">
       <TriangleAlertIcon aria-hidden="true" />
       <AlertDescription>{{ t('actions.requiresArgos') }}</AlertDescription>
     </Alert>
     <template v-else>
-      <KeymapBoard v-model="layer" :selected="selected" :busy="busy" :disabled-slots="disabledSlots" @select="selectKey" />
       <div class="grid min-w-0 items-start gap-3 lg:grid-cols-[17rem_minmax(0,1fr)]">
         <ActionEditor
           v-model:active="active" v-model:term="term" :actions="actions" :codes="draft"

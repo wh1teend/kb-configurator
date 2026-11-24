@@ -23,6 +23,8 @@ export default defineNuxtConfig({
     ],
     detectBrowserLanguage: { useCookie: true, cookieKey: 'charybdis_language', redirectOn: 'all' },
   },
+  // Emit entry points for legacy bookmarks on static hosts without SPA fallback.
+  nitro: { prerender: { routes: ['/combos', '/macros', '/key-actions'] } },
   css: ['~/assets/css/main.css'],
   vite: {
     plugins: [tailwindcss()],

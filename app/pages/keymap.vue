@@ -1,25 +1,58 @@
 <script setup lang="ts">
-import { CopyIcon, Redo2Icon, Undo2Icon } from '@lucide/vue'
+import { CombineIcon, CopyIcon, KeyboardIcon, ListVideoIcon, TimerIcon, TypeIcon, Redo2Icon, Undo2Icon } from '@lucide/vue'
+import { TabsIndicator } from 'reka-ui'
+import type { LocationQueryRaw } from 'vue-router'
+import TapDancePanel from '~/components/actions/TapDancePanel.vue'
+import CombosPanel from '~/components/combos/CombosPanel.vue'
+import MacrosPanel from '~/components/macros/MacrosPanel.vue'
+import { rememberPickedKeycode } from '~/components/kb/pickedKeycodes'
 import KbPicker from '~/components/kb/KbPicker.vue'
 import KeymapBoard from '~/components/keymap/KeymapBoard.vue'
 import KeymapKeyInfo from '~/components/keymap/KeymapKeyInfo.vue'
 import KeymapTextEditor from '~/components/keymap/KeymapTextEditor.vue'
+import KeymapTextPanel from '~/components/keymap/KeymapTextPanel.vue'
 import SettingsTrackball from '~/components/settings/SettingsTrackball.vue'
 import { Button } from '~/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '~/components/ui/dialog'
 import { Field, FieldGroup, FieldLabel } from '~/components/ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs'
+import type { WorkbenchCommand } from '~/composables/useCommands'
 import { decodeKeycode } from '~/lib/keycodes'
 import type { AddLayerPlan } from '~/lib/layerOps'
 import { textSlotIndex } from '~/lib/legends'
 import { TEXT_SLOT_KEYCODE_BASE } from '~/lib/protocol/textSlots'
 import { allocateTextSlot, readTextSlotUsage, TextSlotsFull, writeTextSlotWithReclaim, type TextSlotUsage } from '~/lib/textSlotAllocation'
 
+definePageMeta({ alias: ['/combos', '/macros', '/key-actions'] })
+
+const tabIcons = {
+  keys: KeyboardIcon, combos: CombineIcon, macros: ListVideoIcon, tapdance: TimerIcon, text: TypeIcon,
+} as const
+type WorkspaceTab = keyof typeof tabIcons
+const tabs = Object.keys(tabIcons) as WorkspaceTab[]
+const isWorkspaceTab = (value: unknown): value is WorkspaceTab => tabs.some(tab => tab === value)
+const route = useRoute()
+const router = useRouter()
+const tab = computed(() => isWorkspaceTab(route.query.tab) ? route.query.tab : 'keys')
+const visited = reactive(new Set<WorkspaceTab>())
+const tabViewport = useTemplateRef<HTMLDivElement>('tabViewport')
+watch(tab, value => visited.add(value), { immediate: true })
+watch([tab, tabViewport], () => {
+  const viewport = tabViewport.value
+  const trigger = viewport?.querySelector('[role="tab"][aria-selected="true"]')
+  if (!viewport || !trigger) return
+  const bounds = viewport.getBoundingClientRect()
+  const item = trigger.getBoundingClientRect()
+  if (item.left < bounds.left) viewport.scrollLeft += item.left - bounds.left
+  else if (item.right > bounds.right) viewport.scrollLeft += item.right - bounds.right
+}, { flush: 'post' })
+
 const { session, layout, status, definition } = useKeyboard()
 const {
   layers, layerNames, assignWithHistory, copyWithHistory, replayEdit, canUndo, canRedo,
   pinnedTextSlots, clearEditHistory,
-  renameLayer, prepareAddLayer, prepareDeleteLayer, addLayer, deleteLayer,
+  renameLayer, prepareAddLayer, prepareDeleteLayer, addLayer, deleteLayer, layerMetadata, loadLayer,
 } = useKeymap()
 const { notify } = useNotify()
 const { confirm } = useConfirm()
@@ -31,21 +64,44 @@ const copyTarget = ref<number | null>(null)
 const busy = ref(false)
 const layerOperation = ref<'checkingNext' | 'adding' | 'checkingAffected' | 'moving' | ''>('')
 const addPreview = shallowRef<AddLayerPlan>()
+const textRevision = ref(0)
+const combosPanel = useTemplateRef<InstanceType<typeof CombosPanel>>('combos')
+const macrosPanel = useTemplateRef<InstanceType<typeof MacrosPanel>>('macros')
+const tapDancePanel = useTemplateRef<InstanceType<typeof TapDancePanel>>('tapDance')
 const copyTargetId = useId()
 const addCancel = useTemplateRef<InstanceType<typeof Button>>('addCancel')
 let addTrigger: Element | null = null
 
 const data = computed(() => layers.value.get(layer.value))
-const locked = computed(() => busy.value || status.value !== 'connected')
+const panelBusy = computed(() => combosPanel.value?.busy || macrosPanel.value?.busy || tapDancePanel.value?.busy)
+const locked = computed(() => busy.value || panelBusy.value || status.value !== 'connected')
+const canAddLayer = computed(() => !!session.value?.layerMeta && !!layerMetadata.value
+  && layerMetadata.value.visibleCount < layerMetadata.value.maxLayers)
 const trackball = useTemplateRef<InstanceType<typeof SettingsTrackball>>('trackball')
 const pointerSelected = computed(() => selected.value === 'pointer:general')
-const current = computed(() => {
-  const id = selected.value
-  if (!id) return undefined
+function codeAt(id: string, layerIndex: number) {
+  const layerData = layers.value.get(layerIndex)
   const encoder = /^enc:(\d+):(ccw|cw)$/.exec(id)
-  if (!encoder) return data.value?.keys.get(id)
-  const codes = data.value?.encoders.get(Number(encoder[1]))
+  if (!encoder) return layerData?.keys.get(id)
+  const codes = layerData?.encoders.get(Number(encoder[1]))
   return encoder[2] === 'cw' ? codes?.cw : codes?.ccw
+}
+
+const current = computed(() => selected.value ? codeAt(selected.value, layer.value) : undefined)
+const boardSelection = computed(() => tab.value === 'tapdance' ? tapDancePanel.value?.selected
+  : tab.value === 'combos' ? null : selected.value)
+const boardDisabledSlots = computed(() => {
+  if (tab.value === 'tapdance') return tapDancePanel.value?.disabledSlots
+  if (tab.value !== 'combos') return
+  const blocked = new Set<string>()
+  for (const [id, code] of data.value?.keys ?? []) {
+    if (!code || combosPanel.value?.triggerDisabled !== false) blocked.add(id)
+  }
+  for (const index of data.value?.encoders.keys() ?? []) {
+    blocked.add(`enc:${index}:ccw`)
+    blocked.add(`enc:${index}:cw`)
+  }
+  return blocked
 })
 const currentCode = computed(() => current.value === undefined ? '' : decodeKeycode(current.value).text)
 const pickerDisabled = computed(() => locked.value || current.value === undefined)
@@ -64,22 +120,53 @@ watch(layer, () => {
 }, { flush: 'sync' })
 
 onBeforeRouteLeave(async () => {
-  if (busy.value && session.value) return false
+  if ((busy.value || panelBusy.value) && session.value) return false
   await trackball.value?.flushWrites()
 })
+onBeforeRouteUpdate(async (to, from) => {
+  if ((busy.value || panelBusy.value) && to.fullPath !== from.fullPath) return false
+  if (to.query.tab !== from.query.tab) await trackball.value?.flushWrites()
+})
+
+function selectTab(value: unknown) {
+  if (!isWorkspaceTab(value) || value === tab.value || busy.value || panelBusy.value) return
+  const query: LocationQueryRaw = { ...route.query, tab: value === 'keys' ? undefined : value }
+  delete query.layer
+  delete query.key
+  delete query.dance
+  return router.push({ query })
+}
+
+function selectKey(id: string) {
+  if (locked.value) return
+  if (tab.value === 'tapdance') void tapDancePanel.value?.selectKey(id)
+  else if (tab.value === 'combos') {
+    if (data.value?.keys.has(id)) combosPanel.value?.toggleTrigger(id)
+  } else selected.value = id
+}
 
 function reportError(message: string, error: unknown) {
   notify.error(t('keymap.errorDetail', { message, reason: error instanceof Error ? error.message : String(error) }))
 }
 
-async function pick(code: number) {
-  const id = selected.value
-  const before = current.value
-  if (pickerDisabled.value || !id || before === undefined || code === before) return
+function pick(code: number) {
+  if (selected.value) return assignKey(selected.value, code, tab.value === 'keys')
+}
+
+function dropKeycode(id: string, code: number) {
+  if (locked.value || tab.value !== 'keys' || codeAt(id, layer.value) === undefined) return
+  selected.value = id
+  return assignKey(id, code, true)
+}
+
+async function assignKey(id: string, code: number, recent: boolean) {
+  const before = codeAt(id, layer.value)
+  if (locked.value || before === undefined || code === before) return
 
   busy.value = true
   try {
     await assignWithHistory(layer.value, id, before, code)
+    if (recent) rememberPickedKeycode(code)
   } catch (error) {
     reportError(t('keymap.writeError'), error)
   } finally {
@@ -93,24 +180,42 @@ function inspectTextSlots(board: NonNullable<typeof session.value>) {
   return readTextSlotUsage(board, matrix, layout.value, layerNames.value, () => session.value === board && status.value === 'connected')
 }
 
-async function textSlotReferenceCount(slot: number) {
+function inspectCurrentTextSlots() {
   const board = session.value
   if (!board) throw new Error(t('keymap.noKeyboard'))
-  return (await inspectTextSlots(board)).get(slot)?.length ?? 0
+  return inspectTextSlots(board)
 }
 
-async function submitText(text: string, mode: 'assign' | 'edit' | 'split', clearHistory = false) {
-  const board = session.value
-  const id = selected.value
-  const before = current.value
-  const targetLayer = layer.value
-  if (pickerDisabled.value || !board?.textSlots || !id || before === undefined) throw new Error(t('keymap.selectTextTarget'))
-  const previous = textSlotIndex(before)
-  if (previous === undefined && mode !== 'assign') throw new Error(t('keymap.textSlotMissing'))
-  const sameTarget = () => session.value === board && status.value === 'connected' && layer.value === targetLayer && selected.value === id
+async function textSlotReferenceCount(slot: number) {
+  return (await inspectCurrentTextSlots()).get(slot)?.length ?? 0
+}
 
+type TextMode = 'assign' | 'edit' | 'split'
+function submitText(text: string, mode: TextMode, clearHistory = false) {
+  const id = selected.value
+  if (!id) throw new Error(t('keymap.selectTextTarget'))
+  return saveTextAssignment(layer.value, id, text, mode, clearHistory)
+}
+
+function editListedText(targetLayer: number, id: string, slot: number, text: string, mode: TextMode, clearHistory = false) {
+  return saveTextAssignment(targetLayer, id, text, mode, clearHistory, slot)
+}
+
+async function saveTextAssignment(targetLayer: number, id: string, text: string, mode: TextMode, clearHistory: boolean, listedSlot?: number) {
+  const board = session.value
+  if (locked.value || !board?.textSlots) throw new Error(t('keymap.selectTextTarget'))
+  const sameTarget = () => session.value === board && status.value === 'connected'
+    && (listedSlot !== undefined ? tab.value === 'text' : layer.value === targetLayer && selected.value === id)
   busy.value = true
   try {
+    if (listedSlot !== undefined) await loadLayer(targetLayer)
+    const before = codeAt(id, targetLayer)
+    if (before === undefined) throw new Error(t('keymap.selectTextTarget'))
+    if (!sameTarget() || (listedSlot !== undefined && textSlotIndex(before) !== listedSlot)) {
+      throw new Error(t('keymap.textTargetChanged'))
+    }
+    const previous = textSlotIndex(before)
+    if (previous === undefined && mode !== 'assign') throw new Error(t('keymap.textSlotMissing'))
     await loadTextSlots()
     const state = textSlots.value
     if (!state?.info || state.texts.size !== state.info.slotCount) throw new Error(state?.error || t('keymap.textSlotsReadError'))
@@ -147,7 +252,10 @@ async function submitText(text: string, mode: 'assign' | 'edit' | 'split', clear
     if (mode === 'edit') return
     if (!sameTarget()) throw new Error(t('keymap.textTargetChanged'))
     const code = TEXT_SLOT_KEYCODE_BASE + slot
-    if (code !== before) await assignWithHistory(targetLayer, id, before, code)
+    if (code !== before) {
+      await assignWithHistory(targetLayer, id, before, code)
+      textRevision.value++
+    }
   } finally {
     busy.value = false
   }
@@ -166,7 +274,7 @@ async function rename(index: number, name: string) {
 }
 
 async function startAdd() {
-  if (locked.value) return
+  if (locked.value || !canAddLayer.value) return
   const board = session.value
   addTrigger = document.activeElement
   busy.value = true
@@ -293,6 +401,7 @@ async function copyLayer() {
     await copyWithHistory(source, target)
     if (session.value !== board) return
     layer.value = target
+    textRevision.value++
     notify.success(t('keymap.copied', { destination }))
   } catch (error) {
     reportError(t('keymap.copyError'), error)
@@ -308,7 +417,9 @@ async function replay(direction: 'undo' | 'redo') {
     const restored = await replayEdit(direction)
     if (!restored) return
     layer.value = restored.layer
+    textRevision.value++
     selected.value = restored.id
+    if (tab.value === 'tapdance') tapDancePanel.value?.resetSelection()
   } catch (error) {
     reportError(t(direction === 'undo' ? 'keymap.undoError' : 'keymap.redoError'), error)
   } finally {
@@ -317,12 +428,12 @@ async function replay(direction: 'undo' | 'redo') {
 }
 
 function deselect() {
-  if (!locked.value) selected.value = null
+  if (!locked.value && tab.value !== 'combos' && tab.value !== 'tapdance') selected.value = null
 }
 
 function onShortcut(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing) return
-  if (event.key === 'Escape' && selected.value && !locked.value
+  if (event.key === 'Escape' && tab.value === 'keys' && selected.value && !locked.value
     && !document.querySelector('[data-state="open"][role="dialog"], [data-state="open"][role="alertdialog"], [data-slot="select-content"][data-state="open"], :popover-open')) {
     if (document.activeElement?.closest('[data-key-inspector]')) {
       document.querySelector<HTMLElement>(`[data-key-id="${CSS.escape(selected.value)}"]`)?.focus({ preventScroll: true })
@@ -339,18 +450,34 @@ function onShortcut(event: KeyboardEvent) {
   if (!event.repeat) void replay(key === 'y' || event.shiftKey ? 'redo' : 'undo')
 }
 
+useCommands().register((): WorkbenchCommand[] => {
+  if (!session.value || !layout.value) return []
+  return [
+    ...layerNames.value.map((name, index): WorkbenchCommand => ({
+      id: `keymap.layer.${index}`, group: 'layers', label: t('keymap.jumpLayer', { index, name }),
+      disabled: locked.value, run: () => { if (!locked.value) layer.value = index },
+    })),
+    { id: 'keymap.addLayer', group: 'layers', label: t('keymap.addLayer'), disabled: locked.value || !canAddLayer.value, run: startAdd },
+    { id: 'keymap.undo', group: 'actions', label: t('keymap.undo'), shortcut: 'Ctrl/⌘ Z', disabled: locked.value || !canUndo.value, run: () => replay('undo') },
+    { id: 'keymap.redo', group: 'actions', label: t('keymap.redo'), shortcut: 'Ctrl/⌘ Shift Z', disabled: locked.value || !canRedo.value, run: () => replay('redo') },
+  ]
+})
+
 onMounted(() => window.addEventListener('keydown', onShortcut))
 onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
 </script>
 
 <template>
   <section v-if="session && layout" class="flex min-w-0 flex-col gap-3" :aria-label="t('keymap.title')">
+    <h1 class="text-xl font-semibold">{{ t('keymap.title') }}</h1>
     <KeymapBoard
-      v-model="layer" :selected="selected" :busy="busy" :pointer-dpi="trackball?.normalDpi" manage-layers
-      @select="selected = $event" @blank="deselect" @rename="rename" @add="startAdd" @delete="removeLayer"
+      v-model="layer" :selected="boardSelection" :busy="locked" :pointer-dpi="trackball?.normalDpi"
+      :pointer-editor="tab === 'keys'" :accept-keycode-drop="tab === 'keys' && !!data"
+      :highlights="tab === 'combos' ? combosPanel?.triggerHighlights : undefined" :disabled-slots="boardDisabledSlots"
+      @select="selectKey" @assign="dropKeycode" @blank="deselect" @rename="rename" @add="startAdd" @delete="removeLayer"
     >
       <template #inspector>
-        <KeymapKeyInfo v-if="selected && current !== undefined" :code="current" :slot="selected" :layer="layer" :disabled="pickerDisabled" @pick="pick">
+        <KeymapKeyInfo v-if="tab === 'keys' && selected && current !== undefined" :code="current" :slot="selected" :layer="layer" :disabled="pickerDisabled" @pick="pick">
           <template #text="{ slot: textSlot }">
             <KeymapTextEditor
               :target="editTarget" :slot="textSlot" :disabled="pickerDisabled"
@@ -364,9 +491,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
     <div class="flex flex-wrap items-center justify-between gap-2 px-1">
       <p class="min-w-0 text-sm text-muted-foreground" aria-live="polite">
         <span v-if="layerOperation">{{ t(`keymap.operation.${layerOperation}`) }}</span>
-        <code v-else-if="currentCode" class="wrap-anywhere font-mono">{{ currentCode }}</code>
-        <span v-else-if="pointerSelected">{{ t('keymap.pointerSettings') }}</span>
-        <template v-else>{{ t(session.info.encoders ? 'keymap.selectKeyOrEncoder' : 'keymap.selectKey') }}</template>
+        <template v-else-if="tab === 'keys' || tab === 'macros'">
+          <code v-if="currentCode" class="wrap-anywhere font-mono">{{ currentCode }}</code>
+          <span v-else-if="tab === 'keys' && pointerSelected">{{ t('keymap.pointerSettings') }}</span>
+          <template v-else>{{ t(session.info.encoders ? 'keymap.selectKeyOrEncoder' : 'keymap.selectKey') }}</template>
+        </template>
       </p>
       <div class="flex flex-wrap items-center gap-2">
         <div class="flex items-center gap-1" role="group" :aria-label="t('keymap.history')">
@@ -408,21 +537,57 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
         </form>
       </div>
     </div>
-    <SettingsTrackball
-      v-if="session.pointer" v-show="pointerSelected" ref="trackball"
-      class="mx-auto max-w-[800px]" :blocked="locked"
-    />
-    <KbPicker v-if="!pointerSelected"
-      :layer-count="layerNames.length" :layer-names="layerNames" :current="current"
-      :disabled="pickerDisabled" @pick="pick"
-    >
-      <template #text>
-        <KeymapTextEditor
-          :target="editTarget" :disabled="pickerDisabled"
-          :inspect="textSlotReferenceCount" :submit="submitText"
+    <Tabs :model-value="tab" activation-mode="manual" class="min-w-0 gap-3" @update:model-value="selectTab">
+      <div ref="tabViewport" class="min-w-0 overflow-x-auto border-b">
+        <TabsList variant="line" class="relative h-10 min-w-max justify-start gap-1 px-1" :aria-label="t('keymap.workspaceTabs')">
+          <TabsTrigger
+            v-for="item in tabs" :key="item" :value="item"
+            class="h-full flex-none gap-2 px-2.5 after:hidden sm:px-3.5" :disabled="busy || !!panelBusy"
+          >
+            <component :is="tabIcons[item]" aria-hidden="true" />{{ t(`keymap.tabs.${item}`) }}
+          </TabsTrigger>
+          <TabsIndicator
+            aria-hidden="true"
+            class="workbench-tab-indicator pointer-events-none absolute bottom-0 left-0 h-0.5 w-(--reka-tabs-indicator-size) translate-x-(--reka-tabs-indicator-position) rounded-full bg-primary"
+          />
+        </TabsList>
+      </div>
+      <TabsContent value="keys" force-mount v-show="tab === 'keys'">
+        <SettingsTrackball
+          v-if="session.pointer" v-show="pointerSelected" ref="trackball"
+          class="mx-auto max-w-[800px]" :blocked="locked"
         />
-      </template>
-    </KbPicker>
+        <KbPicker
+          v-if="tab === 'keys' && !pointerSelected" register-commands :allow-keycode-drag="!locked && !!data"
+          :layer-count="layerNames.length" :layer-names="layerNames" :current="current"
+          :disabled="pickerDisabled" @pick="pick"
+        >
+          <template #text>
+            <KeymapTextEditor
+              :target="editTarget" :disabled="pickerDisabled"
+              :inspect="textSlotReferenceCount" :submit="submitText"
+            />
+          </template>
+        </KbPicker>
+      </TabsContent>
+      <TabsContent value="combos" force-mount v-show="tab === 'combos'">
+        <fieldset :disabled="busy" class="min-w-0">
+          <CombosPanel v-if="visited.has('combos')" ref="combos" :keycodes="data?.keys" />
+        </fieldset>
+      </TabsContent>
+      <TabsContent value="macros" force-mount v-show="tab === 'macros'">
+        <fieldset :disabled="busy" class="min-w-0">
+          <MacrosPanel v-if="visited.has('macros')" ref="macros" :can-assign="!pickerDisabled" @assign="pick" />
+        </fieldset>
+      </TabsContent>
+      <TabsContent value="tapdance" force-mount v-show="tab === 'tapdance'">
+        <TapDancePanel v-if="visited.has('tapdance')" ref="tapDance" v-model="layer" :active-tab="tab === 'tapdance'" :blocked="busy" />
+      </TabsContent>
+      <TabsContent value="text">
+        <KeymapTextPanel :disabled="locked" :layer-names="layerNames" :revision="textRevision"
+          :inspect="inspectCurrentTextSlots" :submit="editListedText" />
+      </TabsContent>
+    </Tabs>
     <Dialog :open="!!addPreview" @update:open="open => { if (!open) cancelAdd() }">
       <DialogContent
         v-if="addPreview" :show-close-button="false" class="sm:max-w-md"

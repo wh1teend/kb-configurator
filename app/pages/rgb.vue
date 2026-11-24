@@ -23,6 +23,7 @@ const { layers, layerNames, loadLayer } = useKeymap()
 const { confirm } = useConfirm()
 const { notify } = useNotify()
 const { t } = useI18n()
+const { register } = useCommands()
 const layer = ref(0)
 const selected = ref<string | null>(null)
 const leds = shallowRef(new Map<number, ArgosLed>())
@@ -36,7 +37,6 @@ const hue = ref(17)
 const saturation = ref(255)
 const value = ref(255)
 const inspectedColor = shallowRef<Color>()
-
 const productId = computed(() => session.value?.info.productId ?? 0)
 const profile = computed(() => session.value?.info.profile)
 const hasRgb = computed(() => profile.value?.matrixLedCount !== 0)
@@ -76,6 +76,14 @@ const inspectedMode = computed(() => {
   if (!led.on) return t('rgb.keyOff')
   return led.passthrough ? t('rgb.keyPassthrough') : t('rgb.keyColor', { color: hexColor(led) })
 })
+
+register(() => layerNames.value.map((name, index) => ({
+  id: `rgb.layer.${index}`,
+  group: 'layers',
+  label: t('rgb.selectLayerCommand', { index, name }),
+  disabled: working.value || !layout.value || !hasRgb.value,
+  run: () => { layer.value = index },
+})))
 
 let active = true
 let action: Promise<void> | undefined
@@ -242,17 +250,24 @@ async function editLayer(mode: Mode) {
     <Info aria-hidden="true" />
     <AlertTitle><h1>{{ t('rgb.noLighting') }}</h1></AlertTitle>
   </Alert>
-  <div v-else-if="session" class="@container flex flex-col gap-4">
-    <h1 class="sr-only">{{ t('rgb.title') }}</h1>
-    <div v-if="layout" class="flex items-start gap-4">
-      <KbLayerList v-model="layer" class="shrink-0" :names="layerNames" :disabled="working" />
-      <div class="min-w-0 flex-1 overflow-x-auto pb-2">
-        <KbKeyboard
-          class="min-w-[30rem]" :layout="layout" :keycodes="keycodes" :layer-names="layerNames" :encoder-codes="encoderCodes"
-          :selected="selected" :disabled="disabledSlots" :key-colors="keyColors" @select="!working && (selected = $event)"
-        />
-      </div>
-    </div>
+  <div v-else-if="session" class="@container flex min-w-0 flex-col gap-4">
+    <header class="flex flex-col gap-1">
+      <h1 class="text-balance text-2xl font-semibold">{{ t('rgb.title') }}</h1>
+      <p class="text-sm text-pretty text-muted-foreground">{{ t('rgb.description') }}</p>
+    </header>
+    <Card v-if="layout" class="min-w-0 gap-3 bg-background">
+      <CardHeader class="min-w-0">
+        <KbLayerList v-model="layer" :names="layerNames" :disabled="working" />
+      </CardHeader>
+      <CardContent class="overflow-x-auto">
+        <div class="mx-auto min-w-[30rem] max-w-3xl">
+          <KbKeyboard
+            :layout="layout" :keycodes="keycodes" :layer-names="layerNames" :encoder-codes="encoderCodes" :active-layer="layer"
+            :selected="selected" :disabled="disabledSlots" :key-colors="keyColors" @select="!working && (selected = $event)"
+          />
+        </div>
+      </CardContent>
+    </Card>
     <div class="grid items-start gap-4 @min-[30rem]:grid-cols-2 @min-[56rem]:grid-cols-4">
       <RgbGlobal />
       <Card class="min-w-0">
@@ -308,7 +323,10 @@ async function editLayer(mode: Mode) {
             >{{ t(`rgb.layerActions.${mode}`) }}</Button>
           </div>
           <div v-if="progress !== undefined" class="flex flex-col gap-2">
-            <p class="text-sm tabular-nums" aria-live="polite">{{ t('rgb.progress', { completed: progress, count: ledCount }) }}</p>
+            <i18n-t keypath="rgb.progress" scope="global" tag="p" class="text-sm tabular-nums" aria-live="polite">
+              <template #completed><span class="font-mono">{{ progress }}</span></template>
+              <template #count><span class="font-mono">{{ ledCount }}</span></template>
+            </i18n-t>
             <Progress :model-value="100 * progress / ledCount" :aria-label="t('rgb.progressLabel')" />
           </div>
         </CardContent>

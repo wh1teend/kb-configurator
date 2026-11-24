@@ -9,10 +9,13 @@ import { Input } from '~/components/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { Skeleton } from '~/components/ui/skeleton'
 import { Textarea } from '~/components/ui/textarea'
-import { hex } from '~/lib/keycodes'
+import { hex, QK_MACRO, QK_MACRO_MAX } from '~/lib/keycodes'
 import { keyLegend } from '~/lib/legends'
 import { invalidateStoredMacros, readStoredMacros } from '~/lib/storedMacros'
 import { MacroFormatError, MAX_MACRO_DELAY, parseMacroBuffer, serializeMacros, type MacroAction } from '~/utils/macros'
+
+const props = defineProps<{ canAssign: boolean }>()
+const emit = defineEmits<{ assign: [code: number] }>()
 
 const { session, status } = useKeyboard()
 const { layerNames } = useKeymap()
@@ -44,6 +47,8 @@ const keyStep = computed(() => {
   return action && 'keycode' in action ? action : undefined
 })
 const unavailable = computed(() => saving.value || status.value !== 'connected')
+const assignCode = computed(() => QK_MACRO + selected.value)
+const assignDisabled = computed(() => unavailable.value || !props.canAssign || assignCode.value > QK_MACRO_MAX)
 const incomplete = computed(() => slots.value.some(rows => rows.some(({ action }) =>
   ('keycode' in action && !action.keycode)
   || (action.kind === 'text' && !action.text.length)
@@ -213,11 +218,16 @@ async function save() {
     if (session.value === keyboard) saving.value = false
   }
 }
+
+function assign() {
+  if (!assignDisabled.value) emit('assign', assignCode.value)
+}
+
+defineExpose({ busy: saving })
 </script>
 
 <template>
-  <section v-if="session" aria-labelledby="macros-title" class="flex min-w-0 flex-col gap-4">
-    <h1 id="macros-title" class="text-lg font-semibold text-balance">{{ t('macros.title') }}</h1>
+  <section v-if="session" :aria-label="t('macros.title')" class="flex min-w-0 flex-col gap-4">
     <div v-if="loading" role="status" class="flex flex-col gap-2 text-sm text-muted-foreground">
       <p>{{ t('macros.loading') }}</p>
       <Skeleton class="h-8 w-48 max-w-full" aria-hidden="true" />
@@ -236,7 +246,7 @@ async function save() {
       </Alert>
       <Card>
         <CardHeader>
-          <CardDescription class="tabular-nums">{{ t('macros.slotCount', slots.length) }}</CardDescription>
+          <CardDescription>{{ t('macros.slotCount', slots.length) }}</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldSet :disabled="unavailable" class="min-w-0">
@@ -262,9 +272,21 @@ async function save() {
               <Button v-if="step" variant="destructive" @click="deleteStep">{{ t('macros.deleteStep') }}</Button>
               <Button v-if="active.length" variant="destructive" @click="clearMacro">{{ t('macros.clear') }}</Button>
               <i18n-t keypath="macros.trigger" tag="p" scope="global" class="self-end py-1.5 text-sm text-muted-foreground">
-                <template #code><code>QK_MACRO_{{ selected }}</code></template>
+                <template #code><code class="font-mono">QK_MACRO_{{ selected }}</code></template>
               </i18n-t>
+              <Button
+                variant="outline"
+                class="h-auto min-h-8 max-w-full whitespace-normal"
+                :disabled="assignDisabled"
+                :aria-describedby="!canAssign ? 'macro-assign-hint' : undefined"
+                @click="assign"
+              >
+                {{ t('macros.assign') }}
+              </Button>
             </FieldGroup>
+            <p v-if="!canAssign" id="macro-assign-hint" class="text-sm text-pretty text-muted-foreground">
+              {{ t('macros.assignHint') }}
+            </p>
 
             <Empty v-if="!active.length" class="items-start p-0 text-left sm:p-0">
               <EmptyHeader class="items-start text-left"><EmptyTitle>{{ t('macros.empty') }}</EmptyTitle></EmptyHeader>
@@ -282,7 +304,7 @@ async function save() {
                     @click="selectStep(row.id)"
                   >
                     <span>{{ t(`macros.stepKind.${row.action.kind}`) }}</span>
-                    <span class="w-full max-w-40 truncate tabular-nums">{{ summary(row.action) }}</span>
+                    <span class="w-full max-w-40 truncate font-mono tabular-nums">{{ summary(row.action) }}</span>
                   </Button>
                 </li>
               </ol>
@@ -310,14 +332,14 @@ async function save() {
               <Field :data-invalid="fieldInvalid || undefined">
                 <FieldLabel for="macro-delay">{{ t('macros.delayLabel') }}</FieldLabel>
                 <Input
-                  id="macro-delay" type="number" class="max-w-40 tabular-nums" min="0" :max="MAX_MACRO_DELAY" step="1"
+                  id="macro-delay" type="number" class="max-w-40 font-mono tabular-nums" min="0" :max="MAX_MACRO_DELAY" step="1"
                   :aria-invalid="fieldInvalid || undefined" :aria-describedby="fieldInvalid ? 'macro-validation' : undefined"
                   :model-value="Number.isNaN(step.action.ms) ? '' : step.action.ms" placeholder="50" @input="setDelay"
                 />
               </Field>
             </FieldGroup>
             <i18n-t v-else-if="step?.action.kind === 'raw'" keypath="macros.preservedBytes" tag="p" scope="global" class="text-sm wrap-anywhere text-muted-foreground">
-              <template #bytes><code>{{ Array.from(step.action.bytes, byte => byte.toString(16).padStart(2, '0')).join(' ') }}</code></template>
+              <template #bytes><code class="font-mono">{{ Array.from(step.action.bytes, byte => byte.toString(16).padStart(2, '0')).join(' ') }}</code></template>
             </i18n-t>
 
             <div class="flex flex-wrap items-center gap-2" role="group" aria-labelledby="macro-add-action">

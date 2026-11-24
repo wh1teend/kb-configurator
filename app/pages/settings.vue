@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { Download, Info, Upload } from '@lucide/vue'
+import { Download, Info, Keyboard, Upload } from '@lucide/vue'
 import SettingsRange from '~/components/settings/SettingsRange.vue'
-import SettingsTrackball from '~/components/settings/SettingsTrackball.vue'
 import { Alert, AlertDescription } from '~/components/ui/alert'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '~/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
 import { FieldGroup } from '~/components/ui/field'
 import { Progress } from '~/components/ui/progress'
+import { Separator } from '~/components/ui/separator'
 import { Skeleton } from '~/components/ui/skeleton'
 import { Spinner } from '~/components/ui/spinner'
 import { exportConfig, importConfig } from '~/lib/backup'
 import type { ArgosClient } from '~/lib/protocol/argos'
 import { invalidateStoredMacros } from '~/lib/storedMacros'
+import { cn } from '~/lib/utils'
 
 const { session, status, layout, definitionSource, modelName, hardwareKey } = useKeyboard()
 const { invalidate, invalidateLayerMeta } = useKeymap()
@@ -21,7 +22,6 @@ const { notify } = useNotify()
 const { confirm } = useConfirm()
 const { t, locale } = useI18n()
 const importFile = useTemplateRef<HTMLInputElement>('importFile')
-const trackball = useTemplateRef('trackball')
 const termFields = [
   { key: 'combo', max: 200, write: (a: ArgosClient, value: number) => a.setGlobalComboTerm(value) },
   { key: 'tapping', max: 250, write: (a: ArgosClient, value: number) => a.setGlobalTappingTerm(value) },
@@ -38,6 +38,12 @@ const progress = ref<{ completed: number; total: number; section: string } | nul
 const blocked = computed(() => status.value !== 'connected' || backupTask.value !== null)
 const { change, flushWrites, pending } = useSettingWrites(blocked)
 let revision = 0
+
+const { register } = useCommands()
+register(() => [
+  { id: 'settings.export', group: 'actions', label: t('settings.backup.export'), keywords: [t('settings.backup.title'), 'JSON'], disabled: blocked.value || !layout.value, run: download },
+  { id: 'settings.import', group: 'actions', label: t('settings.backup.import'), keywords: [t('settings.backup.title'), 'JSON'], disabled: blocked.value || !layout.value, run: chooseBackup },
+])
 
 function errorText(error: unknown) {
   return error instanceof Error ? error.message : String(error)
@@ -134,10 +140,6 @@ async function loadTerms() {
 
 watch(session, loadTerms, { immediate: true })
 
-async function flushSettings() {
-  await Promise.all([flushWrites(), trackball.value?.flushWrites()])
-}
-
 function changeTerm(field: typeof termFields[number], value: number) {
   const argos = session.value?.argos
   const values = terms.value
@@ -146,7 +148,7 @@ function changeTerm(field: typeof termFields[number], value: number) {
 
 onBeforeRouteLeave(async () => {
   if (backupTask.value && status.value === 'connected') return false
-  await flushSettings()
+  await flushWrites()
 })
 onBeforeUnmount(() => {
   revision++
@@ -161,7 +163,7 @@ async function download() {
   if (!current || !activeLayout || blocked.value) return
   backupTask.value = 'export'
   try {
-    await flushSettings()
+    await flushWrites()
     const json = await exportConfig(current, activeLayout, source, activeHardware)
     const date = new Date()
     const stamp = `${date.getFullYear()}${String(date.getMonth() + 1).padStart(2, '0')}${String(date.getDate()).padStart(2, '0')}`
@@ -181,6 +183,10 @@ async function download() {
   } finally {
     backupTask.value = null
   }
+}
+
+function chooseBackup() {
+  if (!blocked.value) importFile.value?.click()
 }
 
 async function upload(event: Event) {
@@ -205,7 +211,7 @@ async function upload(event: Event) {
   backupTask.value = 'import'
   let started = false
   try {
-    await flushSettings()
+    await flushWrites()
     const summary = await importConfig(current, activeLayout, await file.text(), value => {
       started = true
       progress.value = value
@@ -231,7 +237,7 @@ async function upload(event: Event) {
       invalidateLayerMeta()
       invalidateTextSlots()
       invalidateStoredMacros(current)
-      if (status.value === 'connected') await Promise.all([loadTerms(), trackball.value?.load()])
+      if (status.value === 'connected') await loadTerms()
     }
     progress.value = null
     backupTask.value = null
@@ -240,81 +246,86 @@ async function upload(event: Event) {
 </script>
 
 <template>
-  <div v-if="session" class="mx-auto flex max-w-[800px] flex-col gap-4 pb-4 text-sm">
-    <Card>
-      <CardHeader>
-        <CardTitle><h1 class="text-lg font-semibold text-balance">{{ t('settings.about') }}</h1></CardTitle>
-      </CardHeader>
-      <CardContent class="flex flex-wrap items-center gap-2">
-        <p>{{ modelName ?? 'Charybdis' }}</p>
-        <Badge v-if="argosVersion" variant="secondary" class="tabular-nums">
-          {{ t('settings.argosVersion', { version: argosVersion }) }}
-        </Badge>
-      </CardContent>
-    </Card>
+  <div v-if="session" class="@container mx-auto flex w-full max-w-5xl min-w-0 flex-col gap-6 pb-4">
+    <header class="flex flex-col gap-2">
+      <h1 class="text-2xl font-semibold text-balance">{{ t('settings.title') }}</h1>
+      <p class="max-w-prose text-sm text-pretty text-muted-foreground">{{ t('settings.description') }}</p>
+    </header>
 
-    <SettingsTrackball v-if="session.pointer" id="trackball-heading" ref="trackball" :blocked="blocked" />
+    <div :class="cn('grid min-w-0 items-start gap-4', session.argos ? '@3xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]' : 'max-w-xl')">
+      <Card v-if="session.argos" role="region" aria-labelledby="terms-heading">
+        <CardHeader>
+          <CardTitle><h2 id="terms-heading">{{ t('settings.terms.title') }}</h2></CardTitle>
+          <CardDescription>{{ t('settings.terms.description') }}</CardDescription>
+        </CardHeader>
+        <CardContent class="flex flex-col gap-4">
+          <Alert v-if="termError" variant="destructive">
+            <AlertDescription>{{ t('settings.terms.readError', { error: termError }) }}</AlertDescription>
+          </Alert>
+          <Skeleton v-else-if="!terms || !termMax" role="status" class="h-48" :aria-label="t('settings.terms.loading')" />
+          <FieldGroup v-else class="@container gap-4">
+            <template v-for="(field, index) in termFields" :key="field.key">
+              <Separator v-if="index > 0" />
+              <SettingsRange
+                :label="t(`settings.terms.${field.key}.label`)" :description="t(`settings.terms.${field.key}.description`)"
+                :value="terms[field.key]" :min="0" :max="termMax[field.key]" :step="1" :unit="t('settings.milliseconds')"
+                :disabled="blocked || pending.has(field.key)" @change="value => changeTerm(field, value)"
+              />
+            </template>
+          </FieldGroup>
+        </CardContent>
+      </Card>
 
-    <Card v-if="session.argos" role="region" aria-labelledby="terms-heading">
-      <CardHeader>
-        <CardTitle><h2 id="terms-heading" class="text-lg font-semibold text-balance">{{ t('settings.terms.title') }}</h2></CardTitle>
-      </CardHeader>
-      <CardContent class="flex flex-col gap-4">
-        <Alert role="note" class="border-border">
-          <Info aria-hidden="true" />
-          <AlertDescription>
-            <ul class="flex max-w-prose flex-col gap-2 text-pretty">
-              <li v-for="field in termFields" :key="field.key">{{ t(`settings.terms.${field.key}.description`) }}</li>
-            </ul>
-          </AlertDescription>
-        </Alert>
-        <Alert v-if="termError" variant="destructive">
-          <AlertDescription>{{ t('settings.terms.readError', { error: termError }) }}</AlertDescription>
-        </Alert>
-        <Skeleton v-else-if="!terms || !termMax" role="status" class="h-32" :aria-label="t('settings.terms.loading')" />
-        <FieldGroup v-else class="@container gap-4">
-          <SettingsRange
-            v-for="field in termFields" :key="field.key"
-            :label="t(`settings.terms.${field.key}.label`)" :value="terms[field.key]"
-            :min="0" :max="termMax[field.key]" :step="1" :unit="t('settings.milliseconds')"
-            :disabled="blocked || pending.has(field.key)" @change="value => changeTerm(field, value)"
-          />
-        </FieldGroup>
-      </CardContent>
-    </Card>
+      <div class="flex min-w-0 flex-col gap-4">
+        <Card role="region" aria-labelledby="backup-heading">
+          <CardHeader>
+            <CardTitle><h2 id="backup-heading">{{ t('settings.backup.title') }}</h2></CardTitle>
+            <CardDescription>{{ t('settings.backup.description') }}</CardDescription>
+          </CardHeader>
+          <CardContent class="flex flex-col gap-4">
+            <div class="flex flex-wrap items-center gap-2">
+              <Button type="button" :disabled="blocked" @click="download">
+                <Download data-icon="inline-start" aria-hidden="true" />
+                {{ t(backupTask === 'export' ? 'settings.backup.exporting' : 'settings.backup.export') }}
+              </Button>
+              <Button type="button" variant="outline" :disabled="blocked" @click="chooseBackup">
+                <Upload data-icon="inline-start" aria-hidden="true" />
+                {{ t('settings.backup.import') }}
+              </Button>
+              <input ref="importFile" type="file" hidden accept=".json,application/json" :disabled="blocked" @change="upload">
+            </div>
+            <Alert role="note" class="border-border">
+              <Info aria-hidden="true" />
+              <AlertDescription>{{ t('settings.backup.compatibility') }}</AlertDescription>
+            </Alert>
+            <div v-if="backupTask" class="flex flex-col gap-2" role="status">
+              <p class="flex items-center gap-2 text-muted-foreground">
+                <Spinner v-if="!progress" aria-hidden="true" />
+                <span v-if="backupTask === 'export'">{{ t('settings.backup.reading') }}</span>
+                <i18n-t v-else-if="progress" keypath="settings.backup.restoring" scope="global" tag="span">
+                  <template #section>{{ backupSection(progress.section) }}</template>
+                  <template #progress><span class="font-mono tabular-nums">{{ progress.completed }}/{{ progress.total }}</span></template>
+                </i18n-t>
+                <span v-else>{{ t('settings.backup.validating') }}</span>
+              </p>
+              <Progress v-if="progress" :model-value="Math.round(progress.completed * 100 / progress.total)" :aria-label="t('settings.backup.importProgress')" />
+            </div>
+          </CardContent>
+        </Card>
 
-    <Card role="region" aria-labelledby="backup-heading">
-      <CardHeader>
-        <CardTitle><h2 id="backup-heading" class="text-lg font-semibold text-balance">{{ t('settings.backup.title') }}</h2></CardTitle>
-      </CardHeader>
-      <CardContent class="flex flex-col gap-4">
-        <Alert role="note" class="border-border">
-          <Info aria-hidden="true" />
-          <AlertDescription>{{ t('settings.backup.compatibility') }}</AlertDescription>
-        </Alert>
-        <div class="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" :disabled="blocked" @click="download">
-            <Download data-icon="inline-start" aria-hidden="true" />
-            {{ t(backupTask === 'export' ? 'settings.backup.exporting' : 'settings.backup.export') }}
-          </Button>
-          <Button type="button" variant="outline" :disabled="blocked" @click="importFile?.click()">
-            <Upload data-icon="inline-start" aria-hidden="true" />
-            {{ t('settings.backup.import') }}
-          </Button>
-          <input ref="importFile" type="file" hidden accept=".json,application/json" :disabled="blocked" @change="upload">
-        </div>
-        <div v-if="backupTask" class="flex flex-col gap-2" role="status">
-          <p class="flex items-center gap-2 text-muted-foreground tabular-nums">
-            <Spinner v-if="!progress" aria-hidden="true" />
-            <span v-if="backupTask === 'export'">{{ t('settings.backup.reading') }}</span>
-            <span v-else-if="progress">{{ t('settings.backup.restoring', {
-              section: backupSection(progress.section), completed: progress.completed, total: progress.total,
-            }) }}</span>
-            <span v-else>{{ t('settings.backup.validating') }}</span>
-          </p>
-          <Progress v-if="progress" :model-value="Math.round(progress.completed * 100 / progress.total)" :aria-label="t('settings.backup.importProgress')" />
-        </div>
-      </CardContent>
-    </Card>
+        <Card role="region" aria-labelledby="keyboard-heading">
+          <CardHeader>
+            <CardTitle><h2 id="keyboard-heading">{{ t('settings.about') }}</h2></CardTitle>
+          </CardHeader>
+          <CardContent class="flex flex-wrap items-center gap-2">
+            <Keyboard class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <p class="min-w-0 wrap-break-word">{{ modelName ?? 'Charybdis' }}</p>
+            <Badge v-if="argosVersion" variant="secondary" class="font-mono tabular-nums">
+              {{ t('settings.argosVersion', { version: argosVersion }) }}
+            </Badge>
+          </CardContent>
+        </Card>
+      </div>
+    </div>
   </div>
 </template>

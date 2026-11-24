@@ -13,6 +13,7 @@
     "simulatePressHint": "Click a key to simulate a physical press.",
     "switchesTested": "Switches tested: {count} of {total}",
     "reset": "Reset",
+    "resetCommand": "Reset keyboard tester",
     "readKeymapError": "Could not read keymap: {error}",
     "readMatrixError": "Could not read switch matrix: {error}"
   }

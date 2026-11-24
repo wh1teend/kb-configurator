@@ -18,6 +18,8 @@
     "clearTitle": "Clear macro {index}?",
     "clearDescription": "This removes all its steps. Save to update the keyboard.",
     "trigger": "Trigger: {code}",
+    "assign": "Assign to selected key",
+    "assignHint": "Select a key on the keyboard above to assign this macro.",
     "empty": "This macro is empty.",
     "steps": "Macro steps",
     "step": "Step {index}: {kind} {value}",

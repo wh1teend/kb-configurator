@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "@fontsource-variable/onest";
+@import "@fontsource-variable/jetbrains-mono";
 @import "tw-animate-css";
 @import "shadcn-vue/tailwind.css";
 
@@ -7,6 +8,7 @@
 
 @theme inline {
   --font-sans: "Onest Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -48,41 +50,57 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* The configurator uses a fixed dark theme. */
+/* Workbench: graphite surfaces with a lime signal for primary actions and focus. */
 .dark {
   color-scheme: dark;
   --radius: 0.625rem;
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  --background: oklch(0.18 0.005 260);
+  --foreground: oklch(0.95 0.008 255);
+  --card: oklch(0.218 0.008 260);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.243 0.011 260);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.85 0.17 125);
+  --primary-foreground: oklch(0.205 0.033 125);
+  --secondary: oklch(0.285 0.012 260);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.264 0.01 260);
+  --muted-foreground: oklch(0.744 0.018 255);
+  --accent: oklch(0.303 0.014 260);
+  --accent-foreground: var(--foreground);
   --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
+  --border: oklch(0.95 0.013 255 / 12%);
+  --input: oklch(0.95 0.013 255 / 19%);
+  --ring: var(--primary);
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar: oklch(0.203 0.008 260);
+  --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+  --sidebar-accent: var(--muted);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+
+  --layer-0: oklch(0.78 0.105 247);
+  --layer-1: oklch(0.79 0.135 82);
+  --layer-2: oklch(0.78 0.114 173);
+  --layer-3: oklch(0.77 0.12 305);
+  --layer-4: oklch(0.77 0.125 35);
+  --layer-5: oklch(0.78 0.102 211);
+  --layer-6: oklch(0.77 0.125 345);
+  --layer-7: oklch(0.78 0.096 143);
+
+  --keycap-face: oklch(0.31 0.013 260);
+  --keycap-edge: oklch(0.191 0.009 260);
+  --keycap-highlight: oklch(0.95 0.01 255 / 13%);
+  --keycap-border: oklch(0.95 0.01 255 / 18%);
+  --keycap-pressed: oklch(0.265 0.012 260);
+  --keycap-selected: var(--primary);
 }
 
 @layer base {
@@ -92,7 +110,35 @@
   body {
     @apply bg-background font-sans text-foreground;
   }
+  code, kbd, samp, pre {
+    @apply font-mono;
+  }
   ::selection {
     @apply bg-primary text-primary-foreground;
   }
+}
+
+/* The board and tab owners opt in; reduced motion keeps every state visible. */
+@media (prefers-reduced-motion: no-preference) {
+  .workbench-legend-enter {
+    animation: workbench-legend-enter 150ms ease-out both;
+  }
+
+  .workbench-key-flash {
+    animation: workbench-key-flash 150ms ease-out;
+  }
+
+  .workbench-tab-indicator {
+    transition: translate 150ms ease-out, transform 150ms ease-out, width 150ms ease-out;
+  }
+}
+
+@keyframes workbench-legend-enter {
+  from { opacity: 0.45; translate: 0 2px; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes workbench-key-flash {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
 }

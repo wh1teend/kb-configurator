@@ -13,6 +13,8 @@ import { MODELS, type HardwareConfig, type ModelId } from '~/lib/keyboards'
 
 const { t } = useI18n()
 const { status, error, needsCustomDefinition, webHidAvailable, connect, reconnect, connectDemo } = useKeyboard()
+const route = useRoute()
+const router = useRouter()
 const opening = ref(false)
 const actionError = ref<string>()
 const noGrant = ref(false)
@@ -27,7 +29,11 @@ const argos = ref(true)
 watch(model, (board) => { hardware.value = board.stock }, { flush: 'sync' })
 
 watch(status, (value) => {
-  if (value === 'connected') void navigateTo('/keymap', { replace: true })
+  if (value !== 'connected') return
+  const next = route.query.next
+  const resolved = typeof next === 'string' && /^\/keymap(?:[?#]|$)/.test(next) ? router.resolve(next) : undefined
+  const destination = resolved?.path === '/keymap' ? { path: '/keymap', query: resolved.query, hash: resolved.hash } : '/keymap'
+  void router.replace(destination)
 }, { immediate: true })
 
 async function run(action: () => Promise<void>, reopening = false) {

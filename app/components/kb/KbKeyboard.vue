@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { MousePointer2, RotateCcw, RotateCw } from '@lucide/vue'
 import KbLegendIcon from './KbLegendIcon.vue'
+import { keycodeDragType, readDraggedKeycode } from './keycodeDrag'
+import { layerOfKeycode } from '~/lib/layerOps'
 import { keyLegend, textSlotIndex } from '~/lib/legends'
 import { layoutKeyCenter, type Layout } from '~/lib/keyboards'
 
@@ -8,15 +10,20 @@ const props = defineProps<{
   layout: Layout
   keycodes: ReadonlyMap<string, number>
   selected?: string | null
-  highlights?: ReadonlyMap<string, 'primary' | 'secondary' | 'warning' | 'error' | 'muted'>
+  highlights?: ReadonlyMap<string, 'primary' | 'secondary' | 'warning' | 'error' | 'muted' | 'selected'>
   keyColors?: ReadonlyMap<string, string>
   disabled?: ReadonlySet<string>
   layerNames?: readonly string[]
   encoderCodes?: ReadonlyMap<number, { ccw: number; cw: number }>
   pointerDpi?: number
   pointerEditor?: boolean
+  activeLayer?: number
+  acceptKeycodeDrop?: boolean
+  flashPressed?: boolean
 }>()
-const emit = defineEmits<{ select: [id: string]; blank: [] }>()
+const emit = defineEmits<{ select: [id: string]; blank: []; assign: [id: string, code: number] }>()
+const dropTarget = ref<string>()
+watch([() => props.acceptKeycodeDrop, () => props.activeLayer], () => { dropTarget.value = undefined })
 const { language } = useKeyboardLanguage()
 const { session, handedness } = useKeyboard()
 const { cache, load } = useTextSlots()
@@ -47,7 +54,12 @@ function describe(label: string, detail?: string) {
 }
 
 function legend(code?: number) {
-  return code === undefined ? undefined : keyLegend(code, language.value, props.layerNames, cache.value?.texts, t)
+  if (code === undefined) return
+  const layer = layerOfKeycode(code)
+  return {
+    ...keyLegend(code, language.value, props.layerNames, cache.value?.texts, t),
+    layerColor: layer === undefined ? undefined : `var(--layer-${layer % 8})`,
+  }
 }
 
 const deviceDiameter = 1.15
@@ -86,6 +98,7 @@ const encoders = computed(() => {
           title: describe(t(`picker.physical.${direction.id}`), face?.title),
           ariaLabel: describe(t(`picker.physical.encoderDirection.${direction.id}`, { index: knob.index + 1 }), face?.title),
           label: face?.short ?? (face?.label || direction.short),
+          layerColor: face?.layerColor,
         }
       }),
     }
@@ -158,6 +171,38 @@ watch([boardElement, inspectorElement, () => props.layout, hasEncoders, pointerE
 function boardClick(event: MouseEvent) {
   if (event.target instanceof Element && !event.target.closest('button, a, [role="img"]')) emit('blank')
 }
+
+function dropTargetId(event: DragEvent) {
+  if (!props.acceptKeycodeDrop || !event.dataTransfer?.types.includes(keycodeDragType)) return
+  const button = event.target instanceof Element && event.target.closest<HTMLButtonElement>('button[data-key-id]')
+  if (!button || button.matches(':disabled')) return
+  const id = button.dataset.keyId
+  if (id && !id.startsWith('pointer:')) return id
+}
+
+function onDragOver(event: DragEvent) {
+  const id = dropTargetId(event)
+  dropTarget.value = id
+  if (!id || !event.dataTransfer) return
+  event.preventDefault()
+  event.dataTransfer.dropEffect = 'copy'
+}
+
+function onDragLeave(event: DragEvent) {
+  const target = event.relatedTarget
+  if (!(target instanceof Element) || target.closest('button[data-key-id]')?.getAttribute('data-key-id') !== dropTarget.value) {
+    dropTarget.value = undefined
+  }
+}
+
+function onDrop(event: DragEvent) {
+  const id = dropTargetId(event)
+  dropTarget.value = undefined
+  if (!id || !event.dataTransfer) return
+  event.preventDefault()
+  const code = readDraggedKeycode(event.dataTransfer)
+  if (code !== undefined) emit('assign', id, code)
+}
 </script>
 
 <template>
@@ -166,29 +211,42 @@ function boardClick(event: MouseEvent) {
       ref="board" class="kb-board"
       :style="{ '--layout-width': layout.width, '--layout-height': height, '--cap-inset': capInset, '--slot-height': slotHeight }"
       role="group" :aria-label="t('picker.physical.title')" @click="boardClick"
+      @dragover="onDragOver" @dragleave="onDragLeave" @drop="onDrop"
     >
       <button
         v-for="key of keys" :key="key.id" type="button" class="kb-cap"
-        :class="{ 'kb-knob kb-circular-device': key.encoder !== undefined }"
+        :class="{
+          'kb-knob kb-circular-device': key.encoder !== undefined,
+          'workbench-key-flash': flashPressed && highlights?.get(key.id) === 'primary',
+        }"
         :data-key-id="key.id"
         :data-highlight="highlights?.get(key.id)"
+        :data-layer-key="key.face?.layerColor ? '' : undefined"
         :data-led-off="key.ledOff ? '' : undefined"
-        :aria-pressed="selected === key.id"
+        :data-drop-target="dropTarget === key.id ? '' : undefined"
+        :aria-pressed="selected === key.id || highlights?.get(key.id) === 'selected'"
         :aria-label="key.ariaLabel"
         :title="key.face?.title"
         :disabled="disabled?.has(key.id)"
-        :style="{ '--x': key.x, '--y': key.y, '--w': key.w, '--h': key.h, '--device-w': Math.min(key.w, key.h), '--device-h': Math.min(key.w, key.h), '--led-color': key.color, rotate: `${key.r}deg` }"
+        :style="{
+          '--x': key.x, '--y': key.y, '--w': key.w, '--h': key.h,
+          '--device-w': Math.min(key.w, key.h), '--device-h': Math.min(key.w, key.h),
+          '--led-color': key.color, '--target-layer': key.face?.layerColor, rotate: `${key.r}deg`,
+        }"
         @click="emit('select', key.id)"
       >
-        <template v-if="key.face">
-          <span v-if="key.face.shift" class="kb-shift" aria-hidden="true">{{ key.face.shift }}</span>
-          <span class="kb-legend" :class="{ 'kb-small': key.face.icon || key.face.label.length > 4, 'kb-long': key.face.label.length > 8 }" aria-hidden="true">
+        <span
+          v-if="key.face" :key="activeLayer" class="kb-legends" aria-hidden="true"
+          :class="{ 'workbench-legend-enter': activeLayer !== undefined }"
+        >
+          <span v-if="key.face.shift" class="kb-shift">{{ key.face.shift }}</span>
+          <span class="kb-legend" :class="{ 'kb-small': key.face.icon || key.face.label.length > 4, 'kb-long': key.face.label.length > 8 }">
             <KbLegendIcon v-if="key.face.icon" :name="key.face.icon" />
-            <span>{{ key.face.label }}</span>
+            <span :class="{ 'kb-layer-label': key.face.layerColor && !key.face.secondary }">{{ key.face.label }}</span>
             <span v-if="key.face.secondary" class="kb-secondary">{{ key.face.secondary }}</span>
           </span>
-          <span v-if="key.face.badge" class="kb-badge" :class="{ 'kb-long': key.face.badge.length > 8 }" aria-hidden="true">{{ key.face.badge }}</span>
-        </template>
+          <span v-if="key.face.badge" class="kb-badge" :class="{ 'kb-long': key.face.badge.length > 8 }">{{ key.face.badge }}</span>
+        </span>
       </button>
       <span
         v-for="knob in rotary" :key="knob.index" class="kb-knob kb-rotary kb-circular-device"
@@ -204,14 +262,19 @@ function boardClick(event: MouseEvent) {
           v-for="slot in knob.slots"
           :key="slot.id" type="button" class="kb-slot"
           :data-key-id="slot.id"
+          :data-drop-target="dropTarget === slot.id ? '' : undefined"
           :aria-pressed="selected === slot.id"
           :aria-label="slot.ariaLabel"
           :title="slot.title"
           :disabled="disabled?.has(slot.id)"
+          :style="{ '--target-layer': slot.layerColor }"
           @click="emit('select', slot.id)"
         >
           <component :is="slot.icon" aria-hidden="true" />
-          <span class="kb-slot-label" aria-hidden="true">{{ slot.label }}</span>
+          <span
+            :key="activeLayer" class="kb-slot-label" aria-hidden="true"
+            :class="{ 'workbench-legend-enter': activeLayer !== undefined }"
+          >{{ slot.label }}</span>
         </button>
       </div>
       <template v-for="pointer in pointers" :key="pointer.side">
@@ -220,7 +283,7 @@ function boardClick(event: MouseEvent) {
           class="kb-trackball"
           :class="{ 'kb-circular-device': pointer.kind === 'trackball', 'kb-trackpad': pointer.kind !== 'trackball', 'kb-trackpad-circle': pointer.kind === 'cirque' }"
           :type="pointerEditable ? 'button' : undefined"
-          :to="!pointerEditor && session?.pointer ? '/settings#trackball-heading' : undefined"
+          :to="!pointerEditor && session?.pointer ? '/pointer' : undefined"
           :role="pointerEditable || session?.pointer ? undefined : 'img'"
           :data-key-id="pointerEditable ? `pointer:${pointer.side}` : undefined"
           :aria-pressed="pointerEditable ? selected === 'pointer:general' : undefined"
@@ -276,11 +339,11 @@ function boardClick(event: MouseEvent) {
   position: relative;
 }
 .kb-cap, .kb-slot, .kb-trackball, .kb-rotary {
-  border: clamp(1px, calc(var(--unit) * .0484), 3px) solid var(--border);
+  border: clamp(1px, calc(var(--unit) * .038), 2px) solid var(--keycap-border);
   border-radius: clamp(2px, calc(var(--unit) * .097), 6px);
-  background: var(--secondary);
-  color: var(--secondary-foreground);
-  box-shadow: none;
+  background: var(--keycap-face);
+  color: var(--foreground);
+  box-shadow: inset 0 1px var(--keycap-highlight), inset 0 -2px var(--keycap-edge);
   min-height: 0;
   padding: 0;
 }
@@ -302,17 +365,17 @@ function boardClick(event: MouseEvent) {
   line-height: 1.05;
   font-size: clamp(8px, calc(var(--unit) * .226), 14px);
   font-weight: 650;
-  background: color-mix(in oklab, var(--led-color, var(--secondary)) 34%, var(--secondary));
+  background: color-mix(in oklab, var(--led-color, var(--keycap-face)) 34%, var(--keycap-face));
 }
 .kb-circular-device {
-  --device-color: color-mix(in oklab, var(--led-color, var(--secondary)) 34%, var(--secondary));
+  --device-color: color-mix(in oklab, var(--led-color, var(--keycap-face)) 34%, var(--keycap-face));
   width: calc(var(--device-w) * var(--unit));
   height: calc(var(--device-h) * var(--unit));
   border-radius: 50%;
   background: radial-gradient(circle at 34% 31%,
-    color-mix(in oklab, var(--foreground) 26%, var(--device-color)),
+    color-mix(in oklab, var(--keycap-highlight) 28%, var(--device-color)),
     var(--device-color) 68%);
-  box-shadow: inset 0 1px 3px color-mix(in oklab, var(--foreground) 16%, transparent);
+  box-shadow: inset 0 1px 2px var(--keycap-highlight), inset 0 -2px var(--keycap-edge);
 }
 .kb-trackpad {
   width: calc(var(--device-w) * var(--unit));
@@ -326,20 +389,38 @@ function boardClick(event: MouseEvent) {
 .kb-cap[data-led-off] { border-style: dashed; }
 .kb-cap:is([data-highlight="primary"], [data-highlight="secondary"], [data-highlight="warning"], [data-highlight="error"]) {
   border-color: var(--highlight);
-  background: color-mix(in oklab, var(--highlight) 37%, var(--secondary));
+  background: color-mix(in oklab, var(--highlight) 37%, var(--keycap-face));
 }
 .kb-cap[data-highlight="primary"] { --highlight: var(--primary); }
 .kb-cap[data-highlight="secondary"] { --highlight: var(--muted-foreground); }
 .kb-cap[data-highlight="warning"] { --highlight: var(--ring); }
 .kb-cap[data-highlight="error"] { --highlight: var(--destructive); }
 .kb-cap[data-highlight="muted"], .kb-cap:disabled, .kb-slot:disabled { opacity: .5; }
-.kb-cap:not(:disabled):hover, .kb-slot:not(:disabled):hover { border-color: var(--primary); }
-.kb-cap[aria-pressed="true"], .kb-slot[aria-pressed="true"], .kb-trackball[aria-pressed="true"] {
-  border-color: var(--primary);
+.kb-cap:not(:disabled):hover, .kb-slot:not(:disabled):hover { border-color: var(--keycap-selected); }
+.kb-cap:not(:disabled):active, .kb-slot:not(:disabled):active {
+  background-color: color-mix(in oklab, var(--led-color, var(--keycap-pressed)) 34%, var(--keycap-pressed));
+  box-shadow: inset 0 1px var(--keycap-edge);
+}
+.kb-cap[aria-pressed="true"], .kb-slot[aria-pressed="true"], .kb-trackball[aria-pressed="true"],
+.kb-cap[data-drop-target], .kb-slot[data-drop-target] {
+  border-color: var(--keycap-selected);
   z-index: 1;
-  outline: 1px solid var(--primary);
+  outline: 1px solid var(--keycap-selected);
+}
+.kb-cap[data-drop-target], .kb-slot[data-drop-target] {
+  background-color: color-mix(in oklab, var(--keycap-selected) 24%, var(--keycap-face));
 }
 .kb-cap:focus-visible, .kb-slot:focus-visible, .kb-trackball:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; z-index: 2; }
+.kb-legends {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: stretch;
+  align-self: stretch;
+  min-height: 0;
+  min-width: 0;
+  padding-bottom: 2px;
+}
 .kb-legend {
   min-width: 0;
   min-height: 0;
@@ -357,8 +438,17 @@ function boardClick(event: MouseEvent) {
 .kb-small { font-size: clamp(7px, calc(var(--unit) * .16), 10px); }
 .kb-secondary {
   font-size: clamp(6px, calc(var(--unit) * .15), 9px);
-  color: color-mix(in oklab, currentColor 78%, transparent);
+  color: var(--target-layer, var(--muted-foreground));
+  font-family: var(--font-mono);
   white-space: nowrap;
+}
+.kb-layer-label { color: var(--target-layer); }
+.kb-cap[data-layer-key] .kb-secondary {
+  background: color-mix(in oklab, var(--target-layer) 18%, transparent);
+  padding-inline: .25em;
+}
+.kb-badge, .kb-secondary {
+  border-radius: 2px;
 }
 .kb-shift {
   position: absolute;
@@ -367,8 +457,8 @@ function boardClick(event: MouseEvent) {
   font-size: .85em;
 }
 .kb-badge {
-  background: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--target-layer, var(--muted));
+  color: var(--muted-foreground);
   flex: none;
   min-width: 0;
   padding: calc(var(--unit) * .045) 2px;
@@ -377,6 +467,7 @@ function boardClick(event: MouseEvent) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.kb-cap[data-layer-key] .kb-badge { color: var(--background); }
 .kb-long { font-size: clamp(5px, calc(var(--unit) * .14), 9px); }
 .kb-knob .kb-badge {
   align-self: center;
@@ -408,6 +499,13 @@ function boardClick(event: MouseEvent) {
   font-size: clamp(5px, calc(var(--unit) * .15), 10px);
   line-height: 1;
 }
-.kb-slot-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-slot-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--target-layer, inherit);
+  font-family: var(--font-mono);
+}
 .kb-slot svg { flex: none; width: clamp(7px, calc(var(--unit) * .2), 12px); height: clamp(7px, calc(var(--unit) * .2), 12px); }
 </style>

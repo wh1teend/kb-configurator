@@ -11,6 +11,7 @@ export interface KeycodeEntry {
   name: string
   /** Shortest alias QMK accepts, e.g. `KC_TRNS` for `KC_TRANSPARENT`. */
   short: string
+  aliases: readonly string[]
   label: string
   group: string
 }
@@ -66,17 +67,19 @@ for (const [hex, raw] of Object.entries(spec.keycodes as Record<string, SpecEntr
   const code = Number.parseInt(hex, 16)
   const aliases = raw.aliases ?? []
   const short = [raw.key, ...aliases].reduce((a, b) => (b.length < a.length ? b : a))
-  byCode.set(code, { code, name: raw.key, short, label: raw.label ?? raw.key, group: raw.group ?? 'other' })
+  byCode.set(code, { code, name: raw.key, short, aliases, label: raw.label ?? raw.key, group: raw.group ?? 'other' })
   for (const n of [raw.key, ...aliases]) byName.set(n, code)
 }
 BKB_POINTER.forEach(([name, label], i) => {
-  byCode.set(QK_KB + i, { code: QK_KB + i, name, short: name, label, group: 'pointer' })
+  const code = QK_KB + i
+  const qmk = byCode.get(code)
+  byCode.set(code, { code, name, short: name, aliases: qmk ? [qmk.name, ...qmk.aliases] : [], label, group: 'pointer' })
   byName.set(name, QK_KB + i)
 })
 for (let slot = 0; slot < TEXT_SLOT_COUNT; slot++) {
   const code = TEXT_SLOT_KEYCODE_BASE + slot
   const name = `TS_${slot}`
-  byCode.set(code, { code, name, short: name, label: `Text slot ${slot}`, group: 'text-slots' })
+  byCode.set(code, { code, name, short: name, aliases: [], label: `Text slot ${slot}`, group: 'text-slots' })
   byName.set(name, code)
 }
 

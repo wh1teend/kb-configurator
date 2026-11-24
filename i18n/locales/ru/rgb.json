@@ -1,6 +1,9 @@
 {
   "rgb": {
-    "title": "Настройка RGB-подсветки",
+    "title": "Подсветка",
+    "description": "Настройте общий эффект, отдельные клавиши или целые слои.",
+    "toggleLightingCommand": "Включить или выключить подсветку",
+    "selectLayerCommand": "Выбрать слой подсветки {index} · {name}",
     "noLighting": "У этой клавиатуры нет RGB-подсветки",
     "globalEffects": "Общая подсветка",
     "brightness": "Яркость",

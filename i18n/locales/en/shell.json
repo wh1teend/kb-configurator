@@ -13,11 +13,35 @@
       "combos": "Combos",
       "macros": "Macros",
       "apps": "Apps",
-      "settings": "Keyboard settings",
-      "rgb": "RGB configuration",
-      "actions": "Key actions",
+      "settings": "Settings",
+      "rgb": "Lighting",
+      "pointer": "Pointer",
+      "actions": "Tap Dance",
       "test": "Test keyboard",
       "design": "Design"
+    },
+    "group": {
+      "keyboard": "Keyboard",
+      "computer": "Computer",
+      "tools": "Tools"
+    },
+    "commands": {
+      "title": "Command palette",
+      "description": "Search commands and press Enter to run one.",
+      "search": "Search commands…",
+      "empty": "No matching commands.",
+      "connect": "Connect a keyboard",
+      "keys": "Keys",
+      "text": "Text",
+      "en": "Switch to English",
+      "ru": "Switch to Russian",
+      "group": {
+        "navigation": "Go to",
+        "layers": "Layers",
+        "keycodes": "Keycodes",
+        "actions": "Actions",
+        "language": "Interface language"
+      }
     },
     "unavailable": {
       "argos": "Requires Argos-enabled firmware",

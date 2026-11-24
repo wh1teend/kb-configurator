@@ -7,11 +7,12 @@ import { Field, FieldGroup, FieldLabel } from '~/components/ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { Skeleton } from '~/components/ui/skeleton'
 import { keyLegend } from '~/lib/legends'
-import { layoutEncoderIndices } from '~/lib/keyboards'
 import type { ArgosCombo, ArgosComboDefinition } from '~/lib/protocol/argos'
 
-const { session, layout, status } = useKeyboard()
-const { layerNames, loadLayer, layers } = useKeymap()
+const props = defineProps<{ keycodes?: ReadonlyMap<string, number> }>()
+
+const { session, status } = useKeyboard()
+const { layerNames } = useKeymap()
 const { language } = useKeyboardLanguage()
 const { notify } = useNotify()
 const { confirm } = useConfirm()
@@ -19,13 +20,11 @@ const { t } = useI18n()
 
 const slots = ref<ArgosCombo[]>([])
 const selected = ref(-1)
-const layer = ref(0)
 const loading = ref(false)
 const loadError = ref('')
 const saving = ref(false)
 const storedDifferently = ref(false)
 const picker = useTemplateRef<HTMLElement>('picker')
-const emptyKeycodes = new Map<string, number>()
 
 const info = computed(() => session.value?.info.argos)
 const current = computed(() => slots.value[selected.value])
@@ -35,23 +34,15 @@ const freeSlot = computed(() => slots.value.findIndex(combo => !isDefined(combo)
 const options = computed(() => slots.value.flatMap((combo, index) =>
   isDefined(combo) || index === selected.value ? [{ combo, index }] : [],
 ))
-const layerData = computed(() => layers.value.get(layer.value))
-const keycodes = computed(() => layerData.value?.keys ?? emptyKeycodes)
-const disabledKeys = computed(() => {
-  const ids = new Set<string>()
-  for (const key of layout.value?.keys ?? []) {
-    const id = `${key.row},${key.col}`
-    if (editingDisabled.value || !keycodes.value.get(id)) ids.add(id)
-  }
-  for (const index of layoutEncoderIndices(layout.value)) {
-    ids.add(`enc:${index}:ccw`)
-    ids.add(`enc:${index}:cw`)
-  }
-  return ids
-})
-const highlights = computed(() => {
+const triggerHighlights = computed(() => {
+  const highlights = new Map<string, 'selected'>()
   const keys = new Set(current.value?.keys.filter(Boolean))
-  return new Map([...keycodes.value].flatMap(([id, code]) => keys.has(code) ? [[id, 'error'] as const] : []))
+  if (keys.size && props.keycodes) {
+    for (const [id, code] of props.keycodes) {
+      if (keys.has(code)) highlights.set(id, 'selected')
+    }
+  }
+  return highlights
 })
 
 watch(session, async (keyboard, _, onCleanup) => {
@@ -59,7 +50,6 @@ watch(session, async (keyboard, _, onCleanup) => {
   onCleanup(() => { cancelled = true })
   slots.value = []
   selected.value = -1
-  layer.value = 0
   loadError.value = ''
   storedDifferently.value = false
   saving.value = false
@@ -80,17 +70,6 @@ watch(session, async (keyboard, _, onCleanup) => {
     notify.error(t('combos.readError', { error: loadError.value }))
   } finally {
     if (!cancelled) loading.value = false
-  }
-}, { immediate: true })
-
-watch([session, layer], async ([keyboard, index], _, onCleanup) => {
-  if (!keyboard?.argos) return
-  let cancelled = false
-  onCleanup(() => { cancelled = true })
-  try {
-    await loadLayer(index)
-  } catch (error) {
-    if (!cancelled) notify.error(t('combos.layerError', { index, error: String(error) }))
   }
 }, { immediate: true })
 
@@ -146,7 +125,7 @@ async function writeCombo(wanted: ArgosComboDefinition, packet = wanted, clear =
 
 async function toggleTrigger(id: string) {
   const combo = current.value
-  const code = keycodes.value.get(id)
+  const code = props.keycodes?.get(id)
   if (editingDisabled.value || !combo || !code) return
   const keys = combo.keys.filter(Boolean)
   if (keys.includes(code)) {
@@ -185,11 +164,12 @@ async function deleteCombo() {
     await writeCombo({ result: 0, keys: [] }, undefined, true)
   }
 }
+
+defineExpose({ toggleTrigger, triggerHighlights, triggerDisabled: editingDisabled, busy: saving })
 </script>
 
 <template>
-  <section v-if="session" aria-labelledby="combos-title" class="flex min-w-0 flex-col gap-6">
-    <h1 id="combos-title" class="text-lg font-semibold text-balance">{{ t('combos.title') }}</h1>
+  <section v-if="session" :aria-label="t('combos.title')" class="flex min-w-0 flex-col gap-4">
     <Alert v-if="!session.argos || !info">
       <TriangleAlertIcon aria-hidden="true" />
       <AlertDescription>{{ t('combos.requiresArgos') }}</AlertDescription>
@@ -212,12 +192,14 @@ async function deleteCombo() {
             <FieldLabel id="combo-slot-label" for="combo-slot">{{ t('combos.slotLabel') }}</FieldLabel>
             <Select v-model="selected" :disabled="busy">
               <SelectTrigger id="combo-slot" aria-labelledby="combo-slot-label" class="w-full">
-                <SelectValue>{{ current ? comboLabel(selected, current) : t('combos.choose') }}</SelectValue>
+                <SelectValue class="min-w-0" :class="{ 'font-mono': current }">
+                  <span class="truncate">{{ current ? comboLabel(selected, current) : t('combos.choose') }}</span>
+                </SelectValue>
               </SelectTrigger>
               <SelectContent position="popper" class="max-w-(--reka-select-content-available-width)">
                 <SelectGroup>
                   <SelectItem :value="-1">{{ t('combos.choose') }}</SelectItem>
-                  <SelectItem v-for="{ combo, index } in options" :key="index" :value="index" class="wrap-anywhere">
+                  <SelectItem v-for="{ combo, index } in options" :key="index" :value="index" class="font-mono wrap-anywhere">
                     {{ comboLabel(index, combo) }}
                   </SelectItem>
                 </SelectGroup>
@@ -245,21 +227,7 @@ async function deleteCombo() {
         </Alert>
       </div>
 
-      <div class="grid items-start gap-4 sm:grid-cols-[auto_minmax(0,1fr)]">
-        <KbLayerList v-model="layer" :names="layerNames" :disabled="busy" />
-        <KbKeyboard
-          v-if="layout"
-          :layout="layout"
-          :keycodes="keycodes"
-          :encoder-codes="layerData?.encoders"
-          :layer-names="layerNames"
-          :highlights="highlights"
-          :disabled="disabledKeys"
-          @select="toggleTrigger"
-        />
-      </div>
-
-      <div ref="picker" tabindex="-1" role="group" :aria-label="t('combos.resultPicker')" :class="{ 'opacity-50': selected < 0 }">
+      <div v-if="current" ref="picker" tabindex="-1" role="group" :aria-label="t('combos.resultPicker')">
         <KbPicker
           :layer-count="session.info.layerCount"
           :layer-names="layerNames"

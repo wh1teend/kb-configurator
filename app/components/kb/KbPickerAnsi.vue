@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { startKeycodeDrag } from './keycodeDrag'
 import { Button } from '~/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '~/components/ui/tooltip'
 import { keyLegend } from '~/lib/legends'
 
-const { disabled } = defineProps<{ disabled?: boolean }>()
+const { disabled, allowDrag } = defineProps<{ disabled?: boolean; allowDrag?: boolean }>()
 const emit = defineEmits<{ pick: [code: number] }>()
 const { language } = useKeyboardLanguage()
 const { t } = useI18n()
@@ -37,7 +38,10 @@ const rows = computed(() => [main, nav].map(cluster => cluster.map(row => row.ma
                 <Button
                   type="button" variant="secondary" class="ansi-key"
                   :style="{ '--w': key.width }" :aria-label="key.face.label"
-                  :disabled="disabled" @click="emit('pick', key.code)"
+                  :data-keycode="key.code" :draggable="allowDrag || undefined"
+                  :aria-disabled="disabled || undefined" :disabled="disabled && !allowDrag"
+                  @click="!disabled && emit('pick', key.code)"
+                  @dragstart="startKeycodeDrag($event, key.code, !!allowDrag)"
                 >
                   <span>{{ key.face.label }}<sup v-if="key.face.shift"> {{ key.face.shift }}</sup></span>
                 </Button>
@@ -69,12 +73,21 @@ const rows = computed(() => [main, nav].map(cluster => cluster.map(row => row.ma
 .ansi-key {
   height: calc(var(--unit) - 4px);
   padding-inline: 1px;
+  border-color: var(--keycap-border);
+  background-color: var(--keycap-face);
+  box-shadow: inset 0 1px var(--keycap-highlight), inset 0 -2px var(--keycap-edge);
   font-size: clamp(.6rem, calc(var(--unit) * .26), .8125rem);
   font-weight: 500;
   line-height: 1.05;
   gap: 1px;
   white-space: normal;
   overflow-wrap: break-word;
+}
+.ansi-key[draggable='true'] { cursor: grab; }
+.ansi-key:not(:disabled):hover { border-color: var(--keycap-selected); }
+.ansi-key:not(:disabled):active {
+  background-color: var(--keycap-pressed);
+  box-shadow: inset 0 1px var(--keycap-edge);
 }
 .ansi-key sup { font-size: .82em; }
 </style>

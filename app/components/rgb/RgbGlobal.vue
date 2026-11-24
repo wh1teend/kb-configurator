@@ -15,6 +15,7 @@ type Settings = { effect: number; brightness: number; color: ViaRgbColor; speed:
 const { session, status } = useKeyboard()
 const { notify } = useNotify()
 const { t } = useI18n()
+const { register } = useCommands()
 const settings = ref<Settings>()
 const loading = ref(false)
 const saving = ref(false)
@@ -24,6 +25,18 @@ const disabled = computed(() => status.value !== 'connected' || saving.value)
 const colorDisabled = computed(() => disabled.value || settings.value?.effect === 0)
 const effectCount = computed(() => session.value?.info.profile ? rgbEffects.length : 1)
 const hasUnknownEffect = computed(() => (settings.value?.effect ?? 0) >= effectCount.value)
+let previousEffect: number | undefined
+register(() => [{
+  id: 'rgb.toggle',
+  group: 'actions',
+  label: t('rgb.toggleLightingCommand'),
+  disabled: disabled.value || !settings.value || (settings.value.effect === 0 && previousEffect === undefined && effectCount.value < 2),
+  run: () => {
+    if (!settings.value) return
+    const next = settings.value.effect === 0 ? previousEffect ?? (effectCount.value > 1 ? 1 : 0) : 0
+    if (next !== settings.value.effect) preview('effect', next)
+  },
+}])
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let pending: Partial<Settings> = {}
@@ -51,7 +64,10 @@ async function read() {
     const brightness = await via.getRgbBrightness()
     const color = await via.getRgbColor()
     const speed = await via.getRgbSpeed()
-    if (active && session.value?.via === via) settings.value = { effect, brightness, color, speed }
+    if (active && session.value?.via === via) {
+      if (effect > 0) previousEffect = effect
+      settings.value = { effect, brightness, color, speed }
+    }
   } catch (error) {
     if (active && session.value?.via === via) report('rgb.errors.readGlobal', error)
   } finally {
@@ -61,6 +77,7 @@ async function read() {
 
 watch([session, status], ([current, connection], [previous]) => {
   if (current !== previous) {
+    previousEffect = undefined
     discardPending()
     writes = Promise.resolve()
     saving.value = false
@@ -72,6 +89,7 @@ watch([session, status], ([current, connection], [previous]) => {
 
 function preview<K extends keyof Settings>(field: K, value: Settings[K]) {
   if (!settings.value || disabled.value) return
+  if (field === 'effect' && typeof value === 'number' && value > 0) previousEffect = value
   settings.value[field] = value
   pending[field] = value
   clearTimeout(timer)

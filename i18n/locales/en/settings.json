@@ -1,12 +1,15 @@
 {
   "settings": {
+    "title": "Keyboard settings",
+    "description": "Adjust key timing, manage configuration backups, and check your keyboard’s firmware.",
     "about": "About your keyboard",
     "argosVersion": "Argos 0x{version}",
     "milliseconds": "ms",
     "none": "None",
     "saveError": "Could not save setting: {error}",
     "terms": {
-      "title": "Term settings",
+      "title": "Key timings",
+      "description": "Set how the firmware interprets taps, holds, and key combinations.",
       "loading": "Reading term settings",
       "readError": "Could not read terms: {error}",
       "combo": {
@@ -27,8 +30,15 @@
       }
     },
     "pointer": {
+      "title": "Pointer",
+      "description": "Tune your trackball or touchpad and define what movement does in each mode.",
+      "general": "General",
+      "generalDescription": "Set when the mouse layer and precision mode turn on automatically.",
+      "unavailable": "Pointer settings unavailable",
+      "unavailableDescription": "Connect a keyboard with firmware that supports a trackball or touchpad to configure it here.",
+      "openModes": "Open pointing modes",
       "trackball": "Trackball settings",
-      "trackpad": "Trackpad settings",
+      "trackpad": "Touchpad settings",
       "loading": "Reading pointing device settings",
       "readError": "Could not read pointing device settings: {error}",
       "autoMouseLayerEnabled": "Auto mouse layer",
@@ -36,6 +46,7 @@
       "timeout": "Auto mouse timeout ({unit})",
       "timeoutError": "Enter a whole number between 0 and 65,535.",
       "modesTitle": "Pointing modes",
+      "modesDescription": "Choose a mode to change its sensitivity, axis direction, or automatic layer.",
       "modeSettings": "Pointing mode settings",
       "layer": "Auto activate on layer",
       "dpi": "DPI",
@@ -64,13 +75,14 @@
     },
     "backup": {
       "title": "Configuration backup",
+      "description": "Save a JSON backup of this keyboard or restore settings from an existing file.",
       "compatibility": "Version 1 and 2 backups lack required keyboard identification. Export a new backup from the source keyboard.",
       "export": "Export configuration",
       "exporting": "Exporting…",
       "import": "Import configuration",
       "reading": "Reading configuration…",
       "validating": "Validating configuration…",
-      "restoring": "Restoring: {section} ({completed}/{total})…",
+      "restoring": "Restoring: {section} ({progress})…",
       "importProgress": "Import progress",
       "exported": "Configuration exported.",
       "exportError": "Could not export configuration: {error}",

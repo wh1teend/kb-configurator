@@ -1,7 +1,10 @@
 {
   "picker": {
     "title": "Keycode picker",
-    "filter": "Filter keycodes",
+    "filter": "Search keycodes",
+    "recent": "Recent",
+    "dragHint": "Click to assign to the selected key, or drag a keycode onto the keyboard.",
+    "commandKeycode": "{key} · {code}",
     "language": "Keyboard layout language",
     "categories": "Keycode categories",
     "ansiLabel": "ANSI keyboard keycodes",

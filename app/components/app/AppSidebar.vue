@@ -1,12 +1,10 @@
 <script setup lang="ts">
-import {
-  AlignLeftIcon, AppWindowIcon, CirclePlayIcon, CombineIcon, KeyboardIcon, PaletteIcon,
-  PanelLeftCloseIcon, PanelLeftOpenIcon, PanelsTopLeftIcon, SettingsIcon, ToyBrickIcon, UnplugIcon, XIcon,
-} from '@lucide/vue'
+import { PanelLeftCloseIcon, PanelLeftOpenIcon, UnplugIcon, XIcon } from '@lucide/vue'
+import AppCommandButton from './AppCommandButton.vue'
 import AppKeyboardInfo from './AppKeyboardInfo.vue'
 import AppLanguageSwitch from './AppLanguageSwitch.vue'
 import { Button } from '~/components/ui/button'
-import { Sidebar, SidebarContent, SidebarFooter, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '~/components/ui/sidebar'
+import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '~/components/ui/sidebar'
 import { cn } from '~/lib/utils'
 
 const props = defineProps<{ recovering: boolean }>()
@@ -18,20 +16,10 @@ const compact = computed(() => !isMobile.value && state.value === 'collapsed')
 const toggleLabel = computed(() => t(isMobile.value ? 'common.close' : compact.value ? 'shell.expand' : 'shell.collapse'))
 const disconnecting = ref(false)
 
-const links = computed(() => {
-  const argosRequired = session.value?.argos ? undefined : t('shell.unavailable.argos')
-  const noRgb = session.value?.info.profile?.matrixLedCount === 0 ? t('shell.unavailable.rgb') : undefined
-  return [
-    { label: t('shell.nav.keymap'), to: '/keymap', icon: KeyboardIcon },
-    { label: t('shell.nav.combos'), to: '/combos', icon: CombineIcon, unavailable: argosRequired },
-    { label: t('shell.nav.macros'), to: '/macros', icon: AlignLeftIcon },
-    { label: t('shell.nav.apps'), to: '/apps', icon: AppWindowIcon },
-    { label: t('shell.nav.settings'), to: '/settings', icon: SettingsIcon },
-    { label: t('shell.nav.rgb'), to: '/rgb', icon: PaletteIcon, unavailable: noRgb },
-    { label: t('shell.nav.actions'), to: '/key-actions', icon: ToyBrickIcon, unavailable: argosRequired },
-    { label: t('shell.nav.test'), to: '/test', icon: CirclePlayIcon },
-    { label: t('shell.nav.design'), to: '/design', icon: PanelsTopLeftIcon },
-  ]
+const groups = useWorkbenchNavigation()
+const activeId = computed(() => {
+  if (['/combos', '/macros', '/key-actions'].includes(route.path)) return 'keymap'
+  return route.path.slice(1)
 })
 
 async function disconnectKeyboard() {
@@ -70,36 +58,43 @@ async function disconnectKeyboard() {
       </div>
     </SidebarHeader>
 
-    <SidebarContent class="p-2">
-      <nav :aria-label="t('shell.navigation')">
-        <SidebarMenu>
-          <SidebarMenuItem v-for="link in links" :key="link.to">
-            <SidebarMenuButton v-if="link.unavailable" as-child>
-              <span
-                role="link"
-                aria-disabled="true"
-                tabindex="0"
-                :aria-label="t('shell.unavailable.label', { page: link.label, reason: link.unavailable })"
-                :title="link.unavailable"
-                class="pointer-events-auto!"
+    <SidebarContent>
+      <div v-if="!isMobile" class="px-2 pt-2">
+        <AppCommandButton :compact="compact" />
+      </div>
+      <nav :aria-label="t('shell.navigation')" class="flex flex-col gap-1">
+        <SidebarGroup v-for="group in groups" :key="group.id">
+          <SidebarGroupLabel>{{ t(`shell.group.${group.id}`) }}</SidebarGroupLabel>
+          <SidebarMenu>
+            <SidebarMenuItem v-for="link in group.links" :key="link.id">
+              <SidebarMenuButton v-if="'unavailable' in link && link.unavailable" as-child>
+                <span
+                  role="link"
+                  aria-disabled="true"
+                  tabindex="0"
+                  :aria-label="t('shell.unavailable.label', { page: link.label, reason: link.unavailable })"
+                  :title="link.unavailable"
+                  class="pointer-events-auto!"
+                >
+                  <component :is="link.icon" aria-hidden="true" />
+                  <span>{{ link.label }}</span>
+                </span>
+              </SidebarMenuButton>
+              <SidebarMenuButton
+                v-else
+                as-child
+                :is-active="activeId === link.id"
+                :tooltip="link.label"
+                class="data-active:text-sidebar-primary"
               >
-                <component :is="link.icon" aria-hidden="true" />
-                <span>{{ link.label }}</span>
-              </span>
-            </SidebarMenuButton>
-            <SidebarMenuButton
-              v-else
-              as-child
-              :is-active="route.path === link.to"
-              :tooltip="link.label"
-            >
-              <NuxtLink :to="link.to" :aria-label="link.label" @click="setOpenMobile(false)">
-                <component :is="link.icon" aria-hidden="true" />
-                <span>{{ link.label }}</span>
-              </NuxtLink>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
+                <NuxtLink :to="link.to" :aria-label="link.label" @click="setOpenMobile(false)">
+                  <component :is="link.icon" aria-hidden="true" />
+                  <span>{{ link.label }}</span>
+                </NuxtLink>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroup>
       </nav>
     </SidebarContent>
 

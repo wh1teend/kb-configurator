@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import KbPickerAnsi from './KbPickerAnsi.vue'
-import { ChevronDown, Info } from '@lucide/vue'
+import KbPickerChoice from './KbPickerChoice.vue'
+import { recentPickedKeycodes } from './pickedKeycodes'
+import { ChevronDown, Info, Search } from '@lucide/vue'
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
@@ -8,10 +10,12 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '~/component
 import { Empty, EmptyDescription, EmptyHeader } from '~/components/ui/empty'
 import { Field, FieldError, FieldGroup, FieldLabel } from '~/components/ui/field'
 import { Input } from '~/components/ui/input'
+import { InputGroup, InputGroupAddon, InputGroupInput } from '~/components/ui/input-group'
 import { Popover, PopoverContent, PopoverTrigger } from '~/components/ui/popover'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { Skeleton } from '~/components/ui/skeleton'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '~/components/ui/tooltip'
+import { ToggleGroup, ToggleGroupItem } from '~/components/ui/toggle-group'
+import { TooltipProvider } from '~/components/ui/tooltip'
 import {
   basicKeycode, decodeKeycode, formatMods, hex, KeycodeParseError, keycodeTable, lookup, MOD, parseKeycode, QK_KB, QK_MACRO, QK_MACRO_MAX, withLayerTap, withModTap,
 } from '~/lib/keycodes'
@@ -24,6 +28,8 @@ const props = defineProps<{
   layerNames?: readonly string[]
   current?: number
   disabled?: boolean
+  allowKeycodeDrag?: boolean
+  registerCommands?: boolean
 }>()
 const emit = defineEmits<{ pick: [code: number] }>()
 const { languageId, language } = useKeyboardLanguage()
@@ -35,8 +41,9 @@ type Category = typeof categories[number]
 type Choice = { code: number; label?: string; text?: string; terms?: string; description?: string }
 type Group = { id: string; name: string; choices: Choice[]; info?: string; wraps?: boolean }
 const category = ref<Category>('basic')
+const recentCodes = recentPickedKeycodes()
 const query = ref('')
-const filter = computed(() => query.value.trim().toLowerCase())
+const filter = computed(() => normalize(query.value.trim()))
 const advanced = ref('')
 const advancedIssue = shallowRef<{ key: string; params?: Record<string, string | number> }>()
 const advancedError = computed(() => advancedIssue.value ? t(advancedIssue.value.key, advancedIssue.value.params ?? {}) : '')
@@ -156,22 +163,79 @@ function choiceTitle(choice: Choice) {
   return choice.description ? `${choice.description} · ${codeText(choice)}` : keyLegend(choice.code, language.value, props.layerNames, undefined, t).title
 }
 
+function normalize(text: string) {
+  return text.toLowerCase().replaceAll('ё', 'е')
+}
+
+function searchTerms(choice: Choice, group?: string, category?: string) {
+  const entry = lookup(choice.code)
+  const source = codeText(choice)
+  return [
+    label(choice), choiceTitle(choice), source, source.replace(/\s+/g, ''), hex(choice.code),
+    entry?.name, entry?.label, ...(entry?.aliases ?? []), choice.terms, group, category,
+  ].filter((part): part is string => !!part)
+}
+
+function storedChoice(code: number): Choice {
+  const decoded = decodeKeycode(code)
+  return decoded.kind === 'basic' || decoded.kind === 'named' ? { code } : { code, label: decoded.text }
+}
+
+const recentChoices = computed(() => recentCodes.value.map(storedChoice))
+const searchableGroups = computed(() => categories.flatMap(tab => catalog.value[tab].map(group => {
+  const name = groupName(tab)
+  return {
+    ...group,
+    id: `${tab}-${group.id}`,
+    name: group.name === name ? name : `${name} · ${group.name}`,
+    index: group.choices.map(choice => {
+      const terms = searchTerms(choice, group.name, name)
+      return { choice, terms, normalized: terms.map(normalize) }
+    }),
+  }
+})))
+
+const commandChoices = computed(() => {
+  const seen = new Set<number>()
+  return searchableGroups.value.flatMap(group => group.index.flatMap(({ choice, terms }) => {
+    if (seen.has(choice.code)) return []
+    seen.add(choice.code)
+    return [{
+      id: `keycode:${choice.code}`, group: 'keycodes' as const,
+      label: t('picker.commandKeycode', { key: label(choice), code: codeText(choice) }),
+      keywords: terms,
+      run: () => pick(choice.code),
+    }]
+  }))
+})
+useCommands().register(() => props.registerCommands && !props.disabled ? commandChoices.value : [])
+
 const visibleGroups = computed(() => {
   const term = filter.value
   if (!term) return catalog.value[category.value].filter(group => group.id !== 'ansi')
 
-  return categories.flatMap(tab => catalog.value[tab].flatMap(group => {
-    const choices = group.choices.filter(choice => {
-      const entry = lookup(choice.code)
-      const text = [label(choice), entry?.name, entry?.label, codeText(choice), hex(choice.code), choice.terms, choiceTitle(choice)]
-      return text.some(part => part?.toLowerCase().includes(term))
-    })
-    return choices.length ? [{ ...group, id: `${tab}-${group.id}`, name: `${groupName(tab)} · ${group.name}`, choices }] : []
-  }))
+  const matches = searchableGroups.value.flatMap(group => {
+    const choices = group.index
+      .filter(({ normalized }) => normalized.some(part => part.includes(term)))
+      .map(({ choice }) => choice)
+    return choices.length ? [{ ...group, choices }] : []
+  })
+
+  // The explicit QMK form may refer to a valid combination not shown in the catalog.
+  const exact = query.value.trim()
+  if (!exact.includes('(') && !/^0x[\da-f]+$|^[a-z][\da-z_]*_[\da-z_]+$/i.test(exact)) return matches
+  try {
+    const code = parseKeycode(exact)
+    if (!issueForCode(code) && !matches.some(group => group.choices.some(choice => choice.code === code))) {
+      return [{ id: 'exact', name: t('picker.qmkCode'), choices: [storedChoice(code)], index: [] }, ...matches]
+    }
+  } catch { /* Partial QMK input is still a useful search. */ }
+  return matches
 })
 
-function selectCategory(tab: Category) {
-  category.value = tab
+function selectCategory(tab: unknown) {
+  if (typeof tab !== 'string' || !categories.includes(tab as Category)) return
+  category.value = tab as Category
   query.value = ''
 }
 
@@ -186,97 +250,119 @@ function submitCode() {
       : { key: 'picker.invalidCode' }
     return
   }
+  advancedIssue.value = issueForCode(code)
+  if (!advancedIssue.value) pick(code)
+}
+
+function issueForCode(code: number) {
   const targetLayer = layerOfKeycode(code)
   if (targetLayer !== undefined && targetLayer >= layers.value.length) {
-    advancedIssue.value = { key: 'picker.hiddenLayer', params: { index: targetLayer } }
-    return
+    return { key: 'picker.hiddenLayer', params: { index: targetLayer } }
   }
   if (code >= QK_MACRO && code <= QK_MACRO_MAX) {
-    if (macroCount.value === undefined) {
-      advancedIssue.value = { key: 'picker.macroCountUnavailable' }
-      return
-    }
-    if (code - QK_MACRO >= macroCount.value) {
-      advancedIssue.value = { key: 'picker.macroUnavailable', params: { index: code - QK_MACRO } }
-      return
-    }
+    if (macroCount.value === undefined) return { key: 'picker.macroCountUnavailable' }
+    if (code - QK_MACRO >= macroCount.value) return { key: 'picker.macroUnavailable', params: { index: code - QK_MACRO } }
   }
-  advancedIssue.value = undefined
+}
+
+function pick(code: number) {
+  if (props.disabled || issueForCode(code)) return
   emit('pick', code)
 }
 </script>
 
 <template>
-  <section
-    class="grid min-w-0 grid-cols-[minmax(0,1fr)] rounded-lg border border-border bg-card text-card-foreground lg:grid-cols-[13.5rem_minmax(0,1fr)]"
-    :aria-label="t('picker.title')"
-  >
-    <div class="flex min-w-0 flex-col gap-3 border-b border-border p-3 lg:border-e lg:border-b-0">
-      <FieldGroup class="gap-2">
-        <Field>
-          <FieldLabel class="sr-only" :for="`${formId}-search`">{{ t('picker.filter') }}</FieldLabel>
-          <Input :id="`${formId}-search`" v-model="query" type="search" :placeholder="t('picker.filter')" />
-        </Field>
-        <Field>
-          <FieldLabel class="sr-only" :for="`${formId}-language`">{{ t('picker.language') }}</FieldLabel>
-          <Select v-model="languageId">
-            <SelectTrigger
-              :id="`${formId}-language`" :aria-label="t('picker.language')"
-              class="min-h-8 w-full whitespace-normal py-1.5 text-start data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none"
+  <section class="min-w-0 rounded-xl border bg-card text-card-foreground" :aria-label="t('picker.title')">
+    <TooltipProvider>
+      <div class="flex min-w-0 flex-col gap-3 border-b p-3 sm:p-4">
+        <Collapsible class="group/code flex min-w-0 flex-col gap-2">
+          <FieldGroup class="flex-row flex-wrap items-center gap-2">
+            <Field class="min-w-0 flex-1 basis-52">
+              <FieldLabel class="sr-only" :for="`${formId}-search`">{{ t('picker.filter') }}</FieldLabel>
+              <InputGroup>
+                <InputGroupInput
+                  :id="`${formId}-search`" v-model="query" type="search"
+                  :placeholder="t('picker.filter')" autocomplete="off" spellcheck="false"
+                />
+                <InputGroupAddon><Search aria-hidden="true" /></InputGroupAddon>
+              </InputGroup>
+            </Field>
+            <Field class="w-auto min-w-0 flex-none">
+              <FieldLabel class="sr-only" :for="`${formId}-language`">{{ t('picker.language') }}</FieldLabel>
+              <Select v-model="languageId">
+                <SelectTrigger
+                  :id="`${formId}-language`" :aria-label="t('picker.language')"
+                  class="min-h-8 max-w-56 whitespace-normal py-1.5 text-start data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none"
+                >
+                  <SelectValue>{{ t(`picker.layouts.${languageId}`) }}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem v-for="item in keyboardLanguages" :key="item.id" :value="item.id">
+                      {{ t(`picker.layouts.${item.id}`) }}
+                    </SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </Field>
+            <CollapsibleTrigger as-child>
+              <Button type="button" variant="outline">
+                {{ t('picker.qmkCode') }}
+                <ChevronDown aria-hidden="true" data-icon="inline-end" class="group-data-[state=open]/code:rotate-180" />
+              </Button>
+            </CollapsibleTrigger>
+            <slot name="text" />
+          </FieldGroup>
+          <CollapsibleContent class="max-w-sm">
+            <form @submit.prevent="submitCode">
+              <FieldGroup class="gap-2">
+                <Field class="gap-2" :data-invalid="!!advancedError">
+                  <FieldLabel class="sr-only" :for="`${formId}-code`">{{ t('picker.qmkCode') }}</FieldLabel>
+                  <div class="flex gap-1.5">
+                    <Input
+                      :id="`${formId}-code`" v-model="advanced" type="text" class="min-w-0 flex-1 font-mono"
+                      placeholder="KC_A" :aria-invalid="!!advancedError"
+                      :aria-describedby="advancedError ? `${formId}-error` : undefined" spellcheck="false"
+                      @update:model-value="advancedIssue = undefined"
+                    />
+                    <Button type="submit" size="sm" :disabled="disabled || !advanced.trim()">{{ t('picker.useCode') }}</Button>
+                  </div>
+                  <FieldError v-if="advancedError" :id="`${formId}-error`" role="alert">{{ advancedError }}</FieldError>
+                </Field>
+              </FieldGroup>
+            </form>
+          </CollapsibleContent>
+        </Collapsible>
+        <div v-if="recentChoices.length" class="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-2" role="group" :aria-label="t('picker.recent')">
+          <span class="text-xs font-medium text-muted-foreground">{{ t('picker.recent') }}</span>
+          <div class="flex min-w-0 flex-wrap items-center gap-1.5">
+            <KbPickerChoice
+              v-for="choice in recentChoices" :key="choice.code" :code="choice.code" :title="choiceTitle(choice)"
+              :disabled="disabled || !!issueForCode(choice.code)" :allow-drag="allowKeycodeDrag && !issueForCode(choice.code)"
+              @pick="pick"
             >
-              <SelectValue>{{ t(`picker.layouts.${languageId}`) }}</SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem v-for="item in keyboardLanguages" :key="item.id" :value="item.id">
-                  {{ t(`picker.layouts.${item.id}`) }}
-                </SelectItem>
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
-      </FieldGroup>
-      <nav :aria-label="t('picker.categories')" class="flex flex-wrap gap-1 lg:flex-col">
-        <Button
-          v-for="tab in categories" :key="tab" type="button" size="sm" class="justify-start"
-          :variant="!filter && category === tab ? 'secondary' : 'ghost'"
-          :aria-pressed="!filter && category === tab" @click="selectCategory(tab)"
-        >
-          {{ groupName(tab) }}
-        </Button>
-      </nav>
-      <Collapsible class="group/code flex flex-col gap-2">
-        <CollapsibleTrigger as-child>
-          <Button type="button" variant="outline" size="sm" class="w-full justify-between">
-            {{ t('picker.qmkCode') }}
-            <ChevronDown aria-hidden="true" data-icon="inline-end" class="group-data-[state=open]/code:rotate-180" />
-          </Button>
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <form @submit.prevent="submitCode">
-            <FieldGroup class="gap-2">
-              <Field class="gap-2" :data-invalid="!!advancedError">
-                <FieldLabel class="sr-only" :for="`${formId}-code`">{{ t('picker.qmkCode') }}</FieldLabel>
-                <div class="flex gap-1.5">
-                  <Input
-                    :id="`${formId}-code`" v-model="advanced" type="text" class="min-w-0 flex-1 font-mono"
-                    placeholder="KC_A" :aria-invalid="!!advancedError"
-                    :aria-describedby="advancedError ? `${formId}-error` : undefined" spellcheck="false"
-                    @update:model-value="advancedIssue = undefined"
-                  />
-                  <Button type="submit" size="sm" :disabled="disabled || !advanced.trim()">{{ t('picker.useCode') }}</Button>
-                </div>
-                <FieldError v-if="advancedError" :id="`${formId}-error`" role="alert">{{ advancedError }}</FieldError>
-              </Field>
-            </FieldGroup>
-          </form>
-        </CollapsibleContent>
-      </Collapsible>
-    </div>
+              <span class="wrap-anywhere font-mono text-xs">{{ label(choice) }}</span>
+            </KbPickerChoice>
+          </div>
+        </div>
+        <div class="-m-1 min-w-0 overflow-x-auto p-1">
+          <ToggleGroup
+            type="single" size="sm" :spacing="1" :model-value="filter ? '' : category"
+            class="bg-muted p-1" :aria-label="t('picker.categories')" @update:model-value="selectCategory"
+          >
+            <ToggleGroupItem
+              v-for="tab in categories" :key="tab" :value="tab"
+              class="whitespace-nowrap data-[state=on]:bg-background data-[state=on]:text-primary"
+            >
+              {{ groupName(tab) }}
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+        <p v-if="allowKeycodeDrag" class="hidden text-xs text-muted-foreground md:block">{{ t('picker.dragHint') }}</p>
+      </div>
 
-    <div class="picker-results flex min-w-0 flex-col gap-4 p-3">
-      <TooltipProvider>
-        <KbPickerAnsi v-if="!filter && category === 'basic'" :disabled="disabled" @pick="emit('pick', $event)" />
+      <div class="picker-results flex min-w-0 flex-col gap-4 p-3 sm:p-4">
+        <KbPickerAnsi v-if="!filter && category === 'basic'" :disabled="disabled" :allow-drag="allowKeycodeDrag" @pick="pick" />
         <template v-if="!filter && category === 'macro' && !macroChoices.length">
           <Alert v-if="macroCountFailed" variant="destructive" role="status">
             <AlertDescription>{{ t('picker.macroCountFailed') }}</AlertDescription>
@@ -318,23 +404,15 @@ function submitCode() {
             </Popover>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
-            <template v-for="choice in group.choices" :key="choice.code">
-              <Tooltip>
-                <TooltipTrigger as-child>
-                  <Button
-                    type="button" variant="secondary" size="sm" class="h-auto min-h-8 max-w-full whitespace-normal"
-                    :data-keycode="choice.code" :disabled="disabled" @click="emit('pick', choice.code)"
-                  >
-                    {{ label(choice) }}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{{ choiceTitle(choice) }}</TooltipContent>
-              </Tooltip>
-              <slot v-if="choice.code === 1 && !filter && category === 'basic'" name="text" />
-            </template>
+            <KbPickerChoice
+              v-for="choice in group.choices" :key="choice.code" :code="choice.code" :title="choiceTitle(choice)"
+              :disabled="disabled" :allow-drag="allowKeycodeDrag" @pick="pick"
+            >
+              {{ label(choice) }}
+            </KbPickerChoice>
           </div>
         </div>
-      </TooltipProvider>
-    </div>
+      </div>
+    </TooltipProvider>
   </section>
 </template>

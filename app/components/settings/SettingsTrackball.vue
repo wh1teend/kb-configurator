@@ -4,18 +4,17 @@ import KbPicker from '~/components/kb/KbPicker.vue'
 import SettingsRange from '~/components/settings/SettingsRange.vue'
 import { Alert, AlertDescription } from '~/components/ui/alert'
 import { Button } from '~/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '~/components/ui/card'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
 import { Field, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '~/components/ui/field'
 import { Input } from '~/components/ui/input'
 import { ScrollArea } from '~/components/ui/scroll-area'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
-import { Separator } from '~/components/ui/separator'
 import { Skeleton } from '~/components/ui/skeleton'
 import { Switch } from '~/components/ui/switch'
 import { keyLegend } from '~/lib/legends'
 import type { PointerClient, PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from '~/lib/protocol/pointer'
 
-const props = defineProps<{ blocked?: boolean }>()
+const props = defineProps<{ blocked?: boolean; modesId?: string }>()
 const { session, status, layout } = useKeyboard()
 const { layerNames } = useKeymap()
 const { language } = useKeyboardLanguage()
@@ -53,6 +52,7 @@ const mode = computed(() => modeSettings.value[modeIndex.value])
 const direction = ref<keyof PointerCustomKeys | null>(null)
 const pickerId = useId()
 const controlId = useId()
+const modeHeadingId = computed(() => props.modesId ?? `${controlId}-modes`)
 const pointerError = ref('')
 let revision = 0
 
@@ -151,133 +151,151 @@ function changeTimeout(event: Event) {
 </script>
 
 <template>
-  <Card
-    v-if="session?.pointer" class="text-sm" role="region"
-    :aria-labelledby="`${controlId}-heading`"
-  >
-    <CardHeader>
-      <CardTitle><h2 :id="`${controlId}-heading`" class="text-lg font-semibold text-balance">{{ heading }}</h2></CardTitle>
-    </CardHeader>
-    <CardContent class="@container flex min-w-0 flex-col gap-4">
-      <Alert v-if="pointerError" variant="destructive">
-        <AlertDescription>{{ t('settings.pointer.readError', { error: pointerError }) }}</AlertDescription>
-      </Alert>
-      <Skeleton v-else-if="!device" role="status" class="h-32" :aria-label="t('settings.pointer.loading')" />
-      <template v-else>
-        <FieldGroup class="gap-3">
-          <Field
-            v-for="option in autoOptions" :key="option.key" orientation="horizontal" class="justify-between"
-            :data-disabled="(blocked || pending.has(option.key)) || undefined"
-          >
-            <FieldLabel :for="`${controlId}-${option.key}`">{{ t(`settings.pointer.${option.key}`) }}</FieldLabel>
-            <Switch
-              :id="`${controlId}-${option.key}`" :model-value="device[option.key]"
-              :disabled="blocked || pending.has(option.key)" @update:model-value="changeAutoOption(option, $event)"
-            />
-          </Field>
-          <Field :data-invalid="timeoutInvalid || undefined" :data-disabled="(blocked || pending.has('timeout')) || undefined">
-            <div class="flex items-center justify-between gap-3">
-              <FieldLabel :for="`${controlId}-timeout`">{{ t('settings.pointer.timeout', { unit: t('settings.milliseconds') }) }}</FieldLabel>
-              <Input
-                :id="`${controlId}-timeout`" v-model="timeoutInput" type="number" min="0" max="65535" step="1" required
-                class="w-24 shrink-0 tabular-nums" :disabled="blocked || pending.has('timeout')"
-                :aria-invalid="timeoutInvalid || undefined"
-                :aria-describedby="timeoutInvalid ? `${controlId}-timeout-error` : undefined"
-                @input="timeoutInvalid = false" @change="changeTimeout"
+  <div v-if="session?.pointer" class="@container/pointing flex w-full min-w-0 flex-col gap-4 text-sm">
+    <h2 v-if="!modesId" class="text-lg font-semibold text-balance">{{ heading }}</h2>
+    <Alert v-if="pointerError" variant="destructive">
+      <AlertDescription>{{ t('settings.pointer.readError', { error: pointerError }) }}</AlertDescription>
+    </Alert>
+    <div class="grid min-w-0 items-start gap-4 @3xl/pointing:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <Card role="region" :aria-labelledby="`${controlId}-general`">
+        <CardHeader>
+          <CardTitle><h2 :id="`${controlId}-general`">{{ t('settings.pointer.general') }}</h2></CardTitle>
+          <CardDescription>{{ t('settings.pointer.generalDescription') }}</CardDescription>
+        </CardHeader>
+        <CardContent v-if="!pointerError">
+          <Skeleton v-if="!device" role="status" class="h-24" :aria-label="t('settings.pointer.loading')" />
+          <FieldGroup v-else class="gap-3">
+            <Field
+              v-for="option in autoOptions" :key="option.key" orientation="horizontal" class="justify-between"
+              :data-disabled="(blocked || pending.has(option.key)) || undefined"
+            >
+              <FieldLabel :for="`${controlId}-${option.key}`">{{ t(`settings.pointer.${option.key}`) }}</FieldLabel>
+              <Switch
+                :id="`${controlId}-${option.key}`" :model-value="device[option.key]"
+                :disabled="blocked || pending.has(option.key)" @update:model-value="changeAutoOption(option, $event)"
               />
-            </div>
-            <FieldError v-if="timeoutInvalid" :id="`${controlId}-timeout-error`">{{ t('settings.pointer.timeoutError') }}</FieldError>
-          </Field>
-        </FieldGroup>
-
-        <Separator />
-        <h3 :id="`${controlId}-modes`" class="font-semibold text-balance">{{ t('settings.pointer.modesTitle') }}</h3>
-        <div class="grid items-start gap-4 @lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-          <ScrollArea type="always" class="h-32 rounded-lg border border-border @lg:h-56">
-            <ul class="flex flex-col gap-1 p-1.5" :aria-labelledby="`${controlId}-modes`">
-              <li v-for="(label, index) in modeNames" :key="index">
-                <Button
-                  type="button" :variant="index === modeIndex ? 'secondary' : 'ghost'"
-                  class="h-auto min-h-8 w-full justify-start whitespace-normal text-start"
-                  :aria-pressed="index === modeIndex" @click="modeIndex = index"
-                >{{ label }}</Button>
-              </li>
-            </ul>
-          </ScrollArea>
-          <div v-if="mode" class="@container flex min-w-0 flex-col gap-4" role="region" :aria-label="t('settings.pointer.modeSettings')">
-            <Alert role="note" class="border-border">
-              <Info aria-hidden="true" />
-              <AlertDescription>{{ t(`settings.pointer.modes.${modes[modeIndex]}.description`) }}</AlertDescription>
-            </Alert>
-            <FieldGroup class="gap-3">
-              <Field class="gap-2" :data-disabled="(blocked || pending.has(`${modeIndex}:activateOnLayer`)) || undefined">
-                <FieldLabel :id="`${controlId}-layer-label`" :for="`${controlId}-layer`">{{ t('settings.pointer.layer') }}</FieldLabel>
-                <Select
-                  :model-value="mode.activateOnLayer" :disabled="blocked || pending.has(`${modeIndex}:activateOnLayer`)"
-                  @update:model-value="changeLayer"
-                >
-                  <SelectTrigger :id="`${controlId}-layer`" :aria-labelledby="`${controlId}-layer-label`" class="w-full min-w-0">
-                    <SelectValue>
-                      <template v-if="mode.activateOnLayer === 0">{{ t('settings.none') }}</template>
-                      <template v-else-if="layerNames[mode.activateOnLayer] !== undefined">
-                        {{ mode.activateOnLayer }} {{ layerNames[mode.activateOnLayer] }}
-                      </template>
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      <SelectItem :value="0">{{ t('settings.none') }}</SelectItem>
-                      <SelectItem v-for="(name, index) in layerNames.slice(1)" :key="index" :value="index + 1">
-                        {{ index + 1 }} {{ name }}
-                      </SelectItem>
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </Field>
-              <SettingsRange
-                :label="t('settings.pointer.dpi')" :value="mode.dpi" :min="mode.minDpi" :max="mode.maxDpi" :step="mode.dpiStep"
-                :disabled="blocked || !mode.dpiStep || pending.has(`${modeIndex}:dpi`)"
-                @change="value => mode && changeDpi(modeIndex, mode, value)"
-              />
-              <Field
-                v-for="axis in axes" :key="axis.field" orientation="horizontal" class="justify-between"
-                :data-disabled="(blocked || pending.has(`${modeIndex}:${axis.field}`)) || undefined"
-              >
-                <FieldLabel :for="`${controlId}-${axis.field}`">{{ t(`settings.pointer.${axis.field}`) }}</FieldLabel>
-                <Switch
-                  :id="`${controlId}-${axis.field}`" :model-value="mode[axis.field]"
-                  :disabled="blocked || pending.has(`${modeIndex}:${axis.field}`)" @update:model-value="changeAxis(axis, $event)"
+            </Field>
+            <Field :data-invalid="timeoutInvalid || undefined" :data-disabled="(blocked || pending.has('timeout')) || undefined">
+              <div class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+                <FieldLabel :for="`${controlId}-timeout`">{{ t('settings.pointer.timeout', { unit: t('settings.milliseconds') }) }}</FieldLabel>
+                <Input
+                  :id="`${controlId}-timeout`" v-model="timeoutInput" type="number" min="0" max="65535" step="1" required
+                  class="w-20 shrink-0 font-mono tabular-nums" :disabled="blocked || pending.has('timeout')"
+                  :aria-invalid="timeoutInvalid || undefined"
+                  :aria-describedby="timeoutInvalid ? `${controlId}-timeout-error` : undefined"
+                  @input="timeoutInvalid = false" @change="changeTimeout"
                 />
-              </Field>
-            </FieldGroup>
-            <FieldSet v-if="mode.customKeys && customLegends" class="gap-2" :disabled="blocked || pending.has(`${modeIndex}:customKeys`)">
-              <FieldLegend variant="label">{{ t('settings.pointer.directionalKeys') }}</FieldLegend>
-              <FieldGroup class="grid grid-cols-2 gap-2 @lg:grid-cols-4">
-                <Button
-                  v-for="slot in directions" :key="slot" type="button"
-                  :variant="direction === slot ? 'default' : 'outline'"
-                  class="h-auto min-h-12 min-w-0 flex-col gap-0 px-1 py-1"
-                  :aria-expanded="direction === slot" :aria-controls="direction === slot ? pickerId : undefined"
-                  :title="customLegends[slot].title"
-                  @click="direction = direction === slot ? null : slot"
+              </div>
+              <FieldError v-if="timeoutInvalid" :id="`${controlId}-timeout-error`">{{ t('settings.pointer.timeoutError') }}</FieldError>
+            </Field>
+          </FieldGroup>
+        </CardContent>
+      </Card>
+
+      <Card role="region" :aria-labelledby="modeHeadingId">
+        <CardHeader>
+          <CardTitle>
+            <h2 :id="modeHeadingId" :tabindex="modesId ? -1 : undefined" class="scroll-mt-16 focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-ring">
+              {{ t('settings.pointer.modesTitle') }}
+            </h2>
+          </CardTitle>
+          <CardDescription>{{ t('settings.pointer.modesDescription') }}</CardDescription>
+        </CardHeader>
+        <CardContent v-if="!pointerError" class="@container">
+          <Skeleton v-if="!device" class="h-44" />
+          <div v-else class="grid min-w-0 items-start gap-4 @lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+            <ScrollArea type="always" class="h-36 rounded-lg border border-border bg-muted/30 @lg:h-64">
+              <ul class="flex flex-col gap-1 py-1.5 ps-1.5 pe-2.5" :aria-labelledby="modeHeadingId">
+                <li v-for="(label, index) in modeNames" :key="index">
+                  <Button
+                    type="button" variant="ghost"
+                    class="h-auto min-h-8 w-full justify-start whitespace-normal text-start aria-pressed:border-primary/30 aria-pressed:bg-primary/10 aria-pressed:text-primary"
+                    :aria-pressed="index === modeIndex" @click="modeIndex = index"
+                  >{{ label }}</Button>
+                </li>
+              </ul>
+            </ScrollArea>
+            <div v-if="mode" class="@container flex min-w-0 flex-col gap-4" role="region" :aria-label="t('settings.pointer.modeSettings')">
+              <Alert role="note" class="border-border">
+                <Info aria-hidden="true" />
+                <AlertDescription>{{ t(`settings.pointer.modes.${modes[modeIndex]}.description`) }}</AlertDescription>
+              </Alert>
+              <FieldGroup class="gap-3">
+                <Field class="gap-2" :data-disabled="(blocked || pending.has(`${modeIndex}:activateOnLayer`)) || undefined">
+                  <FieldLabel :id="`${controlId}-layer-label`" :for="`${controlId}-layer`">{{ t('settings.pointer.layer') }}</FieldLabel>
+                  <Select
+                    :model-value="mode.activateOnLayer" :disabled="blocked || pending.has(`${modeIndex}:activateOnLayer`)"
+                    @update:model-value="changeLayer"
+                  >
+                    <SelectTrigger :id="`${controlId}-layer`" :aria-labelledby="`${controlId}-layer-label`" class="w-full min-w-0">
+                      <SelectValue>
+                        <template v-if="mode.activateOnLayer === 0">{{ t('settings.none') }}</template>
+                        <template v-else-if="layerNames[mode.activateOnLayer] !== undefined">
+                          <span class="font-mono">{{ mode.activateOnLayer }}</span> {{ layerNames[mode.activateOnLayer] }}
+                        </template>
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem :value="0">{{ t('settings.none') }}</SelectItem>
+                        <SelectItem v-for="(name, index) in layerNames.slice(1)" :key="index" :value="index + 1">
+                          <span class="font-mono">{{ index + 1 }}</span> {{ name }}
+                        </SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+                <SettingsRange
+                  :label="t('settings.pointer.dpi')" :value="mode.dpi" :min="mode.minDpi" :max="mode.maxDpi" :step="mode.dpiStep"
+                  :disabled="blocked || !mode.dpiStep || pending.has(`${modeIndex}:dpi`)"
+                  @change="value => mode && changeDpi(modeIndex, mode, value)"
+                />
+                <Field
+                  v-for="axis in axes" :key="axis.field" orientation="horizontal" class="justify-between"
+                  :data-disabled="(blocked || pending.has(`${modeIndex}:${axis.field}`)) || undefined"
                 >
-                  <span>{{ t(`settings.pointer.directions.${slot}`) }}</span>
-                  <span class="w-full truncate text-xs font-normal">{{ mode.customKeys[slot] ? customLegends[slot].label : t('settings.none') }}</span>
-                </Button>
+                  <FieldLabel :for="`${controlId}-${axis.field}`">{{ t(`settings.pointer.${axis.field}`) }}</FieldLabel>
+                  <Switch
+                    :id="`${controlId}-${axis.field}`" :model-value="mode[axis.field]"
+                    :disabled="blocked || pending.has(`${modeIndex}:${axis.field}`)" @update:model-value="changeAxis(axis, $event)"
+                  />
+                </Field>
               </FieldGroup>
-            </FieldSet>
+              <FieldSet v-if="mode.customKeys && customLegends" class="gap-2" :disabled="blocked || pending.has(`${modeIndex}:customKeys`)">
+                <FieldLegend variant="label">{{ t('settings.pointer.directionalKeys') }}</FieldLegend>
+                <FieldGroup class="grid grid-cols-2 gap-2 @lg:grid-cols-4">
+                  <Button
+                    v-for="slot in directions" :key="slot" type="button"
+                    :variant="direction === slot ? 'default' : 'outline'"
+                    class="h-auto min-h-12 min-w-0 flex-col gap-0 px-1 py-1"
+                    :aria-expanded="direction === slot" :aria-controls="direction === slot ? pickerId : undefined"
+                    :title="customLegends[slot].title"
+                    @click="direction = direction === slot ? null : slot"
+                  >
+                    <span>{{ t(`settings.pointer.directions.${slot}`) }}</span>
+                    <span v-if="mode.customKeys[slot]" class="w-full truncate font-mono text-xs font-normal">{{ customLegends[slot].label }}</span>
+                    <span v-else class="text-xs font-normal">{{ t('settings.none') }}</span>
+                  </Button>
+                </FieldGroup>
+              </FieldSet>
+            </div>
           </div>
-        </div>
-        <div v-if="direction && mode?.customKeys" :id="pickerId" class="flex min-w-0 flex-col gap-2 pt-2">
-          <p class="font-medium">{{ t('settings.pointer.pickerTitle', {
-            mode: modeNames[modeIndex], direction: t(`settings.pointer.directions.${direction}`),
-          }) }}</p>
-          <KbPicker
-            :layer-count="session.info.layerCount" :layer-names="layerNames" :current="mode.customKeys[direction]"
-            :disabled="blocked || pending.has(`${modeIndex}:customKeys`)" @pick="changeCustomKey"
-          />
-        </div>
-      </template>
-    </CardContent>
-  </Card>
+        </CardContent>
+      </Card>
+    </div>
+
+    <Card v-if="direction && mode?.customKeys" :id="pickerId" role="region" :aria-labelledby="`${controlId}-key-picker`">
+      <CardHeader>
+        <CardTitle><h2 :id="`${controlId}-key-picker`">{{ t('settings.pointer.pickerTitle', {
+          mode: modeNames[modeIndex], direction: t(`settings.pointer.directions.${direction}`),
+        }) }}</h2></CardTitle>
+      </CardHeader>
+      <CardContent class="min-w-0">
+        <KbPicker
+          :layer-count="session.info.layerCount" :layer-names="layerNames" :current="mode.customKeys[direction]"
+          :disabled="blocked || pending.has(`${modeIndex}:customKeys`)" @pick="changeCustomKey"
+        />
+      </CardContent>
+    </Card>
+  </div>
 </template>

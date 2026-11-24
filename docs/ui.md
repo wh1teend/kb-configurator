@@ -1,6 +1,6 @@
 # Configurator UI
 
-Use the checked-in shadcn-vue components under `app/components/ui` and Lucide Vue icons (`@lucide/vue`). The configurator uses Tailwind CSS with a fixed dark theme and bundles Onest Variable for both Latin and Cyrillic text.
+Use the checked-in shadcn-vue components under `app/components/ui` and Lucide Vue icons (`@lucide/vue`). Workbench is a fixed dark theme with graphite surfaces and a lime accent. Onest Variable (UI) and JetBrains Mono Variable (technical values) are bundled locally with Latin and Cyrillic glyphs.
 
 ## Components
 
@@ -12,6 +12,33 @@ Use the checked-in shadcn-vue components under `app/components/ui` and Lucide Vu
 - `KbKeyboard` is the exception to using a stock visual component. Keep its custom SVG/absolute geometry, keycap legends, and interaction semantics; use theme tokens for its surfaces, selection, borders, and focus.
 
 To add a component, check [shadcn-vue's component docs](https://www.shadcn-vue.com/docs/components), then run `pnpm dlx shadcn-vue@latest add <component>` from `configurator/`. Review the generated source and dependency changes. Don't overwrite customized components without reviewing the registry diff.
+
+## Workbench tokens and motion
+
+- Use `--background`, `--card`, and `--popover` for graphite surfaces. Reserve lime (`--primary`, `--ring`) for primary buttons, selected items, indicators, and keyboard focus. `--accent` is a neutral hover surface.
+- Each layer takes `var(--layer-N)` where `N = index % 8`; the palette is `--layer-0` through `--layer-7`. Use the **target** layer index on keycaps that switch layers. Keep labels visible so color is never the only way to identify a layer.
+- Keycap surfaces use `--keycap-face`, `--keycap-edge`, `--keycap-highlight`, and `--keycap-border`. Use `--keycap-pressed` for the depressed face and `--keycap-selected` for the selection ring.
+- Use `font-mono` (`--font-mono`) for keycodes, hex values, keyboard legends, measurements and other technical numbers. Keep Onest for labels and prose. Use `tabular-nums` for aligned numbers that remain in Onest.
+- Apply `workbench-legend-enter` to a legend keyed by layer, `workbench-key-flash` to a tester key when it flashes, and `workbench-tab-indicator` to the movable tab underline. All three run only when `prefers-reduced-motion` allows them. Keep the final state readable without animation.
+
+## Command palette
+
+The shell opens it with **⌘K** or **Ctrl+K** and supplies navigation and language commands. Register page actions during setup; use a getter so localized labels and disabled states stay current:
+
+```ts
+const { register } = useCommands()
+register(() => [{
+  id: 'keymap:undo',
+  group: 'actions',
+  label: t('keymap.undo'),
+  disabled: !canUndo.value,
+  run: undo,
+}])
+```
+
+A command has a unique `id`, `label`, `group` (`navigation`, `layers`, `keycodes`, `actions`, or `language`), and `run: () => unknown`. Optional `keywords` is a list of searchable strings, and `shortcut` displays an existing shortcut without binding it. Omit a command to hide it; set `disabled` to keep it visible but prevent activation. The command source can be an array, ref, or getter. `register` returns an unregister function and also unregisters when its Vue scope ends. The palette exposes `groups` (computed groups with `id` and `commands`) and `open` (a writable boolean ref).
+
+The Keymap workspace uses `?tab=combos`, `?tab=macros`, `?tab=tapdance`, and `?tab=text`; omitting `tab` opens Keys. The legacy `/combos`, `/macros`, and `/key-actions` links forward to their tabs and retain other query parameters and the hash, including through the connect screen.
 
 ## Messages
 

@@ -1,6 +1,9 @@
 {
   "rgb": {
-    "title": "RGB configuration",
+    "title": "Lighting",
+    "description": "Set the global effect or customize individual keys and layers.",
+    "toggleLightingCommand": "Toggle lighting",
+    "selectLayerCommand": "Select lighting layer {index} · {name}",
     "noLighting": "This keyboard has no RGB lighting",
     "globalEffects": "Global effects",
     "brightness": "Brightness",

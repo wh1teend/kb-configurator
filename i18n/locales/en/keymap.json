@@ -1,6 +1,24 @@
 {
   "keymap": {
     "title": "Keymap",
+    "workspaceTabs": "Keymap tools",
+    "tabs": {
+      "keys": "Keys",
+      "combos": "Combos",
+      "macros": "Macros",
+      "tapdance": "Tap Dance",
+      "text": "Text"
+    },
+    "textWorkspace": {
+      "title": "Text assignments",
+      "unsupported": "Text assignments require firmware with the text_slots module.",
+      "reading": "Reading text assignments…",
+      "readError": "Could not read text assignments",
+      "empty": "No keys type text yet",
+      "emptyHint": "In Keys, select a key and choose Text to give it something to type."
+    },
+    "layerOptions": "Layer options",
+    "jumpLayer": "Switch to layer {index} · {name}",
     "layers": "Layers",
     "layerNumber": "Layer {index}",
     "layerMetaRequired": "Requires firmware with the layer_meta module",
