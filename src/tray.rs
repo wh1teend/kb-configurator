@@ -15,6 +15,7 @@ use crate::{
     APP_NAME, Event, Notify, api, apps,
     devices::{Config, Watch},
     event_loop,
+    hud::{self, Position, SettingsPatch},
     input::TextInput,
     layers::{Layers, TrayState},
     login::Login,
@@ -28,6 +29,8 @@ struct Tray {
     connected: MenuItem,
     foreground: MenuItem,
     app_layers: CheckMenuItem,
+    hud_enabled: CheckMenuItem,
+    hud_positions: [(CheckMenuItem, Position); 3],
     assignment: Submenu,
     choices: Vec<(CheckMenuItem, Option<u8>)>,
     trusted: Submenu,
@@ -46,6 +49,8 @@ struct Tray {
     input: TextInput,
     layers: Arc<Layers>,
     apps: apps::Watcher,
+    hud: hud::Hud,
+    hud_store: Arc<hud::Store>,
     summary: Option<TrayState>,
 }
 
@@ -54,6 +59,7 @@ impl Tray {
         mut config: Config,
         log_dir: PathBuf,
         layers: Arc<Layers>,
+        hud_store: Arc<hud::Store>,
         text_tx: SyncSender<String>,
         texts: Receiver<String>,
         notify: Notify,
@@ -64,6 +70,13 @@ impl Tray {
         let connected = MenuItem::new("0 keyboards connected", false, None);
         let foreground = MenuItem::new("In front: No app", false, None);
         let app_layers = CheckMenuItem::new("Per-app layers", true, true, None);
+        let hud_settings = hud_store.settings();
+        let hud_enabled = CheckMenuItem::new("Layer overlay", true, hud_settings.enabled, None);
+        let hud_position = Submenu::new("Layer overlay position", true);
+        let hud_positions = [
+            ("Bottom center", Position::Bottom), ("Top center", Position::Top), ("Center", Position::Center),
+        ].map(|(label, position)| (CheckMenuItem::new(label, true, hud_settings.position == position, None), position));
+        for (item, _) in &hud_positions { hud_position.append(item)?; }
         let assignment = Submenu::new("Layer for app", false);
         let trusted = Submenu::new("Trusted sites", false);
         let allow_site = MenuItem::new("Allow a new site…", true, None);
@@ -75,7 +88,8 @@ impl Tray {
         let open_log = MenuItem::new("Open log folder", true, None);
         let quit = MenuItem::new("Quit", true, None);
         let menu = Menu::with_items(&[
-            &title, &connected, &foreground, &assignment, &app_layers, &refresh_apps, &allow_site, &trusted, &pause, &login_item, &open_log, &quit,
+            &title, &connected, &foreground, &assignment, &app_layers, &hud_enabled, &hud_position,
+            &refresh_apps, &allow_site, &trusted, &pause, &login_item, &open_log, &quit,
         ])?;
         let builder = TrayIconBuilder::new()
             .with_id(APP_NAME)
@@ -92,12 +106,13 @@ impl Tray {
         let menu = Arc::clone(&notify);
         MenuEvent::set_event_handler(Some(move |event| menu(Event::Menu(event))));
         let apps = apps::Watcher::new(Arc::clone(&layers), Arc::clone(&notify));
-        let api = api::Server::start(config.api_port, std::mem::take(&mut config.allowed_origins), Arc::clone(&layers), Arc::clone(&notify))?;
+        let api = api::Server::start(config.api_port, std::mem::take(&mut config.allowed_origins), Arc::clone(&layers), Arc::clone(&hud_store), Arc::clone(&notify))?;
         let input = TextInput::new(&config);
         let watch = Watch::start(config, Some(Arc::clone(&layers)), text_tx, move |event| notify(event))?;
         let mut tray = Self {
             _api: api, _watch: watch, icon,
             connected, foreground, app_layers, refresh_apps, pause, login_item, open_log, quit,
+            hud_enabled, hud_positions, hud: hud::Hud::new(Arc::clone(&hud_store)), hud_store,
             assignment, choices: Vec::new(), trusted, sites: Vec::new(),
             allow_site, pairing: None,
             login: login.map(|(_, login)| login), log_dir, paused: false, texts, input,
@@ -160,11 +175,26 @@ impl Tray {
         status
     }
 
+    fn refresh_hud(&mut self) {
+        let settings = self.hud_store.settings();
+        self.hud_enabled.set_checked(settings.enabled);
+        for (item, position) in &self.hud_positions { item.set_checked(*position == settings.position); }
+        self.hud.changed();
+    }
+
+    fn change_hud(&mut self, patch: SettingsPatch) {
+        if let Err(err) = self.hud_store.update(patch).and_then(|result| result) {
+            warn!(%err, "saving layer overlay preferences failed");
+        }
+        self.refresh_hud();
+    }
+
 }
 
 impl event_loop::App for Tray {
     fn tick(&mut self) -> Instant {
         let next = self.apps.tick();
+        let next = self.hud.tick().map_or(next, |hud| hud.min(next));
         if let PairingStatus::Waiting(deadline) = self.refresh_pairing() {
             next.min(deadline)
         } else {
@@ -176,6 +206,8 @@ impl event_loop::App for Tray {
         match event {
             Event::Quit => return false,
             Event::ForegroundChanged | Event::RulesChanged | Event::KeyboardLayersChanged => self.refresh_menu(),
+            Event::HudLayer(notice) => self.hud.record(notice),
+            Event::HudChanged => self.refresh_hud(),
             Event::AppsChanged => self.apps.apps_changed(),
             Event::TrustChanged => {
                 self.refresh_pairing();
@@ -217,6 +249,9 @@ impl event_loop::App for Tray {
                 self.layers.toggle();
                 self.refresh_menu();
             }
+            Event::Menu(menu) if menu.id == *self.hud_enabled.id() => {
+                self.change_hud(SettingsPatch::enabled(!self.hud_store.settings().enabled));
+            }
             Event::Menu(menu) if menu.id == *self.login_item.id() => {
                 if let Some(login) = &self.login {
                     // Menu backends may toggle the check before notifying us.
@@ -241,7 +276,9 @@ impl event_loop::App for Tray {
                 }
             }
             Event::Menu(menu) => {
-                if let Some((_, layer)) = self.choices.iter().find(|(item, _)| *item.id() == menu.id)
+                if let Some((_, position)) = self.hud_positions.iter().find(|(item, _)| *item.id() == menu.id) {
+                    self.change_hud(SettingsPatch::position(*position));
+                } else if let Some((_, layer)) = self.choices.iter().find(|(item, _)| *item.id() == menu.id)
                     && let Some(app) = self.summary.as_ref().and_then(|summary| summary.app.as_ref())
                 {
                     if let Err(err) = self.layers.assign(app, *layer) {
@@ -281,8 +318,8 @@ fn make_icon() -> Result<Icon> {
     Ok(Icon::from_rgba(rgba, 16, 16)?)
 }
 
-pub fn run(config: Config, layers: Arc<Layers>, log_dir: PathBuf, text_tx: SyncSender<String>, texts: Receiver<String>) -> Result<()> {
-    let build = move |notify| Tray::new(config, log_dir, layers, text_tx, texts, notify);
+pub fn run(config: Config, layers: Arc<Layers>, hud: Arc<hud::Store>, log_dir: PathBuf, text_tx: SyncSender<String>, texts: Receiver<String>) -> Result<()> {
+    let build = move |notify| Tray::new(config, log_dir, layers, hud, text_tx, texts, notify);
     #[cfg(not(target_os = "linux"))]
     return event_loop::native(build);
     #[cfg(target_os = "linux")]

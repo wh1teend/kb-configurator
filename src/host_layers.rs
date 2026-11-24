@@ -24,6 +24,7 @@ pub fn dispatch(change: LayerChange, layer: u8, device: Option<&HidDevice>, trac
 pub const ACK_WAIT: Duration = Duration::from_millis(200);
 const GET: u8 = 0x08;
 const SET: u8 = 0x07;
+const EVENTS: u8 = 0x73;
 const INFO: u8 = 0x74;
 const NAME: u8 = 0x75;
 const HOST_LAYER: u8 = 0x77;
@@ -34,6 +35,7 @@ pub enum Command {
     Name { layer: u8, max_len: u8 },
     Get,
     Set(u8),
+    Events(bool),
 }
 
 impl Command {
@@ -45,6 +47,7 @@ impl Command {
             Self::Name { layer, .. } => packet[1..5].copy_from_slice(&[GET, 0, NAME, layer]),
             Self::Get => packet[1..4].copy_from_slice(&[GET, 0, HOST_LAYER]),
             Self::Set(layer) => packet[1..5].copy_from_slice(&[SET, 0, HOST_LAYER, layer]),
+            Self::Events(enabled) => packet[1..5].copy_from_slice(&[SET, 0, EVENTS, u8::from(enabled)]),
         }
         packet
     }
@@ -58,7 +61,7 @@ impl Command {
                 GET if report[3] >= 2 && report[4] >= 1 && (1..=report[4]).contains(&report[5]) => {
                     let limit = if report[3] >= 3 { 24 } else { 16 };
                     let name_max = report[6].min(limit);
-                    Some(Reply::Supported { max: report[4], visible: report[5], name_max })
+                    Some(Reply::Supported { max: report[4], visible: report[5], name_max, events: report[3] >= 4 })
                 }
                 GET | 0xFF => Some(Reply::Unsupported),
                 _ => None,
@@ -119,7 +122,7 @@ fn write_packet(device: &HidDevice, packet: &[u8]) -> HidResult<()> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
-    Supported { max: u8, visible: u8, name_max: u8 },
+    Supported { max: u8, visible: u8, name_max: u8, events: bool },
     Unsupported,
     Name(Option<String>),
     HostLayer(u8),
@@ -228,6 +231,8 @@ mod tests {
         assert_eq!(&Command::Get.packet()[..5], &[0, 8, 0, 0x77, 0]);
         assert_eq!(&Command::Set(3).packet()[..5], &[0, 7, 0, 0x77, 3]);
         assert_eq!(&Command::Set(NO_LAYER).packet()[..5], &[0, 7, 0, 0x77, 0xFF]);
+        assert_eq!(&Command::Events(true).packet()[..5], &[0, 7, 0, 0x73, 1]);
+        assert_eq!(&Command::Events(false).packet()[..5], &[0, 7, 0, 0x73, 0]);
         assert!(Command::Set(3).packet()[5..].iter().all(|&b| b == 0));
     }
 
@@ -237,7 +242,9 @@ mod tests {
         info[..7].copy_from_slice(&[8, 0, 0x74, 1, 8, 6, 16]);
         assert_eq!(Command::Info.reply(&info), Some(Reply::Unsupported));
         info[3] = 2;
-        assert_eq!(Command::Info.reply(&info), Some(Reply::Supported { max: 8, visible: 6, name_max: 16 }));
+        assert_eq!(Command::Info.reply(&info), Some(Reply::Supported { max: 8, visible: 6, name_max: 16, events: false }));
+        info[3] = 4;
+        assert_eq!(Command::Info.reply(&info), Some(Reply::Supported { max: 8, visible: 6, name_max: 16, events: true }));
         info[5] = 9;
         assert_eq!(Command::Info.reply(&info), Some(Reply::Unsupported));
         info[0] = 0xA7;
@@ -269,7 +276,7 @@ mod tests {
         for (version, advertised, limit) in [(2, 24, 16), (3, 20, 20), (3, 24, 24), (3, 255, 24)] {
             info[3] = version;
             info[6] = advertised;
-            let Some(Reply::Supported { max: 32, visible: 32, name_max }) = Command::Info.reply(&info) else {
+            let Some(Reply::Supported { max: 32, visible: 32, name_max, .. }) = Command::Info.reply(&info) else {
                 panic!("INFO should support layer metadata v{version}");
             };
             assert_eq!(name_max, limit);

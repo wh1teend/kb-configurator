@@ -20,6 +20,7 @@ use tracing::{debug, info, warn};
 use crate::{
     Event, api,
     host_layers::{self, Catalog, Command, LayerSync, Reply},
+    hud,
     layers::{self, Keyboard, LayerChange, Layers, NO_LAYER, Rule},
     report::{REPORT_SIZE, Reports},
 };
@@ -37,6 +38,7 @@ pub struct Config {
     pub allowed_origins: Vec<String>,
     pub app_layers: Vec<Rule>,
     pub app_rules_revision: u64,
+    pub hud: hud::Settings,
     #[cfg(target_os = "linux")]
     pub input_backend: crate::input::Backend,
 }
@@ -50,6 +52,7 @@ impl Default for Config {
             allowed_origins: api::default_origins(),
             app_layers: Vec::new(),
             app_rules_revision: 0,
+            hud: Default::default(),
             #[cfg(target_os = "linux")]
             input_backend: Default::default(),
         }
@@ -73,6 +76,7 @@ impl Config {
             .with_context(|| format!("parsing {}", path.display()))?;
         layers::validate(&mut config.app_layers)
             .with_context(|| format!("validating app_layers in {}", path.display()))?;
+        config.hud.validate().with_context(|| format!("validating hud in {}", path.display()))?;
         Ok(config)
     }
 
@@ -138,6 +142,7 @@ fn watch(
     let mut failed = HashSet::new();
     let mut latest_count = None;
     let mut scan_error = false;
+    let mut connection = 0u64;
     info!("Scanning for Text Slots keyboards every 2 seconds");
     while !stop.load(Relaxed) {
         let scanned = latest_count.is_none() || match api.refresh_devices() {
@@ -166,6 +171,7 @@ fn watch(
                 if readers.contains_key(device.path()) {
                     continue;
                 }
+                connection = connection.wrapping_add(1);
                 let new_reader = device
                     .open_device(&api)
                     .context("opening shared HID interface")
@@ -178,6 +184,7 @@ fn watch(
                             KeyboardRegistration {
                                 layers: Arc::clone(layers),
                                 path: device.path().to_owned(),
+                                connection,
                                 keyboard: Keyboard {
                                     vid: device.vendor_id(), pid: device.product_id(), name, host_layers: false,
                                 },
@@ -220,6 +227,7 @@ fn watch(
 struct KeyboardRegistration {
     layers: Arc<Layers>,
     path: CString,
+    connection: u64,
     keyboard: Keyboard,
 }
 
@@ -248,7 +256,9 @@ fn start_reader(
             let mut reports = Reports::default();
             let mut bytes = [0; REPORT_SIZE + 1];
             let mut full = false;
+            let mut event_source = None;
             let keyboard = app_layers.map(|registration| {
+                event_source = Some((registration.connection, hud::Keyboard(registration.keyboard.vid, registration.keyboard.pid)));
                 registration.layers.keyboard(registration.path.clone(), registration.keyboard);
                 ConnectedKeyboard { layers: registration.layers, path: registration.path }
             });
@@ -271,17 +281,26 @@ fn start_reader(
                 }
                 Ok(size)
             };
-            let mut catalog = match keyboard.as_ref() {
+            let (mut catalog, accepts_events) = match keyboard.as_ref() {
                 Some(_) => match Command::Info.exchange(&device, &mut read) {
-                    Ok(Some(Reply::Supported { visible, name_max, .. })) => Some(Catalog::new(visible, name_max)),
-                    Ok(_) => None,
+                    Ok(Some(Reply::Supported { visible, name_max, events, .. })) => (Some(Catalog::new(visible, name_max)), events),
+                    Ok(_) => (None, false),
                     Err(err) => {
                         debug!(%err, "could not probe keyboard for app layers");
-                        None
+                        (None, false)
                     }
                 },
-                None => None,
+                None => (None, false),
             };
+            let event_source = event_source.filter(|_| accepts_events);
+            let publish = |event| {
+                if let Some((connection, keyboard)) = event_source {
+                    notify(Event::HudLayer(hud::Notice { connection, keyboard, event, at: Instant::now() }));
+                }
+            };
+            if accepts_events && let Err(err) = Command::Events(true).write(&device) {
+                debug!(%err, "could not subscribe to layer events; retrying on next poll");
+            }
             let trace = std::env::var_os("TEXT_SLOTS_TRACE_LAYERS").is_some_and(|v| v == "1");
             let changes = keyboard.as_ref().zip(catalog.as_ref()).map(|(keyboard, catalog)| {
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -323,6 +342,11 @@ fn start_reader(
                     pending_get = None;
                 } else if catalog.is_some() && Instant::now() >= next_probe {
                     next_probe = Instant::now() + RESCAN;
+                    // Firmware disables reporting on suspend even if the HID handle survives.
+                    if accepts_events && let Err(err) = Command::Events(true).write(&device) {
+                        debug!(%err, "layer event subscription refresh failed");
+                        publish(None);
+                    }
                     // Don't wait for a GET reply: new foreground SETs keep their normal priority.
                     pending_get = match Command::Get.write(&device) {
                         Ok(()) => Some(Instant::now() + host_layers::ACK_WAIT),
@@ -346,6 +370,9 @@ fn start_reader(
                         break;
                     }
                 };
+                if accepts_events && let Some(event) = hud::LayerEvent::parse(&bytes[..size]) {
+                    publish(Some(event));
+                }
                 if let Some(catalog) = &mut catalog { catalog.record(&bytes[..size]); }
                 if let Some((layer, deadline)) = pending_set {
                     if let Some(reply) = Command::Set(layer).reply(&bytes[..size]) {
@@ -376,6 +403,12 @@ fn start_reader(
                 if size == 0 && let Some(changes) = &changes {
                     queued = changes.recv_timeout(Duration::from_millis(8)).ok();
                 }
+            }
+            if accepts_events {
+                if !failed && let Err(err) = Command::Events(false).write(&device) {
+                    debug!(%err, "could not unsubscribe from layer events");
+                }
+                publish(None);
             }
             if catalog.is_some() && !failed
                 && let Err(err) = Command::Set(NO_LAYER).write(&device)

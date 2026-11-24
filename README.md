@@ -52,9 +52,10 @@ The tray displays the connected keyboard count, foreground app and its matching 
 ```sh
 bastard-agent --headless  # type and switch app layers without a tray; run in a desktop session
 bastard-agent --print     # print slot text; no typing, HID writes, app tracking, API, or tray
+bastard-agent --hud-demo  # preview sample layers without a keyboard, typing, or an API server
 ```
 
-Diagnostics go to stderr in these modes as well as to rotating log files. `--print` is useful without a graphical session. Press Ctrl+C to stop either command. On Windows, run the release GUI-subsystem executable from a console with `Start-Process -Wait -NoNewWindow .\bastard-agent.exe -ArgumentList '--print'` in PowerShell, so it can attach to the existing console. Treat connected keyboards as trusted: any matching raw HID interface can send text to the focused application. Test in a text editor before using a new slot in a terminal or a form. Some applications or protected fields reject simulated input. The typing backend does not support NUL characters.
+Diagnostics go to stderr in these modes as well as to rotating log files. `--print` is useful without a graphical session. Press Ctrl+C to stop. On Windows, run the release GUI-subsystem executable from a console with `Start-Process -Wait -NoNewWindow .\bastard-agent.exe -ArgumentList '--print'` in PowerShell, so it can attach to the existing console. Treat connected keyboards as trusted: any matching raw HID interface can send text to the focused application. Test in a text editor before using a new slot in a terminal or a form. Some applications or protected fields reject simulated input. The typing backend does not support NUL characters.
 
 ## Configuration
 
@@ -102,14 +103,34 @@ On Linux the app tracker requires an X11 session and a window manager with EWMH 
 
 To measure the host-side dispatch path without a v2 keyboard, launch with `TEXT_SLOTS_TRACE_LAYERS=1` and switch between apps assigned different layers. The logs include `HOST_LAYER dispatch` entries with `source="notification"` and `write_call_us`. The entry marked `mock=true` is a simulated write, not USB latency. If a v2 keyboard is present, `mock=false` entries also report when its HID write returns.
 
+## Layer overlay
+
+Run the helper in the tray with layer metadata v4 firmware and connect the keyboard in the BastardKB Configurator once to send its layout. The configurator updates the saved layout when the keymap or layer names change. The overlay shows the top active non-default layer when you hold it for 150 ms by default, and immediately hides when you return to the default layer. It follows the display under the pointer, stays above normal windows, and does not take focus or block clicks. **Layer overlay** toggles it; **Layer overlay position** moves it. `--hud-demo` previews the overlay without a keyboard.
+
+The overlay is available on macOS, Windows and composited X11 sessions; it is not available on Wayland (including XWayland). The loopback layout API still works on Wayland and in `--headless`, but those modes do not display an overlay.
+
+Adjust the settings in the configurator or add a `[hud]` table to `config.toml` and restart the agent. Size is a scale from 0.5 to 2; opacity runs from 0.2 to 1. `delayMs` is 0–2000, and `excludedLayers` lists layer indexes (0–31) that should never display the overlay.
+
+```toml
+[hud]
+enabled = true
+position = "bottom" # "top" and "center" are also available
+size = 1.0
+opacity = 0.94
+delayMs = 150
+excludedLayers = []
+```
+
 ### Local API
 
 The helper only listens on loopback (`127.0.0.1:47613` by default) and rejects other Host headers. `GET /v1/status` returns the foreground app, pause state, connected keyboards with their `hostLayers` flag, `appsRefreshedAt`, and `rulesRevision`. `GET /v1/apps` returns the cached `{ "apps": [...], "refreshedAt": "UTC RFC 3339 timestamp" }` snapshot. `appsRefreshedAt` matches the snapshot timestamp. Send a bodyless `POST /v1/apps/refresh` for a new snapshot.
 
 `GET /v1/rules` returns `{ "revision": 0, "rules": [] }` with `ETag: "0"` (example). `PUT /v1/rules` accepts a JSON array of `{ "app": "id", "name": "Label", "layer": 3 }` and requires `If-Match` set to that quoted ETag. Use `[]` to clear all rules. A stale revision returns HTTP 409 with the current envelope and ETag, without saving. API and tray writes share one persistent revision in `config.toml`. The limit is 4096 rules and 16 MiB per request.
 
+`GET /v1/hud` returns `{ "settings": {…}, "layouts": [{ "vid": 43256, "pid": 1, "name": "Keyboard" }] }`. `PUT /v1/hud/settings` accepts any subset of the `[hud]` settings as JSON, persists them, and returns the updated settings object. `PUT /v1/hud/layout` accepts `{ vid, pid, name, keys: [{ id, x, y, w, h, r, rx, ry }], layers: [{ index, name, color, legends: { [keyId]: { label, sub? } } }] }` and returns HTTP 204. Geometry is in key units; rotation is in degrees around `(rx, ry)`. Layout files are stored as `hud-layouts/<vid>-<pid>.json` in the config directory, with VID and PID in hexadecimal. The request limit is 2 MiB. These routes use the same Host and Origin checks as the app-layer API.
+
 The default web origins are `http://localhost:3017` and `http://127.0.0.1:3017`. To trust another exact HTTPS origin or an HTTP origin on `localhost` or `127.0.0.1`, open the tray menu and choose **Allow a new site…**. Return to the configurator within two minutes. Only the first eligible unknown origin can open an **Allow** / **Deny** dialog; the window closes after the decision. Click **Allow** only if the dialog shows the exact site you intended. **Allow** persists the origin to `allowed_origins`; **Deny** is remembered for this helper run. You can cancel a waiting window from the tray or revoke an origin using **Trusted sites**. In `--headless` mode, edit `allowed_origins` and restart the helper instead.
 
 Unknown eligible sites receive a readable HTTP 403 with `error: "origin_not_allowed"` and `pairing: true` only while their dialog awaits a decision. Otherwise `pairing` is `false`. A valid CORS/private-network preflight can claim an explicitly opened window, but it returns no data and grants no permission. Ineligible origins cannot claim a window. Local commands such as `curl` may call the API without an `Origin`.
 
-VIA and Argos may take an unsolicited Text Slots report as a command reply if you press a slot key during a request. Avoid slot presses while those apps are reading or saving settings. The BastardKB Configurator recognizes and routes these reports separately.
+VIA and Argos may take an unsolicited Text Slots or layer-state report as a command reply. Avoid pressing slot keys or changing layers while those apps read or save settings. The BastardKB Configurator recognizes and routes these reports separately.

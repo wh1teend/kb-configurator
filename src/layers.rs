@@ -300,6 +300,25 @@ impl Layers {
         })
     }
 
+    pub fn save_hud(&self, settings: &crate::hud::Settings) -> Result<()> {
+        let _save = self.save_guard.lock().unwrap_or_else(|err| err.into_inner());
+        self.persist(|document| {
+            let mut table = Table::new();
+            table["enabled"] = value(settings.enabled);
+            table["position"] = value(match settings.position {
+                crate::hud::Position::Top => "top",
+                crate::hud::Position::Center => "center",
+                crate::hud::Position::Bottom => "bottom",
+            });
+            table["size"] = value(f64::from(settings.size));
+            table["opacity"] = value(f64::from(settings.opacity));
+            table["delayMs"] = value(i64::from(settings.delay_ms));
+            let excluded = settings.excluded_layers.iter().copied().map(i64::from).collect::<Array>();
+            table["excludedLayers"] = value(excluded);
+            document["hud"] = Item::Table(table);
+        })
+    }
+
     fn save_rules(&self, current: u64, rules: Vec<Rule>) -> Result<Arc<RulesSnapshot>> {
         let revision = current.checked_add(1).and_then(|n| i64::try_from(n).ok())
             .context("rule revision exhausted")?;

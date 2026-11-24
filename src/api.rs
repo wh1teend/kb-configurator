@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     net::{Ipv4Addr, TcpListener},
     sync::Arc,
     thread::{self, JoinHandle},
@@ -8,7 +9,7 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use axum::{
     Router,
-    body::to_bytes,
+    body::{Bytes, to_bytes},
     extract::{Request, State},
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
@@ -18,7 +19,7 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tracing::{info, warn};
 
-use crate::{Event, Notify, layers::{self, Layers, Rule, RulesSnapshot}, sites::{self, Access, Sites}};
+use crate::{Event, Notify, hud, layers::{self, Layers, Rule, RulesSnapshot}, sites::{self, Access, Sites}};
 
 pub const DEFAULT_PORT: u16 = 47613;
 // 4096 rules fit even when both 255-byte strings use six-byte JSON escapes.
@@ -33,6 +34,7 @@ pub fn default_origins() -> Vec<String> {
 #[derive(Clone)]
 struct Api {
     layers: Arc<Layers>,
+    hud: Arc<hud::Store>,
     notify: Notify,
     sites: Arc<Sites>,
     hosts: [String; 2],
@@ -45,7 +47,7 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(port: u16, origins: Vec<String>, layers: Arc<Layers>, notify: Notify) -> Result<Self> {
+    pub fn start(port: u16, origins: Vec<String>, layers: Arc<Layers>, hud: Arc<hud::Store>, notify: Notify) -> Result<Self> {
         ensure!(port != 0, "api_port must be nonzero");
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
             .with_context(|| format!("binding helper API to 127.0.0.1:{port}"))?;
@@ -53,7 +55,7 @@ impl Server {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         let (stop, stopped) = oneshot::channel();
         let sites = Arc::new(Sites::new(origins, Arc::clone(&layers), Arc::clone(&notify))?);
-        let state = Api { layers, notify, sites: Arc::clone(&sites), hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")] };
+        let state = Api { layers, hud, notify, sites: Arc::clone(&sites), hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")] };
         let thread = thread::Builder::new().name("app-layer-api".into()).spawn(move || {
             runtime.block_on(async move {
                 let task = tokio::spawn(async move {
@@ -143,9 +145,10 @@ fn response_headers(response: &mut Response, origin: Option<HeaderValue>, prefli
 async fn route(state: &Api, request: Request, has_origin: bool) -> Response {
     let path = request.uri().path();
     let allowed_methods = match path {
-        "/v1/status" | "/v1/apps" => "GET",
+        "/v1/status" | "/v1/apps" | "/v1/hud" => "GET",
         "/v1/apps/refresh" => "POST",
         "/v1/rules" => "GET, PUT",
+        "/v1/hud/layout" | "/v1/hud/settings" => "PUT",
         _ => return failure(StatusCode::NOT_FOUND, "unknown API endpoint"),
     };
     match (request.method().as_str(), path) {
@@ -161,6 +164,9 @@ async fn route(state: &Api, request: Request, has_origin: bool) -> Response {
         }
         ("GET", "/v1/rules") => rules_response(StatusCode::OK, state.layers.rules()),
         ("PUT", "/v1/rules") => put(state, request).await,
+        ("GET", "/v1/hud") => serialized(state.hud.status_json()),
+        ("PUT", "/v1/hud/layout") => put_hud_layout(state, request).await,
+        ("PUT", "/v1/hud/settings") => put_hud_settings(state, request).await,
         ("OPTIONS", _) if has_origin => preflight(request.headers(), allowed_methods),
         _ => failure(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
     }
@@ -239,6 +245,55 @@ async fn put(state: &Api, request: Request) -> Response {
     }
 }
 
+async fn hud_body<T: serde::de::DeserializeOwned>(request: Request, max: usize) -> Result<(T, Bytes), (StatusCode, Cow<'static, str>)> {
+    if !is_json(request.headers()) {
+        return Err((StatusCode::UNSUPPORTED_MEDIA_TYPE, "Content-Type must be application/json".into()));
+    }
+    let bytes = match tokio::time::timeout(Duration::from_secs(3), to_bytes(request.into_body(), max)).await {
+        Ok(Ok(bytes)) => bytes,
+        Ok(Err(_)) => return Err((StatusCode::PAYLOAD_TOO_LARGE, "invalid or oversized HUD request body".into())),
+        Err(_) => return Err((StatusCode::REQUEST_TIMEOUT, "reading the body timed out".into())),
+    };
+    let value = serde_json::from_slice(&bytes).map_err(|err| (StatusCode::BAD_REQUEST, Cow::Owned(err.to_string())))?;
+    Ok((value, bytes))
+}
+
+async fn put_hud_layout(state: &Api, request: Request) -> Response {
+    let (value, bytes) = match hud_body::<hud::Layout>(request, hud::LAYOUT_MAX_BYTES).await {
+        Ok(parsed) => parsed,
+        Err((code, message)) => return failure(code, &message),
+    };
+    if let Err(err) = value.validate() { return failure(StatusCode::BAD_REQUEST, &err.to_string()); }
+    match state.hud.save(value, &bytes) {
+        Ok(()) => {
+            (state.notify)(Event::HudChanged);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        Err(err) => {
+            warn!(%err, "could not write HUD layout");
+            failure(StatusCode::INTERNAL_SERVER_ERROR, "could not save HUD layout; check the helper log")
+        }
+    }
+}
+
+async fn put_hud_settings(state: &Api, request: Request) -> Response {
+    let value = match hud_body::<hud::SettingsPatch>(request, 4096).await {
+        Ok((value, _)) => value,
+        Err((code, message)) => return failure(code, &message),
+    };
+    match state.hud.update(value) {
+        Ok(Ok(settings)) => {
+            (state.notify)(Event::HudChanged);
+            serialized(serde_json::to_vec(settings.as_ref()))
+        }
+        Ok(Err(err)) => failure(StatusCode::BAD_REQUEST, &err.to_string()),
+        Err(err) => {
+            warn!(%err, "could not write HUD settings");
+            failure(StatusCode::INTERNAL_SERVER_ERROR, "could not save HUD settings; check the helper log")
+        }
+    }
+}
+
 fn parse_revision(value: &str) -> Option<u64> {
     let digits = value.strip_prefix('"')?.strip_suffix('"')?;
     if !digits.bytes().all(|byte| byte.is_ascii_digit()) { return None; }
@@ -279,7 +334,8 @@ mod tests {
             if matches!(event, Event::AskSite(_)) { count.fetch_add(1, Ordering::Relaxed); }
         });
         let sites = Arc::new(Sites::new(default_origins(), Arc::clone(&layers), Arc::clone(&notify)).unwrap());
-        let state = Api { layers, notify, sites: Arc::clone(&sites), hosts: ["127.0.0.1:47613".into(), "localhost:47613".into()] };
+        let hud = Arc::new(hud::Store::open(dir.path().join("hud-layouts"), Default::default(), Arc::clone(&layers)));
+        let state = Api { layers, hud, notify, sites: Arc::clone(&sites), hosts: ["127.0.0.1:47613".into(), "localhost:47613".into()] };
         let call = |method: &'static str, origin: &'static str| request(State(state.clone()),
             Request::builder().method(method).uri("/v1/status")
                 .header(header::HOST, "127.0.0.1:47613").header(header::ORIGIN, origin)
@@ -306,6 +362,47 @@ mod tests {
             assert_eq!(body(call("GET", OTHER).await).await["pairing"], false);
             assert_eq!(asks.load(Ordering::Relaxed), 1);
             assert_eq!(call("GET", ORIGINS[0]).await.status(), StatusCode::OK);
+        });
+    }
+
+    #[test]
+    fn hud_routes_limit_access_and_persist_valid_layout_and_settings() {
+        use axum::body::Body;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let layouts_path = dir.path().join("hud-layouts");
+        let layers = Arc::new(Layers::new(path.clone(), Vec::new(), 0));
+        let notify: Notify = Arc::new(|_| {});
+        let sites = Arc::new(Sites::new(default_origins(), Arc::clone(&layers), Arc::clone(&notify)).unwrap());
+        let hud = Arc::new(hud::Store::open(layouts_path.clone(), Default::default(), Arc::clone(&layers)));
+        let state = Api { layers: Arc::clone(&layers), hud, notify, sites, hosts: ["127.0.0.1:47613".into(), "localhost:47613".into()] };
+        let call = |method: &'static str, path: &'static str, origin: &'static str, body: &'static str| {
+            request(State(state.clone()), Request::builder().method(method).uri(path)
+                .header(header::HOST, "127.0.0.1:47613").header(header::ORIGIN, origin)
+                .header(header::CONTENT_TYPE, "application/json").body(Body::from(body)).unwrap())
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        runtime.block_on(async {
+            let layout = r##"{"vid":43256,"pid":4,"name":"Split","keys":[{"id":"k0","x":0,"y":0,"w":1,"h":1}],"layers":[{"index":1,"name":"Nav","color":"#0ff","legends":{"k0":{"label":"↑"}}}]}"##;
+            assert_eq!(call("PUT", "/v1/hud/layout", "https://unpaired.example", layout).await.status(), StatusCode::FORBIDDEN);
+            assert!(!layouts_path.exists());
+            assert_eq!(call("PUT", "/v1/hud/layout", ORIGINS[0], "{}").await.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(call("PUT", "/v1/hud/layout", ORIGINS[0], layout).await.status(), StatusCode::NO_CONTENT);
+            assert!(layouts_path.join("a8f8-0004.json").is_file());
+            assert_eq!(call("PUT", "/v1/hud/settings", ORIGINS[0], r#"{"size":3}"#).await.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(call("PUT", "/v1/hud/settings", ORIGINS[0], r#"{"position":"top","delayMs":200,"excludedLayers":[3,3]}"#).await.status(), StatusCode::OK);
+            let response = call("GET", "/v1/hud", ORIGINS[0], "").await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let json = serde_json::from_slice::<serde_json::Value>(&to_bytes(response.into_body(), MAX_BODY).await.unwrap()).unwrap();
+            assert_eq!(json["settings"]["position"], "top");
+            assert_eq!(json["settings"]["delayMs"], 200);
+            assert_eq!(json["settings"]["excludedLayers"], json!([3]));
+            assert_eq!(json["layouts"], json!([{"vid": 43256, "pid": 4, "name": "Split"}]));
+            let settings = crate::devices::Config::read(&path).unwrap().hud;
+            let after_restart = hud::Store::open(layouts_path, settings, layers);
+            let persisted = serde_json::from_slice::<serde_json::Value>(&after_restart.status_json().unwrap()).unwrap();
+            assert_eq!(persisted, json);
         });
     }
 

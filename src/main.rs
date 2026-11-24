@@ -5,6 +5,7 @@ mod apps;
 mod devices;
 mod event_loop;
 mod host_layers;
+mod hud;
 mod input;
 mod layers;
 mod login;
@@ -33,10 +34,11 @@ use input::TextInput;
 use layers::Layers;
 const APP_NAME: &str = env!("CARGO_PKG_NAME");
 const LEGACY_NAME: &str = "text-slots-helper";
-const HELP: &str = concat!("Usage: ", env!("CARGO_PKG_NAME"), " [--headless | --print]\n\
+const HELP: &str = concat!("Usage: ", env!("CARGO_PKG_NAME"), " [--headless | --print | --hud-demo]\n\
     No arguments: run in the system tray and type received text.\n\
     --headless: type received text without a tray.\n\
-    --print: print received text to stdout without typing or starting a tray.");
+    --print: print received text to stdout without typing or starting a tray.\n\
+    --hud-demo: cycle a sample layer overlay without a keyboard or typing.");
 
 type Notify = Arc<dyn Fn(Event) + Send + Sync>;
 
@@ -48,6 +50,8 @@ enum Event {
     TrustChanged,
     RulesChanged,
     KeyboardLayersChanged,
+    HudLayer(hud::Notice),
+    HudChanged,
     RefreshApps(tokio::sync::oneshot::Sender<()>),
     Connected(usize),
     Menu(tray_icon::menu::MenuEvent),
@@ -59,6 +63,7 @@ enum Mode {
     Tray,
     Headless,
     Print,
+    HudDemo,
 }
 
 fn attach_console() {
@@ -81,6 +86,7 @@ fn main() -> ExitCode {
         (None, false) if first.is_none() => Mode::Tray,
         (Some("--headless"), false) => Mode::Headless,
         (Some("--print"), false) => Mode::Print,
+        (Some("--hud-demo"), false) => Mode::HudDemo,
         (Some("--help" | "-h"), false) => {
             println!("{HELP}");
             return ExitCode::SUCCESS;
@@ -207,16 +213,26 @@ fn run(mode: Mode) -> Result<()> {
     }
 
     let mut config = devices::Config::read(&config_path)?;
-    if mode != Mode::Print
+    if !matches!(mode, Mode::Print | Mode::HudDemo)
         && let Err(err) = login::migrate()
     {
         warn!(error = %format_args!("{err:#}"), "could not migrate Start at login");
     }
-    let layers = (mode != Mode::Print).then(|| {
-        Arc::new(layers::Layers::new(config_path, std::mem::take(&mut config.app_layers), config.app_rules_revision))
-    });
-    if let Some(layers) = &layers
-        && env::var_os("TEXT_SLOTS_TRACE_LAYERS").is_some_and(|v| v == "1")
+    if mode == Mode::Print {
+        let (text_tx, text_rx) = sync_channel(64);
+        return run_print(config, text_tx, text_rx);
+    }
+    let layout_path = config_path.with_file_name("hud-layouts");
+    let layers = Arc::new(layers::Layers::new(config_path, std::mem::take(&mut config.app_layers), config.app_rules_revision));
+    let hud = Arc::new(hud::Store::open(layout_path, std::mem::take(&mut config.hud), Arc::clone(&layers)));
+    if mode == Mode::HudDemo {
+        let build = move |_| Ok(hud::Demo::new(hud));
+        #[cfg(not(target_os = "linux"))]
+        return event_loop::native(build);
+        #[cfg(target_os = "linux")]
+        return event_loop::channel(build);
+    }
+    if env::var_os("TEXT_SLOTS_TRACE_LAYERS").is_some_and(|v| v == "1")
     {
         let (tx, rx) = channel::<layers::LayerChange>();
         std::thread::Builder::new().name("mock-layer-writer".into()).spawn(move || {
@@ -227,16 +243,16 @@ fn run(mode: Mode) -> Result<()> {
         layers.trace(tx);
     }
     let (text_tx, text_rx) = sync_channel(64);
-    match (mode, layers) {
-        (Mode::Tray, Some(layers)) => tray::run(config, layers, log_dir, text_tx, text_rx),
-        (Mode::Headless, Some(layers)) => {
-            let build = move |notify| Headless::new(config, layers, text_tx, text_rx, notify);
+    match mode {
+        Mode::Tray => tray::run(config, layers, hud, log_dir, text_tx, text_rx),
+        Mode::Headless => {
+            let build = move |notify| Headless::new(config, layers, hud, text_tx, text_rx, notify);
             #[cfg(target_os = "macos")]
             return event_loop::native(build);
             #[cfg(not(target_os = "macos"))]
             event_loop::channel(build)
         }
-        _ => run_print(config, text_tx, text_rx),
+        Mode::Print | Mode::HudDemo => unreachable!("handled before starting the helper"),
     }
 }
 
@@ -249,9 +265,9 @@ struct Headless {
 }
 
 impl Headless {
-    fn new(mut config: Config, layers: Arc<Layers>, text_tx: SyncSender<String>, texts: Receiver<String>, notify: Notify) -> Result<Self> {
+    fn new(mut config: Config, layers: Arc<Layers>, hud: Arc<hud::Store>, text_tx: SyncSender<String>, texts: Receiver<String>, notify: Notify) -> Result<Self> {
         let apps = apps::Watcher::new(Arc::clone(&layers), Arc::clone(&notify));
-        let api = api::Server::start(config.api_port, std::mem::take(&mut config.allowed_origins), Arc::clone(&layers), Arc::clone(&notify))?;
+        let api = api::Server::start(config.api_port, std::mem::take(&mut config.allowed_origins), Arc::clone(&layers), hud, Arc::clone(&notify))?;
         let input = TextInput::new(&config);
         let watch = Watch::start(config, Some(layers), text_tx, move |event| notify(event))?;
         Ok(Self { _api: api, _watch: watch, apps, input, texts })
