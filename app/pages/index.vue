@@ -118,8 +118,8 @@ async function run(action: () => Promise<void>, reopening = false) {
                 </Field>
                 <AppHalfHardwareControls v-model="hardware" :board="model" :disabled="opening" />
                 <FieldLabel for="example-argos">
-                  <Field orientation="horizontal" class="items-center" :data-disabled="opening || undefined">
-                    <FieldContent>
+                  <Field orientation="horizontal" class="items-center has-[>[data-slot=field-content]]:items-center" :data-disabled="opening || undefined">
+                    <FieldContent class="min-w-0">
                       <FieldTitle>{{ t('connect.argos') }}</FieldTitle>
                       <FieldDescription class="truncate">{{ t('connect.argosHint') }}</FieldDescription>
                     </FieldContent>
