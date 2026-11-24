@@ -446,14 +446,7 @@ function onDrop(event: DragEvent) {
 }
 .kb-legend svg { width: calc(var(--unit) * .28); height: calc(var(--unit) * .28); flex: none; }
 .kb-small { font-size: clamp(7px, calc(var(--unit) * .16), 10px); }
-.kb-secondary {
-  font-size: clamp(6px, calc(var(--unit) * .15), 9px);
-  color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  white-space: nowrap;
-}
 .kb-layer-label { color: var(--target-layer); }
-.kb-secondary { border-radius: 2px; }
 .kb-legends:has(> .kb-badge) { padding-bottom: 0; }
 .kb-shift {
   position: absolute;
