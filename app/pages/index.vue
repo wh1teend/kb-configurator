@@ -87,8 +87,8 @@ async function run(action: () => Promise<void>, reopening = false) {
             </AlertDescription>
           </Alert>
 
-          <div class="flex flex-wrap justify-center gap-2">
-            <Button type="button" :disabled="!webHidAvailable || opening" @click="run(connect)">
+          <div class="grid grid-cols-2 gap-2">
+            <Button type="button" class="col-span-2" :disabled="!webHidAvailable || opening" @click="run(connect)">
               {{ t('connect.connect') }}
             </Button>
             <Button type="button" variant="outline" :disabled="!webHidAvailable || opening" @click="run(reconnect, true)">
