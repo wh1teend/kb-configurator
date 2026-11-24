@@ -1,3 +1,4 @@
+import { computed, shallowReactive } from 'vue'
 import { describe, expect, it } from 'vitest'
 import { EditHistory } from './history'
 
@@ -26,6 +27,17 @@ describe('EditHistory', () => {
     expect(history.canRedo).toBe(false)
     expect(await history.replay('undo', noop)).toBe(3)
     expect(await history.replay('undo', noop)).toBe(1)
+  })
+
+  it('invalidates the reactive redo state when clearing at the start of history', async () => {
+    const history = shallowReactive(new EditHistory<number>())
+    const canRedo = computed(() => history.canRedo)
+    history.record(1)
+    await history.replay('undo', noop)
+    expect(canRedo.value).toBe(true)
+    history.clear()
+    expect(canRedo.value).toBe(false)
+    expect([...history.reachableSteps()]).toEqual([])
   })
 
   it('replays a whole batch as one step and retains the step when writing fails', async () => {

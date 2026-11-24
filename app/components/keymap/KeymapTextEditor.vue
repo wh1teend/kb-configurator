@@ -2,13 +2,15 @@
 import { BASTARD_AGENT_PATH } from '~/lib/bastardAgent'
 import { TextSlotsFull } from '~/lib/textSlotAllocation'
 
+type TextMode = 'assign' | 'edit' | 'split'
+
 const props = defineProps<{
   target: string
   slot?: number
   disabled: boolean
   triggerClass: string
   inspect: (slot: number) => Promise<number>
-  submit: (text: string, mode: 'assign' | 'edit' | 'split') => Promise<void>
+  submit: (text: string, mode: TextMode, clearHistory?: boolean) => Promise<void>
 }>()
 const { session } = useKeyboard()
 const { cache, load } = useTextSlots()
@@ -19,7 +21,7 @@ const setup = useTemplateRef<HTMLDetailsElement>('setup')
 const text = ref('')
 const problem = ref('')
 const references = ref(0)
-const full = shallowRef<TextSlotsFull>()
+const full = shallowRef<{ error: TextSlotsFull; mode: TextMode }>()
 const loading = ref(false)
 const saving = ref(false)
 const ready = ref(false)
@@ -87,16 +89,16 @@ function onBeforeToggle(event: ToggleEvent) {
   void prepare()
 }
 
-async function submitText(mode: 'assign' | 'edit' | 'split') {
+async function submitText(mode: TextMode, clearHistory = false) {
   if (!canSave.value) return
   problem.value = ''
   full.value = undefined
   saving.value = true
   try {
-    await props.submit(text.value, mode)
+    await props.submit(text.value, mode, clearHistory)
     closePopover()
   } catch (error) {
-    if (error instanceof TextSlotsFull) full.value = error
+    if (error instanceof TextSlotsFull) full.value = { error, mode }
     else problem.value = error instanceof Error ? error.message : String(error)
   } finally {
     saving.value = false
@@ -150,9 +152,15 @@ async function copyPath() {
         {{ problem }} <button v-if="!ready" type="button" class="link" @click="prepare">Retry</button>
       </p>
       <div v-if="full" class="space-y-1">
-        <p role="alert" class="font-semibold text-error">{{ full.message }}</p>
-        <ul class="max-h-24 list-disc space-y-1 overflow-y-auto pl-4 text-xs">
-          <li v-for="[index, locations] in full.usage" :key="index" class="wrap-anywhere">
+        <p role="alert" class="font-semibold text-error">{{ full.error.message }}</p>
+        <template v-if="full.error.heldByHistory">
+          <p class="text-xs text-base-content/75">Clear past keymap edits to free these slots. This removes both undo and redo steps.</p>
+          <button type="button" class="btn btn-sm btn-outline" :disabled="!canSave" @click="submitText(full.mode, true)">
+            Clear undo history and retry
+          </button>
+        </template>
+        <ul v-if="full.error.usage.size" class="max-h-24 list-disc space-y-1 overflow-y-auto pl-4 text-xs">
+          <li v-for="[index, locations] in full.error.usage" :key="index" class="wrap-anywhere">
             <code>TS_{{ index }}</code>: {{ locations.join('; ') }}
           </li>
         </ul>

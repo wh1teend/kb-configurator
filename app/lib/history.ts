@@ -1,11 +1,16 @@
 export class EditHistory<T> {
-  private readonly steps: T[] = []
+  private steps: T[] = []
   private cursor = 0
 
   constructor(private readonly limit = 200) {}
 
   get canUndo() { return this.cursor > 0 }
   get canRedo() { return this.cursor < this.steps.length }
+
+  /** Entries on both sides of the cursor are still reachable by replay. */
+  *reachableSteps(): IterableIterator<T> {
+    yield* this.steps
+  }
 
   record(step: T) {
     this.steps.splice(this.cursor, this.steps.length - this.cursor, step)
@@ -14,7 +19,7 @@ export class EditHistory<T> {
   }
 
   clear() {
-    this.steps.length = 0
+    this.steps = []
     this.cursor = 0
   }
 

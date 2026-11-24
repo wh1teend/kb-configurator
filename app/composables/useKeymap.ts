@@ -10,6 +10,7 @@ import type { ArgosComboDefinition, ArgosLed } from '~/lib/protocol/argos'
 import { HidUnsupportedError } from '~/lib/protocol/bytes'
 import { LAYER_NAME_MAX_BYTES } from '~/lib/protocol/layerMeta'
 import type { KeyboardSession } from '~/lib/protocol/session'
+import { textSlotsInHistory } from '~/lib/textSlotAllocation'
 
 export interface EncoderCodes {
   ccw: number
@@ -155,6 +156,14 @@ export function useKeymap() {
   })
   const canUndo = computed(() => history.value?.canUndo ?? false)
   const canRedo = computed(() => history.value?.canRedo ?? false)
+
+  function pinnedTextSlots() {
+    return textSlotsInHistory(history.value?.reachableSteps() ?? [])
+  }
+
+  function clearEditHistory() {
+    history.value?.clear()
+  }
 
   function ensureSession(): KeyboardSession {
     const s = session.value
@@ -530,6 +539,8 @@ export function useKeymap() {
     invalidate,
     canUndo,
     canRedo,
+    pinnedTextSlots,
+    clearEditHistory,
     assignWithHistory,
     copyWithHistory,
     replayEdit,

@@ -1,26 +1,61 @@
 import type { Layout } from './keyboards'
 import { layoutEncoderIndices } from './keyboards'
 import { textSlotIndex } from './legends'
+import type { LayerSnapshot } from './layerOps'
 import type { KeyboardSession } from './protocol/session'
 
 export type TextSlotUsage = ReadonlyMap<number, readonly string[]>
 
+type KeymapHistoryEntry =
+  | { before: number; after: number }
+  | { before: LayerSnapshot; after: LayerSnapshot }
+
+export function textSlotsInHistory(steps: Iterable<KeymapHistoryEntry>): ReadonlySet<number> {
+  const slots = new Set<number>()
+  function record(code: number) {
+    const slot = textSlotIndex(code)
+    if (slot !== undefined) slots.add(slot)
+  }
+  function recordSide(side: number | LayerSnapshot) {
+    if (typeof side === 'number') record(side)
+    else {
+      for (const code of side.keys) record(code)
+      for (const { ccw, cw } of side.encoders.values()) {
+        record(ccw)
+        record(cw)
+      }
+    }
+  }
+  for (const { before, after } of steps) {
+    recordSide(before)
+    recordSide(after)
+  }
+  return slots
+}
+
 export class TextSlotsFull extends Error {
-  constructor(count: number, readonly usage: TextSlotUsage) {
-    super(`All ${count} text slots are in use`)
+  constructor(count: number, readonly usage: TextSlotUsage, readonly heldByHistory: boolean) {
+    super(heldByHistory ? 'Undo or redo history is keeping text slots in use.' : `All ${count} text slots are in use`)
   }
 }
 
-export function allocateTextSlot(text: string, count: number, texts: ReadonlyMap<number, string>, usage: TextSlotUsage, splitFrom?: number): number {
+export function allocateTextSlot(
+  text: string, count: number, texts: ReadonlyMap<number, string>, usage: TextSlotUsage, splitFrom?: number, pinned?: ReadonlySet<number>,
+): number {
   let free: number | undefined
+  let heldByHistory = false
   for (let slot = 0; slot < count; slot++) {
     if (slot === splitFrom) continue
-    const referenced = Boolean(usage.get(slot)?.length)
-    if (texts.get(slot) === text && (splitFrom === undefined || !referenced)) return slot
-    if (free === undefined && !referenced) free = slot
+    const live = Boolean(usage.get(slot)?.length)
+    const inHistory = pinned?.has(slot)
+    const used = live || inHistory
+    // Reusing unchanged text for a new assignment cannot corrupt a history entry.
+    if (texts.get(slot) === text && (splitFrom === undefined || !used)) return slot
+    if (!live && inHistory) heldByHistory = true
+    if (free === undefined && !used) free = slot
   }
   if (free !== undefined) return free
-  throw new TextSlotsFull(count, usage)
+  throw new TextSlotsFull(count, usage, heldByHistory)
 }
 
 export async function readTextSlotUsage(

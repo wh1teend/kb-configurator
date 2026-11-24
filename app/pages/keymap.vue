@@ -8,11 +8,12 @@ import { decodeKeycode } from '~/lib/keycodes'
 import type { AddLayerPlan } from '~/lib/layerOps'
 import { textSlotIndex } from '~/lib/legends'
 import { TEXT_SLOT_KEYCODE_BASE } from '~/lib/protocol/textSlots'
-import { allocateTextSlot, readTextSlotUsage } from '~/lib/textSlotAllocation'
+import { allocateTextSlot, readTextSlotUsage, TextSlotsFull } from '~/lib/textSlotAllocation'
 
 const { session, layout, status, definition } = useKeyboard()
 const {
   layers, layerNames, assignWithHistory, copyWithHistory, replayEdit, canUndo, canRedo,
+  pinnedTextSlots, clearEditHistory,
   renameLayer, prepareAddLayer, prepareDeleteLayer, addLayer, deleteLayer,
 } = useKeymap()
 const { notify } = useNotify()
@@ -95,7 +96,7 @@ async function textSlotReferenceCount(slot: number) {
   return (await inspectTextSlots(board)).get(slot)?.length ?? 0
 }
 
-async function submitText(text: string, mode: 'assign' | 'edit' | 'split') {
+async function submitText(text: string, mode: 'assign' | 'edit' | 'split', clearHistory = false) {
   const board = session.value
   const id = selected.value
   const before = current.value
@@ -117,7 +118,16 @@ async function submitText(text: string, mode: 'assign' | 'edit' | 'split') {
     }
     const usage = await inspectTextSlots(board)
     if (!sameTarget()) throw new Error('The selected key changed.')
-    const slot = allocateTextSlot(text, state.info.slotCount, state.texts, usage, mode === 'split' ? previous : undefined)
+    const { slotCount } = state.info
+    const splitFrom = mode === 'split' ? previous : undefined
+    let slot: number
+    try {
+      slot = allocateTextSlot(text, slotCount, state.texts, usage, splitFrom, pinnedTextSlots())
+    } catch (error) {
+      if (!clearHistory || !(error instanceof TextSlotsFull) || !error.heldByHistory) throw error
+      slot = allocateTextSlot(text, slotCount, state.texts, usage, splitFrom)
+      clearEditHistory()
+    }
     if (state.texts.get(slot) !== text) await saveTextSlot(slot, text)
     if (!sameTarget()) throw new Error('The selected key changed.')
     const code = TEXT_SLOT_KEYCODE_BASE + slot
