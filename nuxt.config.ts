@@ -3,7 +3,7 @@ import tailwindcss from '@tailwindcss/vite'
 
 const messageNamespaces = [
   'common', 'shell', 'connect', 'keymap', 'picker', 'keycodes', 'combos', 'macros',
-  'settings', 'rgb', 'test', 'design', 'apps', 'actions',
+  'settings', 'rgb', 'test', 'design', 'apps', 'actions', 'firmware',
 ]
 const messages = (locale: string) => messageNamespaces.map(namespace => `${locale}/${namespace}.json`)
 
@@ -23,8 +23,8 @@ export default defineNuxtConfig({
     ],
     detectBrowserLanguage: { useCookie: true, cookieKey: 'charybdis_language', redirectOn: 'all' },
   },
-  // Emit entry points for legacy bookmarks on static hosts without SPA fallback.
-  nitro: { prerender: { routes: ['/combos', '/macros', '/key-actions'] } },
+  // Emit entry points for public tools and legacy bookmarks on static hosts without SPA fallback.
+  nitro: { prerender: { routes: ['/combos', '/macros', '/key-actions', '/firmware'] } },
   css: ['~/assets/css/main.css'],
   vite: {
     plugins: [tailwindcss()],

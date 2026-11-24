@@ -1,5 +1,5 @@
 import {
-  AppWindowIcon, CirclePlayIcon, KeyboardIcon, MouseIcon, PaletteIcon, PanelsTopLeftIcon, SettingsIcon,
+  AppWindowIcon, CirclePlayIcon, CpuIcon, KeyboardIcon, MouseIcon, PaletteIcon, PanelsTopLeftIcon, SettingsIcon,
 } from '@lucide/vue'
 
 export function useWorkbenchNavigation() {
@@ -16,6 +16,9 @@ export function useWorkbenchNavigation() {
       { id: 'test', to: '/test', label: t('shell.nav.test'), icon: CirclePlayIcon },
     ] },
     { id: 'computer', links: [{ id: 'apps', to: '/apps', label: t('shell.nav.apps'), icon: AppWindowIcon }] },
-    { id: 'tools', links: [{ id: 'design', to: '/design', label: t('shell.nav.design'), icon: PanelsTopLeftIcon }] },
+    { id: 'tools', links: [
+      { id: 'design', to: '/design', label: t('shell.nav.design'), icon: PanelsTopLeftIcon },
+      { id: 'firmware', to: '/firmware', label: t('firmware.title'), icon: CpuIcon },
+    ] },
   ] as const)
 }

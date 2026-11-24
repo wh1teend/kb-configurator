@@ -1,0 +1,18 @@
+import { createHash } from 'node:crypto'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+
+const source = new URL('../../ec11/', import.meta.url)
+const output = new URL('../public/firmware/', import.meta.url)
+const builds = [
+  { model: 'Charybdis Nano (3×5)', matrix: '3x5' },
+  { model: 'Charybdis Mini (3×6)', matrix: '3x6' },
+]
+const files = await Promise.all(builds.map(async ({ model, matrix }) => {
+  const file = `bastardkb_charybdis_${matrix}_splinktegrated_rev1_ec11.uf2`
+  const bytes = await readFile(new URL(file, source))
+  return { bytes, manifest: { file, model, label: `${model} · Splinktegrated rev1 · EC11`, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } }
+}))
+await mkdir(output, { recursive: true })
+await Promise.all(files.map(({ bytes, manifest }) => writeFile(new URL(manifest.file, output), bytes)))
+await writeFile(new URL('manifest.json', output), `${JSON.stringify(files.map(({ manifest }) => manifest), null, 2)}\n`)
+console.log(`Synced ${files.length} EC11 firmware builds`)

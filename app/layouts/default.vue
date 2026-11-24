@@ -18,7 +18,7 @@ const route = useRoute()
 const router = useRouter()
 const recovering = ref(false)
 const onConnectPage = computed(() => route.path === '/')
-const publicRoutes = new Set(['/', '/design', '/apps'])
+const publicRoutes = new Set(['/', '/design', '/apps', '/firmware'])
 const onPublicPage = computed(() => publicRoutes.has(route.path))
 const warningDismissedFor = shallowRef<NonNullable<typeof session.value>['transport']>()
 

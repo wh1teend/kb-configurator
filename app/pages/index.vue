@@ -97,6 +97,9 @@ async function run(action: () => Promise<void>, reopening = false) {
             <Button variant="outline" as-child>
               <NuxtLink to="/apps">{{ t('connect.apps') }}</NuxtLink>
             </Button>
+            <Button variant="outline" as-child class="min-[420px]:col-span-2">
+              <NuxtLink to="/firmware">{{ t('firmware.title') }}</NuxtLink>
+            </Button>
           </div>
           <Separator />
 
