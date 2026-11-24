@@ -1,3 +1,5 @@
+import type { AppLayerRule, RuleSnapshot } from '~/lib/appRules'
+
 const HELPER_URL = 'http://127.0.0.1:47613'
 const STATUS_INTERVAL = 2000
 const REQUEST_TIMEOUT = 3000
@@ -5,7 +7,6 @@ const REQUEST_TIMEOUT = 3000
 export interface HelperApp {
   id: string
   name: string
-  path?: string
 }
 
 interface HelperAppsSnapshot {
@@ -13,10 +14,33 @@ interface HelperAppsSnapshot {
   refreshedAt: string
 }
 
-export interface AppLayerRule {
-  app: string
-  name: string
-  layer: number
+type Permission = 'pairing' | 'needs-pairing'
+
+class HelperPermissionError extends Error {
+  constructor(readonly state: Permission) {
+    super('The helper has not granted this site access.')
+  }
+}
+
+export class HelperRuleConflict extends Error {
+  constructor(readonly snapshot: RuleSnapshot) {
+    super('Rules changed in the helper.')
+  }
+}
+
+function isAppLayerRule(rule: unknown): rule is AppLayerRule {
+  return typeof rule === 'object' && rule !== null && 'app' in rule && typeof rule.app === 'string'
+    && 'name' in rule && typeof rule.name === 'string' && 'layer' in rule && typeof rule.layer === 'number'
+    && Number.isInteger(rule.layer) && rule.layer >= 0 && rule.layer < 255
+}
+
+function ruleSnapshot(body: unknown): RuleSnapshot {
+  if (typeof body !== 'object' || body === null || !('revision' in body) || typeof body.revision !== 'number'
+    || !Number.isSafeInteger(body.revision) || body.revision < 0 || !('rules' in body)
+    || !Array.isArray(body.rules) || !body.rules.every(isAppLayerRule)) {
+    throw new Error('The helper returned invalid rules. Make sure it is up to date.')
+  }
+  return { revision: body.revision, rules: body.rules }
 }
 
 interface HelperStatus {
@@ -24,12 +48,14 @@ interface HelperStatus {
   paused: boolean
   foreground: HelperApp | null
   appsRefreshedAt: string
+  rulesRevision: number
   keyboards: { vid: number; pid: number; name: string; hostLayers: boolean }[]
 }
 
 export function useHelper() {
   const status = shallowRef<HelperStatus | null>(null)
   const checking = ref(true)
+  const permission = ref<Permission | null>(null)
   const statusError = ref('')
   const lifetime = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -46,8 +72,16 @@ export function useHelper() {
       ...options,
     })
     if (!response.ok) {
-      const body = await response.json().catch(() => null) as { error?: unknown } | null
-      throw new Error(typeof body?.error === 'string' ? body.error : `Helper returned HTTP ${response.status}.`)
+      const body: unknown = await response.json().catch(() => null)
+      const message = typeof body === 'object' && body !== null && 'error' in body ? body.error : undefined
+      if (response.status === 403 && message === 'origin_not_allowed') {
+        const state = typeof body === 'object' && body !== null && 'pairing' in body && body.pairing === true ? 'pairing' : 'needs-pairing'
+        throw new HelperPermissionError(state)
+      }
+      if (response.status === 409 && endpoint === 'rules' && options?.method === 'PUT') {
+        throw new HelperRuleConflict(ruleSnapshot(body))
+      }
+      throw new Error(typeof message === 'string' ? message : `Helper returned HTTP ${response.status}.`)
     }
     return await response.json() as T
   }
@@ -57,10 +91,13 @@ export function useHelper() {
     try {
       const result = await request<HelperStatus>('status')
       if (lifetime.signal.aborted) return
+      if (!Number.isSafeInteger(result?.rulesRevision) || result.rulesRevision < 0) throw new Error('Update the Text Slots Helper to edit app layer rules.')
+      permission.value = null
       status.value = result
       statusError.value = ''
     } catch (error) {
       if (lifetime.signal.aborted) return
+      permission.value = error instanceof HelperPermissionError ? error.state : null
       status.value = null
       statusError.value = error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError')
         ? '' : error instanceof Error ? error.message : String(error)
@@ -76,12 +113,12 @@ export function useHelper() {
   onBeforeUnmount(stop)
 
   return {
-    status: readonly(status), checking: readonly(checking), statusError: readonly(statusError),
+    status: readonly(status), checking: readonly(checking), statusError: readonly(statusError), permission: readonly(permission),
     getApps: () => request<HelperAppsSnapshot>('apps'),
     refreshApps: () => request<HelperAppsSnapshot>('apps/refresh', { method: 'POST' }),
-    getRules: () => request<AppLayerRule[]>('rules'),
-    putRules: (rules: readonly AppLayerRule[]) => request<AppLayerRule[]>('rules', {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(rules),
-    }),
+    getRules: async () => ruleSnapshot(await request('rules')),
+    putRules: async (revision: number, rules: readonly AppLayerRule[]) => ruleSnapshot(await request('rules', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json', 'If-Match': `"${revision}"` }, body: JSON.stringify(rules),
+    })),
   }
 }
