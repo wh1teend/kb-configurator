@@ -10,6 +10,7 @@ type SlotCache = {
 }
 
 const caches = shallowReactive(new WeakMap<KeyboardSession, SlotCache>())
+const pendingLoads = new WeakMap<SlotCache, Promise<void>>()
 
 export function useTextSlots() {
   const { session, status } = useKeyboard()
@@ -28,22 +29,32 @@ export function useTextSlots() {
     const current = session.value
     const state = cache.value
     const client = current?.textSlots
-    if (!state || !client || state.loading || status.value !== 'connected') return
+    if (!state || !client || status.value !== 'connected') return
+    const pending = pendingLoads.get(state)
+    if (pending) return pending
     if (state.info && state.texts.size === state.info.slotCount) return
-    state.loading = true
-    state.error = ''
-    try {
-      const info = state.info ?? await client.info()
-      if (session.value !== current) return
-      state.info = info
-      for (let slot = 0; slot < info.slotCount; slot++) {
-        if (session.value !== current || status.value !== 'connected') return
-        if (!state.texts.has(slot)) state.texts.set(slot, await client.read(slot))
+    const request = (async () => {
+      state.loading = true
+      state.error = ''
+      try {
+        const info = state.info ?? await client.info()
+        if (session.value !== current) return
+        state.info = info
+        for (let slot = 0; slot < info.slotCount; slot++) {
+          if (session.value !== current || status.value !== 'connected') return
+          if (!state.texts.has(slot)) state.texts.set(slot, await client.read(slot))
+        }
+      } catch (error) {
+        if (session.value === current) state.error = error instanceof Error ? error.message : String(error)
+      } finally {
+        state.loading = false
       }
-    } catch (error) {
-      if (session.value === current) state.error = error instanceof Error ? error.message : String(error)
+    })()
+    pendingLoads.set(state, request)
+    try {
+      await request
     } finally {
-      state.loading = false
+      pendingLoads.delete(state)
     }
   }
 

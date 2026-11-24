@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { HelperRuleConflict, type HelperApp } from '~/composables/useHelper'
 import { diffAppRules, mergeAppRules, type AppLayerRule, type RuleSnapshot } from '~/lib/appRules'
-
-const HELPER_PATH = '~/Documents/Keyboards/Firmwares/text-slots-helper'
+import { BASTARD_AGENT_PATH } from '~/lib/bastardAgent'
 
 const { session } = useKeyboard()
 const { layerNames } = useKeymap()
@@ -76,10 +75,10 @@ function errorMessage(error: unknown) {
 
 async function copyHelperPath() {
   try {
-    await navigator.clipboard.writeText(HELPER_PATH)
-    notify.success('Helper path copied.')
+    await navigator.clipboard.writeText(BASTARD_AGENT_PATH)
+    notify.success('bastard-agent path copied.')
   } catch {
-    notify.error('Could not copy the helper path.')
+    notify.error('Could not copy the bastard-agent path.')
   }
 }
 
@@ -210,12 +209,12 @@ async function saveRules(overwrite = false) {
       </NuxtLink>
       <h1 id="apps-heading" class="text-2xl font-semibold">Apps</h1>
       <p class="max-w-prose text-sm text-pretty text-base-content/75">
-        Choose a keyboard layer for each app. The helper turns it on while that app is in front and turns it off when you switch away.
+        Choose a keyboard layer for each app. bastard-agent turns it on while that app is in front and turns it off when you switch away.
       </p>
     </header>
 
     <div v-if="checking" class="alert bg-base-200" role="status">
-      <span class="loading loading-spinner loading-sm" aria-hidden="true" /> Checking for the Text Slots Helper…
+      <span class="loading loading-spinner loading-sm" aria-hidden="true" /> Checking for bastard-agent…
     </div>
     <div v-else-if="permission" class="space-y-2 rounded-box bg-base-200 p-4 sm:p-5" role="status">
       <h2 class="flex items-center gap-2 text-base font-semibold">
@@ -223,28 +222,27 @@ async function saveRules(overwrite = false) {
         {{ permission === 'pairing' ? 'Waiting for permission' : 'Site permission needed' }}
       </h2>
       <p v-if="permission === 'pairing'" class="max-w-prose text-sm">
-        Confirm access in the Text Slots Helper dialog on this computer. This page will connect automatically once you allow it.
+        Confirm access in the bastard-agent dialog on this computer. This page will connect automatically once you allow it.
       </p>
       <p v-else class="max-w-prose text-sm">
-        Open the Text Slots Helper menu and choose <strong>Allow a new site…</strong>, then come back here.
+        Open the bastard-agent menu and choose <strong>Allow a new site…</strong>, then come back here.
       </p>
     </div>
     <div v-else-if="!helper" class="space-y-2 rounded-box bg-base-200 p-4 sm:p-5" role="status">
       <h2 class="flex items-center gap-2 text-base font-semibold">
-        <Icon name="lucide:circle-help" class="size-5 shrink-0" aria-hidden="true" /> Text Slots Helper not reachable
+        <Icon name="lucide:circle-help" class="size-5 shrink-0" aria-hidden="true" /> bastard-agent not reachable
       </h2>
       <p v-if="statusError" class="text-sm text-error">{{ statusError }}</p>
       <p class="max-w-prose text-sm text-pretty">
-        Start the helper on this computer and keep it running. This page checks again automatically.
-        <NuxtLink v-if="session?.textSlots" to="/text-slots" class="link link-primary">Text slots setup</NuxtLink>
+        Start bastard-agent on this computer and keep it running. This page checks again automatically.
       </p>
-      <p v-if="!session?.textSlots" class="flex flex-wrap items-center gap-2 text-sm">
-        <code class="[overflow-wrap:anywhere]">{{ HELPER_PATH }}</code>
+      <p class="flex flex-wrap items-center gap-2 text-sm">
+        <code class="[overflow-wrap:anywhere]">{{ BASTARD_AGENT_PATH }}</code>
         <button type="button" class="btn btn-ghost btn-xs" @click="copyHelperPath">
           <Icon name="lucide:copy" class="size-3.5" aria-hidden="true" /> Copy path
         </button>
       </p>
-      <p v-if="!session?.textSlots" class="text-sm text-base-content/75">macOS: grant Accessibility on first run.</p>
+      <p class="text-sm text-base-content/75">macOS: grant Accessibility on first run.</p>
       <p class="text-sm text-base-content/75">If it is already running, check that its settings allow this configurator’s address.</p>
     </div>
 
@@ -252,7 +250,7 @@ async function saveRules(overwrite = false) {
       <div class="space-y-2 rounded-box bg-base-200 p-4 sm:p-5">
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h2 class="flex items-center gap-2 text-base font-semibold">
-            <Icon name="lucide:circle-check" class="size-5 text-success" aria-hidden="true" /> Helper connected
+            <Icon name="lucide:circle-check" class="size-5 text-success" aria-hidden="true" /> bastard-agent connected
           </h2>
           <span class="badge badge-ghost badge-sm text-base-content/70">v{{ helper.version }}</span>
           <span v-if="helper.paused" class="badge badge-warning badge-sm">Paused</span>
@@ -263,12 +261,12 @@ async function saveRules(overwrite = false) {
             <strong>{{ helper.foreground?.name || 'None detected' }}</strong>
             <span v-if="helper.foreground" class="ml-2 text-base-content/70">{{ helper.foreground.id }}</span>
           </dd>
-          <dt class="text-base-content/75">Helper keyboards</dt>
+          <dt class="text-base-content/75">Keyboards in bastard-agent</dt>
           <dd>{{ helper.keyboards.map(keyboard => keyboard.name).join(', ') || 'None detected' }}</dd>
         </dl>
-        <p v-if="helper.paused" class="text-sm text-warning">Resume the helper from its tray or menu-bar icon to apply app layers.</p>
+        <p v-if="helper.paused" class="text-sm text-warning">Resume bastard-agent from its tray or menu-bar icon to apply app layers.</p>
         <p v-if="!supportsLayers" class="text-sm text-warning" role="status">
-          {{ helper.keyboards.length ? 'The connected keyboards do not support app layers.' : 'The helper has not found a keyboard.' }}
+          {{ helper.keyboards.length ? 'The connected keyboards do not support app layers.' : 'bastard-agent has not found a keyboard.' }}
           Connect a keyboard with firmware that supports host layers (<code>layer_meta</code> v2 or later) to edit rules.
         </p>
       </div>
@@ -287,18 +285,18 @@ async function saveRules(overwrite = false) {
           <div class="space-y-1" role="status">
             <h3 class="flex items-center gap-2 font-semibold">
               <Icon name="lucide:triangle-alert" class="size-4 shrink-0 text-warning" aria-hidden="true" />
-              Rules changed in the helper
+              Rules changed in bastard-agent
             </h3>
             <p class="text-sm text-base-content/75">
               {{ conflict.differences.length
-                ? 'Keep your edits to the rules below, or discard them and load the helper’s rules. Other helper changes are kept either way.'
-                : 'The helper already has your edits.' }}
+                ? 'Keep your edits below, or discard them and load the bastard-agent rules. Other changes are kept either way.'
+                : 'bastard-agent already has your edits.' }}
             </p>
           </div>
           <div v-if="conflict.differences.length" class="max-h-52 overflow-auto">
             <table class="table table-xs">
               <caption class="sr-only">App layer rule differences</caption>
-              <thead><tr><th scope="col">App</th><th scope="col">Helper</th><th scope="col">Yours</th></tr></thead>
+              <thead><tr><th scope="col">App</th><th scope="col">bastard-agent</th><th scope="col">Yours</th></tr></thead>
               <tbody>
                 <tr v-for="rule in conflict.differences" :key="rule.app" :title="rule.app">
                   <th scope="row" class="[overflow-wrap:anywhere]">{{ rule.name }}</th>
@@ -310,7 +308,7 @@ async function saveRules(overwrite = false) {
           </div>
           <div class="flex flex-wrap gap-2">
             <button type="button" class="btn btn-warning btn-sm" :disabled="!canEdit || !dirty" @click="saveRules(true)">Keep mine (overwrite)</button>
-            <button type="button" class="btn btn-ghost btn-sm" :disabled="!canEdit" @click="useHelperRules">Use helper's</button>
+            <button type="button" class="btn btn-ghost btn-sm" :disabled="!canEdit" @click="useHelperRules">Use bastard-agent rules</button>
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-2">

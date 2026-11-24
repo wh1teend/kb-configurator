@@ -18,13 +18,13 @@ type Permission = 'pairing' | 'needs-pairing'
 
 class HelperPermissionError extends Error {
   constructor(readonly state: Permission) {
-    super('The helper has not granted this site access.')
+    super('bastard-agent has not granted this site access.')
   }
 }
 
 export class HelperRuleConflict extends Error {
   constructor(readonly snapshot: RuleSnapshot) {
-    super('Rules changed in the helper.')
+    super('Rules changed in bastard-agent.')
   }
 }
 
@@ -38,7 +38,7 @@ function ruleSnapshot(body: unknown): RuleSnapshot {
   if (typeof body !== 'object' || body === null || !('revision' in body) || typeof body.revision !== 'number'
     || !Number.isSafeInteger(body.revision) || body.revision < 0 || !('rules' in body)
     || !Array.isArray(body.rules) || !body.rules.every(isAppLayerRule)) {
-    throw new Error('The helper returned invalid rules. Make sure it is up to date.')
+    throw new Error('bastard-agent returned invalid rules. Make sure it is up to date.')
   }
   return { revision: body.revision, rules: body.rules }
 }
@@ -81,7 +81,7 @@ export function useHelper() {
       if (response.status === 409 && endpoint === 'rules' && options?.method === 'PUT') {
         throw new HelperRuleConflict(ruleSnapshot(body))
       }
-      throw new Error(typeof message === 'string' ? message : `Helper returned HTTP ${response.status}.`)
+      throw new Error(typeof message === 'string' ? message : `bastard-agent returned HTTP ${response.status}.`)
     }
     return await response.json() as T
   }
@@ -91,7 +91,7 @@ export function useHelper() {
     try {
       const result = await request<HelperStatus>('status')
       if (lifetime.signal.aborted) return
-      if (!Number.isSafeInteger(result?.rulesRevision) || result.rulesRevision < 0) throw new Error('Update the Text Slots Helper to edit app layer rules.')
+      if (!Number.isSafeInteger(result?.rulesRevision) || result.rulesRevision < 0) throw new Error('Update bastard-agent to edit app layer rules.')
       permission.value = null
       status.value = result
       statusError.value = ''

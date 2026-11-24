@@ -2,17 +2,22 @@
 import KbPicker from '~/components/kb/KbPicker.vue'
 import KeymapBoard from '~/components/keymap/KeymapBoard.vue'
 import KeymapKeyInfo from '~/components/keymap/KeymapKeyInfo.vue'
+import KeymapTextEditor from '~/components/keymap/KeymapTextEditor.vue'
 import SettingsTrackball from '~/components/settings/SettingsTrackball.vue'
 import { decodeKeycode } from '~/lib/keycodes'
 import type { AddLayerPlan } from '~/lib/layerOps'
+import { textSlotIndex } from '~/lib/legends'
+import { TEXT_SLOT_KEYCODE_BASE } from '~/lib/protocol/textSlots'
+import { allocateTextSlot, readTextSlotUsage } from '~/lib/textSlotAllocation'
 
-const { session, layout, status } = useKeyboard()
+const { session, layout, status, definition } = useKeyboard()
 const {
   layers, layerNames, assignWithHistory, copyWithHistory, replayEdit, canUndo, canRedo,
   renameLayer, prepareAddLayer, prepareDeleteLayer, addLayer, deleteLayer,
 } = useKeymap()
 const { notify } = useNotify()
 const { confirm } = useConfirm()
+const { cache: textSlots, load: loadTextSlots, save: saveTextSlot } = useTextSlots()
 const layer = ref(0)
 const selected = ref<string | null>(null)
 const copyTarget = ref<number>()
@@ -34,6 +39,7 @@ const current = computed(() => {
 })
 const currentCode = computed(() => current.value === undefined ? '' : decodeKeycode(current.value).text)
 const pickerDisabled = computed(() => locked.value || current.value === undefined)
+const editTarget = computed(() => `${layer.value}:${selected.value ?? ''}`)
 const copyTargets = computed(() => layerNames.value.flatMap((name, index) => index === layer.value ? [] : [{ name, index }]))
 
 watch(session, () => {
@@ -72,6 +78,50 @@ async function pick(code: number) {
     await assignWithHistory(layer.value, id, before, code)
   } catch (error) {
     reportError('Could not write the keycode', error)
+  } finally {
+    busy.value = false
+  }
+}
+
+function inspectTextSlots(board: NonNullable<typeof session.value>) {
+  const matrix = board.info.matrix ?? definition.value?.matrix
+  if (!matrix) throw new Error('The keyboard matrix size is unknown.')
+  return readTextSlotUsage(board, matrix, layout.value, layerNames.value, () => session.value === board && status.value === 'connected')
+}
+
+async function textSlotReferenceCount(slot: number) {
+  const board = session.value
+  if (!board) throw new Error('No keyboard connected.')
+  return (await inspectTextSlots(board)).get(slot)?.length ?? 0
+}
+
+async function submitText(text: string, mode: 'assign' | 'edit' | 'split') {
+  const board = session.value
+  const id = selected.value
+  const before = current.value
+  const targetLayer = layer.value
+  if (pickerDisabled.value || !board?.textSlots || !id || before === undefined) throw new Error('Select a key or encoder to edit.')
+  const previous = textSlotIndex(before)
+  if (previous === undefined && mode !== 'assign') throw new Error('This key no longer has a text slot.')
+  const sameTarget = () => session.value === board && status.value === 'connected' && layer.value === targetLayer && selected.value === id
+
+  busy.value = true
+  try {
+    await loadTextSlots()
+    const state = textSlots.value
+    if (!state?.info || state.texts.size !== state.info.slotCount) throw new Error(state?.error || 'Could not read the text slots.')
+    if (!sameTarget()) throw new Error('The selected key changed.')
+    if (mode === 'edit' && previous !== undefined) {
+      if (state.texts.get(previous) !== text) await saveTextSlot(previous, text)
+      return
+    }
+    const usage = await inspectTextSlots(board)
+    if (!sameTarget()) throw new Error('The selected key changed.')
+    const slot = allocateTextSlot(text, state.info.slotCount, state.texts, usage, mode === 'split' ? previous : undefined)
+    if (state.texts.get(slot) !== text) await saveTextSlot(slot, text)
+    if (!sameTarget()) throw new Error('The selected key changed.')
+    const code = TEXT_SLOT_KEYCODE_BASE + slot
+    if (code !== before) await assignWithHistory(targetLayer, id, before, code)
   } finally {
     busy.value = false
   }
@@ -241,7 +291,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
       @select="selected = $event" @blank="deselect" @rename="rename" @add="startAdd" @delete="removeLayer"
     >
       <template #inspector>
-        <KeymapKeyInfo v-if="selected && current !== undefined" :code="current" :slot="selected" :layer="layer" :disabled="pickerDisabled" @pick="pick" />
+        <KeymapKeyInfo v-if="selected && current !== undefined" :code="current" :slot="selected" :layer="layer" :disabled="pickerDisabled" @pick="pick">
+          <template #text="{ slot: textSlot }">
+            <KeymapTextEditor
+              :target="editTarget" :slot="textSlot" :disabled="pickerDisabled"
+              :inspect="textSlotReferenceCount" :submit="submitText"
+              trigger-class="btn btn-sm w-full bg-base-content/10 hover:bg-base-content/15"
+            />
+          </template>
+        </KeymapKeyInfo>
       </template>
     </KeymapBoard>
     <div class="flex flex-wrap items-center justify-between gap-2 px-2">
@@ -284,7 +342,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
     <KbPicker v-if="!pointerSelected"
       :layer-count="layerNames.length" :layer-names="layerNames" :current="current"
       :disabled="pickerDisabled" @pick="pick"
-    />
+    >
+      <template #text>
+        <KeymapTextEditor
+          :target="editTarget" :disabled="pickerDisabled"
+          :inspect="textSlotReferenceCount" :submit="submitText"
+          trigger-class="btn border-0 bg-base-content/10 px-3 font-medium shadow-none hover:bg-primary hover:text-primary-content"
+        />
+      </template>
+    </KbPicker>
     <dialog ref="addDialog" class="modal" aria-labelledby="add-layer-title" @cancel.prevent="cancelAdd">
       <div v-if="addPreview" class="modal-box">
         <h2 id="add-layer-title" class="text-lg font-bold text-balance">

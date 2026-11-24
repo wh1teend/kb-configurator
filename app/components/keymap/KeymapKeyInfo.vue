@@ -133,6 +133,7 @@ watch([session, status, tapDance, macro], async ([device, connection, danceIndex
       </div>
     </dl>
     <div class="grid" :class="tapDance === undefined ? 'gap-2' : 'gap-1'">
+      <slot v-if="textSlot !== undefined" name="text" :slot="textSlot" />
       <button v-if="removeMods !== undefined" type="button" class="btn btn-sm bg-base-content/10 hover:bg-base-content/15" :disabled="disabled" @click="emit('pick', removeMods)">Remove mods</button>
       <button type="button" class="btn btn-sm bg-base-content/10 hover:bg-base-content/15" :class="{ 'h-7': tapDance !== undefined }" :disabled="disabled || code === 1" @click="emit('pick', 1)">Make transparent</button>
       <button type="button" class="btn btn-sm bg-base-content/10 hover:bg-base-content/15 hover:text-error" :class="{ 'h-7': tapDance !== undefined }" :disabled="disabled || code === 0" @click="emit('pick', 0)">Delete key</button>
