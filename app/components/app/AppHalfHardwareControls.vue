@@ -72,8 +72,8 @@ function changeEncoder(side: Handedness, value: boolean | 'indeterminate') {
 
 <template>
   <div class="grid grid-cols-2 gap-3">
-    <FieldSet v-for="side in sides" :key="side" :disabled="disabled" class="min-w-0 gap-3">
-      <FieldLegend variant="label">{{ t(`shell.hardware.${side}`) }}</FieldLegend>
+    <FieldSet v-for="side in sides" :key="side" :disabled="disabled" class="min-w-0 gap-3 rounded-lg border px-3 pt-1 pb-3">
+      <FieldLegend variant="label" class="mb-0 px-1">{{ t(`shell.hardware.${side}`) }}</FieldLegend>
       <FieldGroup class="gap-2">
         <Field class="min-w-0 gap-1">
           <FieldLabel :for="`${id}-${side}-pointer`">{{ controlLabel }}</FieldLabel>
