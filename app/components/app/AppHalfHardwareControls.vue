@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { allowedPointers, type Handedness, type HardwareConfig, type KeyboardModel, type PointerKind } from '~/lib/keyboards'
-import { changeEncoderSide, encoderLocked } from '~/lib/connectedHardware'
+import { encoderSharesPointerSpot, halfOptions, type Handedness, type HardwareConfig, type KeyboardModel, type PointerKind } from '~/lib/keyboards'
+import { changeEncoderSide, encoderLocked, resolveHardware } from '~/lib/connectedHardware'
 import { Checkbox } from '~/components/ui/checkbox'
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '~/components/ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
@@ -8,35 +8,56 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 const { t } = useI18n()
 const id = useId()
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   board: KeyboardModel
   disabled?: boolean
   encoderCount?: number
   encoderDetected?: boolean
   requiredPointer?: { side: Handedness; kind?: Exclude<PointerKind, 'none'> }
-}>()
+}>(), { encoderDetected: undefined })
 const hardware = defineModel<HardwareConfig>({ required: true })
 const sides = ['left', 'right'] as const
-const pointerKeys: Record<PointerKind, string> = {
+type HalfOption = PointerKind | 'encoder'
+const optionKeys: Record<HalfOption, string> = {
   none: 'common.none',
   trackball: 'shell.hardware.trackball',
   cirque: 'shell.hardware.cirque',
   procyon: 'shell.hardware.procyon',
+  encoder: 'shell.hardware.encoder',
 }
-const pointers = computed(() => allowedPointers(props.board))
-const pointerOptions = computed(() => {
+const sharesSpot = computed(() => encoderSharesPointerSpot(props.board))
+const controlLabel = computed(() => t(sharesSpot.value ? 'shell.hardware.component' : 'shell.hardware.pointer'))
+const options = computed(() => halfOptions(props.board))
+const componentOptions = computed(() => {
   const required = props.requiredPointer
-  const detectedOptions = required?.kind ? [required.kind] : pointers.value.filter(kind => kind !== 'none')
+  const detectedOptions = required?.kind ? [required.kind] : options.value.filter(kind => kind !== 'none' && kind !== 'encoder')
   return {
-    left: required?.side === 'left' ? detectedOptions : pointers.value,
-    right: required?.side === 'right' ? detectedOptions : pointers.value,
+    left: required?.side === 'left' ? detectedOptions : options.value,
+    right: required?.side === 'right' ? detectedOptions : options.value,
   }
 })
 
-function changePointer(side: Handedness, pointer: unknown) {
-  if (pointerOptions.value[side].includes(pointer as PointerKind)) {
-    hardware.value = { ...hardware.value, [side]: { ...hardware.value[side], pointer: pointer as PointerKind } }
-  }
+function selected(side: Handedness): HalfOption {
+  const half = hardware.value[side]
+  return sharesSpot.value && half.pointer === 'none' && half.encoder ? 'encoder' : half.pointer
+}
+
+function optionLocked(side: Handedness, option: HalfOption) {
+  if (option === 'encoder' && props.encoderDetected === false) return true
+  return sharesSpot.value && (option === 'encoder' || hardware.value[side].encoder)
+    && option !== selected(side) && locked(side)
+}
+
+function changeComponent(side: Handedness, value: unknown) {
+  const option = value as HalfOption
+  if (props.disabled || !componentOptions.value[side].includes(option) || optionLocked(side, option)) return
+  const config = hardware.value
+  const next = sharesSpot.value ? changeEncoderSide(config, side, option === 'encoder', props.encoderCount, props.encoderDetected) : config
+  const updated: HardwareConfig = { ...next, [side]: { ...next[side], pointer: option === 'encoder' ? 'none' : option } }
+  // A freed spot may now be needed for an encoder the firmware already detected.
+  hardware.value = sharesSpot.value && props.encoderDetected !== undefined
+    ? resolveHardware(props.board, { encoderCount: props.encoderCount, encoders: props.encoderDetected, pointer: props.requiredPointer }, updated)
+    : updated
 }
 
 function locked(side: Handedness) {
@@ -55,29 +76,31 @@ function changeEncoder(side: Handedness, value: boolean | 'indeterminate') {
       <FieldLegend variant="label">{{ t(`shell.hardware.${side}`) }}</FieldLegend>
       <FieldGroup class="gap-2">
         <Field class="min-w-0 gap-1">
-          <FieldLabel :for="`${id}-${side}-pointer`">{{ t('shell.hardware.pointer') }}</FieldLabel>
+          <FieldLabel :for="`${id}-${side}-pointer`">{{ controlLabel }}</FieldLabel>
           <Select
-            :model-value="hardware[side].pointer"
+            :model-value="selected(side)"
             :disabled="disabled || (requiredPointer?.side === side && !!requiredPointer.kind)"
-            @update:model-value="changePointer(side, $event)"
+            @update:model-value="changeComponent(side, $event)"
           >
             <SelectTrigger
               :id="`${id}-${side}-pointer`"
               size="sm"
               class="w-full min-w-0"
               :title="requiredPointer?.side === side ? t('shell.hardware.detected') : undefined"
-              :aria-label="t('shell.hardware.controlLabel', { control: t('shell.hardware.pointer'), half: t(`shell.hardware.${side}`) })"
+              :aria-label="t('shell.hardware.controlLabel', { control: controlLabel, half: t(`shell.hardware.${side}`) })"
             >
-              <SelectValue>{{ t(pointerKeys[hardware[side].pointer]) }}</SelectValue>
+              <SelectValue>{{ t(optionKeys[selected(side)]) }}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                <SelectItem v-for="kind in pointerOptions[side]" :key="kind" :value="kind">{{ t(pointerKeys[kind]) }}</SelectItem>
+                <SelectItem v-for="option in componentOptions[side]" :key="option" :value="option" :disabled="optionLocked(side, option)">
+                  {{ t(optionKeys[option]) }}
+                </SelectItem>
               </SelectGroup>
             </SelectContent>
           </Select>
         </Field>
-        <Field orientation="horizontal" class="gap-2" :data-disabled="disabled || locked(side)">
+        <Field v-if="!sharesSpot" orientation="horizontal" class="gap-2" :data-disabled="disabled || locked(side)">
           <Checkbox
             :id="`${id}-${side}-encoder`"
             :aria-label="t('shell.hardware.controlLabel', { control: t('shell.hardware.encoder'), half: t(`shell.hardware.${side}`) })"

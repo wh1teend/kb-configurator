@@ -410,6 +410,34 @@ describe('keyboard configuration backup', () => {
     }
   })
 
+  it.each([
+    ['L-cirque+enc/R-none+enc', 'L-cirque/R-none+enc', [0, 1], 1],
+    ['L-cirque+enc/R-none+enc', 'L-cirque/R-none+enc', [0], 0],
+    ['L-none+enc/R-trackball+enc', 'L-none+enc/R-trackball', [0, 1], 0],
+  ] as const)('migrates Charybdis backup %s to %s (saved indices %j)', async (oldKey, newKey, indices, sourceIndex) => {
+    const model = 'charybdis-3x6'
+    const active = `${model}:${newKey}`
+    const hardware = parseHardwareKey(active)!.hardware
+    const session = await openSession(createSimulatedDevice({ model, hardware }))
+    try {
+      const layout = parseLayout(buildDefinition(model, hardware))
+      const data = JSON.parse(await exportConfig(session, layout, 'builtin', active))
+      data.hardwareKey = `${model}:${oldKey}`
+      data.layers[0][0] = 0x002a
+      data.encoderIndices = indices
+      const bindings = [{ ccw: 0x002b, cw: 0x002c }, { ccw: 0x002d, cw: 0x002e }]
+      data.encoders = data.layers.map(() => indices.map(index => bindings[index]))
+      const summary = await importConfig(session, layout, JSON.stringify(data), undefined, active)
+      expect(summary.written).toEqual(expect.arrayContaining(['Keymap', 'Encoders']))
+      expect(summary.skipped).toContain('Encoders sharing a pointing-device mount')
+      expect(await session.via.getKeycode(0, 0, 0)).toBe(0x002a)
+      expect(await session.via.getEncoder(0, 0, false)).toBe(data.encoders[0][sourceIndex].ccw)
+      expect(await session.via.getEncoder(0, 0, true)).toBe(data.encoders[0][sourceIndex].cw)
+    } finally {
+      await session.close()
+    }
+  })
+
   it('round-trips v7 capacities, and preflights atomic heap replacements before any writes', async () => {
     const source = await openSession(createSimulatedDevice({ productId: 0x1834, expanded: true }))
     const device = createSimulatedDevice({ productId: 0x1834, expanded: true, textSlotHeapSize: 1024 })

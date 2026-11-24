@@ -1,6 +1,6 @@
 # Configurator UI
 
-Use the checked-in shadcn-vue components under `app/components/ui` and Lucide Vue icons (`@lucide/vue`, the current shadcn-vue Lucide package). The app is dark-only and bundles Onest Variable for both Latin and Cyrillic text. The daisyUI theme on legacy pages is temporary; don't use it for new UI.
+Use the checked-in shadcn-vue components under `app/components/ui` and Lucide Vue icons (`@lucide/vue`). The configurator uses Tailwind CSS with a fixed dark theme and bundles Onest Variable for both Latin and Cyrillic text.
 
 ## Components
 
@@ -15,6 +15,6 @@ To add a component, check [shadcn-vue's component docs](https://www.shadcn-vue.c
 
 ## Messages
 
-Use `const { t } = useI18n()` with keys such as `t('keymap.chooseLayer')`. Add the same key under `keymap` in both `i18n/locales/en/keymap.json` and `i18n/locales/ru/keymap.json`. Use your page's namespace, `shell` for navigation and device status, and `common` only for shared controls. The module merges these files when it loads a locale. Don't hard-code user-facing English in labels, warnings, tooltips or toast calls; pass interpolation parameters for dynamic data and use `<i18n-t>` with a named slot for links inside sentences. Product names and physical key legends aren't translated.
+Use `const { t } = useI18n()` with keys such as `t('keymap.chooseLayer')`. Add the same key under `keymap` in both `i18n/locales/en/keymap.json` and `i18n/locales/ru/keymap.json`. Use your page's namespace, `shell` for navigation and device status, and `common` only for shared controls. The module merges these files when it loads a locale. Don't hard-code user-facing English in labels, warnings, tooltips or toast calls; pass interpolation parameters for dynamic data and use `<i18n-t scope="global">` with a named slot for links inside sentences. Product names and physical key legends aren't translated.
 
 For a plural use `t('namespace.count', count)` with two English forms (`{count} key | {count} keys`) and three Russian forms in one/few/many order (`{count} клавиша | {count} клавиши | {count} клавиш`). A Russian message with a special zero form puts it first, before one/few/many. Switch language with `setLocale`, not by mutating `locale`, so the locale files are loaded and the preference cookie is updated. Routes stay the same in both languages.

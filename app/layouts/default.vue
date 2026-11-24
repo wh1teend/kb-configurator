@@ -72,7 +72,7 @@ async function reconnectKeyboard() {
           <AlertTitle>{{ t('shell.firmwareWarning.title') }}</AlertTitle>
           <AlertDescription>
             <p>{{ t('shell.firmwareWarning.description') }}</p>
-            <i18n-t keypath="shell.firmwareWarning.guidance" tag="p">
+            <i18n-t keypath="shell.firmwareWarning.guidance" tag="p" scope="global">
               <template #path><code>Firmwares/ec11/</code></template>
             </i18n-t>
             <Button type="button" variant="outline" size="sm" @click="warningDismissedFor = session.transport">

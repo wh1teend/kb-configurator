@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { ChevronDownIcon, KeyboardIcon } from '@lucide/vue'
+import { ChevronDownIcon, KeyboardIcon, TriangleAlertIcon } from '@lucide/vue'
+import { Alert, AlertDescription } from '~/components/ui/alert'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '~/components/ui/popover'
 import { Separator } from '~/components/ui/separator'
 import AppHalfHardwareControls from './AppHalfHardwareControls.vue'
-import { hardwareKey, type HardwareConfig } from '~/lib/keyboards'
+import { encoderSharesPointerSpot, hardwareKey, type HardwareConfig } from '~/lib/keyboards'
 import { cn } from '~/lib/utils'
 
 defineProps<{ collapsed: boolean }>()
@@ -28,6 +29,12 @@ const draft = shallowRef<HardwareConfig>()
 watch(hardware, (value) => { draft.value = value }, { immediate: true })
 const changed = computed(() => model.value && hardware.value && draft.value
   && hardwareKey(model.value, hardware.value) !== hardwareKey(model.value, draft.value))
+const encoderConflict = computed(() => {
+  const info = session.value?.info
+  const config = draft.value
+  return !!(model.value && encoderSharesPointerSpot(model.value) && info?.encoders && config
+    && Number(config.left.encoder) + Number(config.right.encoder) < (info.encoderCount ?? 1))
+})
 
 function applyHardware() {
   if (draft.value) setHardware(draft.value)
@@ -90,7 +97,11 @@ function applyHardware() {
             :encoder-detected="session.info.encoders"
             :required-pointer="requiredPointer"
           />
-          <p v-if="!demo && session.info.encoders && session.info.encoderCount === undefined" class="text-xs text-muted-foreground">
+          <Alert v-if="!demo && encoderConflict">
+            <TriangleAlertIcon aria-hidden="true" />
+            <AlertDescription>{{ t('shell.info.encoderConflict') }}</AlertDescription>
+          </Alert>
+          <p v-else-if="!demo && session.info.encoders && session.info.encoderCount === undefined" class="text-xs text-muted-foreground">
             {{ t('shell.info.unknownEncoder') }}
           </p>
           <p v-else-if="!demo && session.info.encoderCount === 1" class="text-xs text-muted-foreground">

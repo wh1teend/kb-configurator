@@ -58,6 +58,7 @@
       "hardware": "Hardware",
       "unknownEncoder": "The firmware reports encoders, but not how many. Select the halves that have one.",
       "singleEncoder": "The firmware reports one encoder. Select the half where it is installed.",
+      "encoderConflict": "The detected encoders do not fit alongside the configured pointing devices. Each Charybdis half can hold one or the other.",
       "confirmTouchpad": "Per-key RGB needs a confirmed Cirque or Procyon touchpad. Select the installed hardware and apply.",
       "customLayout": "Your custom definition still controls the key layout.",
       "apply": "Apply hardware"
@@ -66,6 +67,7 @@
       "left": "Left half",
       "right": "Right half",
       "pointer": "Pointing device",
+      "component": "Hardware",
       "trackball": "Trackball",
       "cirque": "Cirque touchpad",
       "procyon": "Procyon touchpad",

@@ -12,7 +12,7 @@ export default defineNuxtConfig({
   devtools: { enabled: true },
   // WebHID only exists in the browser; the app is a static SPA.
   ssr: false,
-  modules: ['@nuxt/icon', 'shadcn-nuxt', '@nuxtjs/i18n'],
+  modules: ['shadcn-nuxt', '@nuxtjs/i18n'],
   shadcn: { prefix: '', componentDir: '@/components/ui' },
   i18n: {
     strategy: 'no_prefix',
@@ -26,10 +26,6 @@ export default defineNuxtConfig({
   css: ['~/assets/css/main.css'],
   vite: {
     plugins: [tailwindcss()],
-  },
-  icon: {
-    // Bundle the icons the app uses so it works offline (no Iconify API calls).
-    clientBundle: { scan: true },
   },
   app: {
     head: { htmlAttrs: { class: 'dark' } },

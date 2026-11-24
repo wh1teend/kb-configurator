@@ -5,7 +5,7 @@ import { createSimulatedDevice, type SimulatedDevice } from '~/lib/sim/device'
 import { definitionKey } from '~/lib/customDefinitions'
 import { pointingConstraint, resolveHardware } from '~/lib/connectedHardware'
 import {
-  MODELS, allowedPointers, buildDefinition, hardwareKey, parseHardwareKey, parseLayout,
+  MODELS, allowedPointers, buildDefinition, hardwareKey, normalizeHardware, parseHardwareKey, parseLayout,
   type Handedness, type HardwareConfig, type KeyboardDefinition, type KeyboardModel, type Layout, type ModelId, type PointerKind,
 } from '~/lib/keyboards'
 
@@ -71,9 +71,9 @@ function savedHardware(dev: HidDeviceLike, id: ModelId) {
   } catch { /* Use the stock hardware if storage is unavailable. */ }
 }
 
-function withDetectedHardware(s: KeyboardSession, base: HardwareConfig, saved?: HardwareConfig): HardwareConfig {
+function withDetectedHardware(s: KeyboardSession, board: KeyboardModel, saved?: HardwareConfig): HardwareConfig {
   const { encoderCount, encoders } = s.info
-  return resolveHardware(base, { encoderCount, encoders, pointer: detectedPointer(s) }, saved)
+  return resolveHardware(board, { encoderCount, encoders, pointer: detectedPointer(s) }, saved)
 }
 
 function setHardware(config: HardwareConfig) {
@@ -82,18 +82,18 @@ function setHardware(config: HardwareConfig) {
   const board = model.value
   if (!s || !dev || !board || demo.value || status.value !== 'connected') return
   if (sides.some(side => !allowedPointers(board).includes(config[side].pointer))) return
-  const detected = withDetectedHardware(s, board.stock, config)
+  const detected = withDetectedHardware(s, board, config)
   const key = hardwareKey(board, config)
   if (hardwareKey(board, detected) !== key) return
   if (key !== activeHardwareKey.value || hardwareNeedsConfirmation.value) {
     const next = { ...s, info: { ...s.info } }
-    applySelectedProfile(next, config)
+    applySelectedProfile(next, detected)
     if (definitionSource.value === 'builtin') {
-      const def = buildDefinition(board, config)
+      const def = buildDefinition(board, detected)
       layout.value = parseLayout(def)
       definition.value = def
     }
-    hardware.value = config
+    hardware.value = detected
     // Consumers discard keymaps and selections projected through the old layout.
     session.value = next
   }
@@ -113,7 +113,7 @@ async function attach(dev: HidDeviceLike, custom?: KeyboardDefinition, demoHardw
     }
     const s = opened = await openSession(dev)
     const saved = board && !demoHardware ? savedHardware(dev, board.id) : undefined
-    const config = demoHardware ?? (board && withDetectedHardware(s, board.stock, saved))
+    const config = demoHardware ?? (board && withDetectedHardware(s, board, saved))
     const def = custom ?? (board && config && buildDefinition(board, config))
     if (!def) {
       needsCustomDefinition.value = true
@@ -222,7 +222,8 @@ export function useKeyboard() {
     },
     /** Offline mode against the in-memory firmware simulator. */
     async connectDemo(model: ModelId, hardware: HardwareConfig, options: { argos?: boolean } = {}) {
-      await attachDevice(createSimulatedDevice({ model, hardware, argos: options.argos ?? true }), hardware)
+      const config = normalizeHardware(model, hardware)
+      await attachDevice(createSimulatedDevice({ model, hardware: config, argos: options.argos ?? true }), config)
     },
     disconnect: detach,
   }

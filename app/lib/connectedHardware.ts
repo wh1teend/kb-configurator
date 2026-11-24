@@ -1,4 +1,4 @@
-import type { Handedness, HardwareConfig, PointerKind } from './keyboards'
+import { encoderSharesPointerSpot, type Handedness, type HardwareConfig, type KeyboardModel, type PointerKind } from './keyboards'
 
 export interface DetectedHardware {
   encoderCount: number | undefined
@@ -12,7 +12,8 @@ export function pointingConstraint(stock: HardwareConfig, pointer?: DetectedHard
   return { side, kind: pointer.kind }
 }
 
-export function resolveHardware(stock: HardwareConfig, detected: DetectedHardware, saved?: HardwareConfig): HardwareConfig {
+export function resolveHardware(board: KeyboardModel, detected: DetectedHardware, saved?: HardwareConfig): HardwareConfig {
+  const { stock } = board
   const current = saved ?? stock
   const config = { left: { ...current.left }, right: { ...current.right } }
   const pointer = pointingConstraint(stock, detected.pointer)
@@ -25,17 +26,23 @@ export function resolveHardware(stock: HardwareConfig, detected: DetectedHardwar
     config[side].pointer = kind
   }
   const { encoderCount, encoders } = detected
+  const sharesSpot = encoderSharesPointerSpot(board)
+  const leftFree = !sharesSpot || config.left.pointer === 'none'
+  const rightFree = !sharesSpot || config.right.pointer === 'none'
   if (!encoders || encoderCount === 0) {
     config.left.encoder = config.right.encoder = false
   } else if (encoderCount !== undefined && encoderCount >= 2) {
-    config.left.encoder = config.right.encoder = true
-  } else if (encoderCount === 1 || (!config.left.encoder && !config.right.encoder)) {
-    // Keep a known placement; otherwise use the free half when exactly one has a pointer.
-    const left = config.left.encoder !== config.right.encoder
-      ? config.left.encoder
-      : config.left.pointer === 'none' || config.right.pointer !== 'none'
-    config.left.encoder = left
-    config.right.encoder = !left
+    config.left.encoder = leftFree
+    config.right.encoder = rightFree
+  } else {
+    config.left.encoder &&= leftFree
+    config.right.encoder &&= rightFree
+    if ((!config.left.encoder && !config.right.encoder) || (encoderCount === 1 && config.left.encoder && config.right.encoder)) {
+      // Keep a known placement where possible; otherwise prefer a half without a pointer.
+      const left = leftFree && (!rightFree || config.left.pointer === 'none' || config.right.pointer !== 'none')
+      config.left.encoder = left
+      config.right.encoder = !left && rightFree
+    }
   }
   return config
 }

@@ -1,4 +1,7 @@
-import { hardwareKey, layoutEncoderIndices, parseHardwareKey, type Handedness, type HardwareConfig, type Layout } from './keyboards'
+import {
+  hardwareKey, layoutEncoderIndices, normalizeHardware, parseCanonicalHardwareKey, parseHardwareKey,
+  type Handedness, type HardwareConfig, type Layout,
+} from './keyboards'
 import type { ArgosComboDefinition, ArgosLed, ArgosTapDance } from './protocol/argos'
 import { HidUnsupportedError } from './protocol/bytes'
 import type { PointerCustomKeys, PointerDeviceInfo, PointerModeInfo } from './protocol/pointer'
@@ -238,10 +241,21 @@ export async function importConfig(
   if (version < 3) invalid('unsupported backup version')
   const currentHardware = activeHardwareKey ? parseHardwareKey(activeHardwareKey)?.hardware : undefined
   let savedHardware: HardwareConfig | undefined
+  let migratedEncoderIndices: (number | undefined)[] | undefined
   if (version >= 7 && data.hardwareKey !== null) {
-    const saved = typeof data.hardwareKey === 'string' ? parseHardwareKey(data.hardwareKey) : undefined
-    if (!saved || hardwareKey(saved.model, saved.hardware) !== data.hardwareKey) invalid('hardware key')
-    savedHardware = saved.hardware
+    const saved = typeof data.hardwareKey === 'string' ? parseCanonicalHardwareKey(data.hardwareKey) : undefined
+    if (!saved) invalid('hardware key')
+    savedHardware = normalizeHardware(saved.model, saved.hardware)
+    if (savedHardware !== saved.hardware) {
+      // The old composition numbered encoders left to right, including conflicts.
+      migratedEncoderIndices = []
+      let targetIndex = 0
+      for (const side of ['left', 'right'] as const) {
+        if (saved.hardware[side].encoder) {
+          migratedEncoderIndices.push(savedHardware[side].encoder ? targetIndex++ : undefined)
+        }
+      }
+    }
   } else if (version === 6 && data.variantId !== null) {
     if (typeof data.variantId !== 'string' || !data.variantId) invalid('keyboard variant ID')
     // Older backups used the bare right-handed ID for stock and EC11 firmware.
@@ -332,6 +346,7 @@ export async function importConfig(
   }
 
   const encoderIndices = new Set(backupEncoderIndices(info, layout))
+  if (migratedEncoderIndices) summary.skipped.push('Encoders sharing a pointing-device mount')
   const encoderPlacementDiffers = savedHardware && currentHardware
     && (savedHardware.left.encoder !== currentHardware.left.encoder || savedHardware.right.encoder !== currentHardware.right.encoder)
   if (data.encoders !== undefined && encoderIndices.size && !encoderPlacementDiffers) {
@@ -343,7 +358,12 @@ export async function importConfig(
     const encoders = layers.map(layer =>
       size(layer, indices.length, 'encoder slots').map(encoder => numbers(encoder, ['ccw', 'cw'], WORD, 'encoder')),
     )
-    const writable = indices.flatMap((index, column) => encoderIndices.has(index) ? [{ index, column }] : [])
+    // A probe that found one physical encoder already saved it in slot zero.
+    const compactLegacySlots = indices.length === 1 && indices[0] === 0 && migratedEncoderIndices?.includes(0)
+    const writable = indices.flatMap((index, column) => {
+      const targetIndex = migratedEncoderIndices && !compactLegacySlots ? migratedEncoderIndices[index] : index
+      return targetIndex !== undefined && encoderIndices.has(targetIndex) ? [{ index: targetIndex, column }] : []
+    })
     if (writable.length) jobs.push({ section: 'Encoders', write: async () => {
       for (const [layer, slots] of encoders.entries()) {
         for (const { index, column } of writable) {
@@ -354,7 +374,8 @@ export async function importConfig(
       }
     } })
     else summary.skipped.push('Encoders (no matching encoder indices)')
-  } else summary.skipped.push(encoderPlacementDiffers ? 'Encoders (encoder placement differs)' : 'Encoders')
+  } else if (encoderPlacementDiffers) summary.skipped.push('Encoders (encoder placement differs)')
+  else if (!migratedEncoderIndices) summary.skipped.push('Encoders')
 
   const macroSize = data.macros === undefined ? undefined : await optional(() => via.getMacroBufferSize())
   if (macroSize) {

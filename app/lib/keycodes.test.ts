@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { decodeKeycode, parseKeycode, KeycodeParseError, MOD, withLayerTap, withModTap } from './keycodes'
+import en from '../../i18n/locales/en/keycodes.json'
+import ru from '../../i18n/locales/ru/keycodes.json'
+import { decodeKeycode, keycodeDescription, parseKeycode, KeycodeParseError, MOD, withLayerTap, withModTap } from './keycodes'
 
 describe('keycodes', () => {
   // Values checked against the QMK macros in quantum_keycodes.h.
@@ -45,6 +47,19 @@ describe('keycodes', () => {
   it('rejects malformed input instead of guessing', () => {
     for (const bad of ['', 'KC_NOPE', 'LT(16, KC_A)', 'LT(1, MO(2))', 'C(RCTL(KC_A))', 'MO(1', 'MT(MOD_X, KC_A)', 'QK_MACRO_128']) {
       expect(() => parseKeycode(bad), bad).toThrow(KeycodeParseError)
+    }
+  })
+
+  it('provides English and Russian descriptions for every decoded keycode', () => {
+    const keys = new Set<string>()
+    for (let code = 0; code <= 0xffff; code++) {
+      keycodeDescription(decodeKeycode(code), (path) => {
+        keys.add(path)
+        return path
+      })
+    }
+    for (const locale of [en, ru]) {
+      expect([...keys].filter(path => !(path.slice('keycodes.description.'.length) in locale.keycodes.description))).toEqual([])
     }
   })
 })

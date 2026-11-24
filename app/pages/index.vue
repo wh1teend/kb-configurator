@@ -110,7 +110,7 @@ async function run(action: () => Promise<void>, reopening = false) {
               </FieldGroup>
             </FieldSet>
           </form>
-          <i18n-t keypath="connect.otherKeyboard" tag="p" class="text-center text-sm text-pretty text-muted-foreground">
+          <i18n-t keypath="connect.otherKeyboard" tag="p" scope="global" class="text-center text-sm text-pretty text-muted-foreground">
             <template #design>
               <NuxtLink to="/design" class="font-medium text-foreground underline underline-offset-4">{{ t('connect.design') }}</NuxtLink>
             </template>

@@ -145,48 +145,75 @@ export function allowedPointers(_model: KeyboardModel | ModelId): readonly Point
   return pointerKinds
 }
 
+export function encoderSharesPointerSpot(model: KeyboardModel | ModelId): boolean {
+  return typeof model === 'string' ? model.startsWith('charybdis-') : model.family === 'Charybdis'
+}
+
+export function halfOptions(model: KeyboardModel | ModelId): Array<PointerKind | 'encoder'> {
+  return encoderSharesPointerSpot(model) ? [...pointerKinds, 'encoder'] : [...pointerKinds]
+}
+
+export function normalizeHardware(model: KeyboardModel | ModelId, hardware: HardwareConfig): HardwareConfig {
+  if (!encoderSharesPointerSpot(model)) return hardware
+  const { left, right } = hardware
+  const leftConflict = left.encoder && left.pointer !== 'none'
+  const rightConflict = right.encoder && right.pointer !== 'none'
+  if (!leftConflict && !rightConflict) return hardware
+  return {
+    left: leftConflict ? { ...left, encoder: false } : left,
+    right: rightConflict ? { ...right, encoder: false } : right,
+  }
+}
+
 export function hardwareKey(model: KeyboardModel | ModelId, hardware: HardwareConfig): string {
   const id = typeof model === 'string' ? model : model.id
-  const { left, right } = hardware
+  const { left, right } = normalizeHardware(model, hardware)
   return `${id}:L-${left.pointer}${left.encoder ? '+enc' : ''}/R-${right.pointer}${right.encoder ? '+enc' : ''}`
 }
 
-export function parseHardwareKey(key: string): { model: ModelId; hardware: HardwareConfig } | undefined {
-  const model = MODELS.find(model => key === model.id || key.startsWith(`${model.id}:`) || key.startsWith(`${model.id}-`))
+// Backup migration also needs the original encoder placement to map VIA indices.
+export function parseCanonicalHardwareKey(key: string): { model: ModelId; hardware: HardwareConfig } | undefined {
+  const model = MODELS.find(model => key.startsWith(`${model.id}:`))
   if (!model) return
-  if (key.startsWith(`${model.id}:`)) {
-    const match = /^L-(none|trackball|cirque|procyon)(\+enc)?\/R-(none|trackball|cirque|procyon)(\+enc)?$/.exec(key.slice(model.id.length + 1))
-    if (!match || /\s$/.test(key)) return
-    return { model: model.id, hardware: {
-      left: { pointer: match[1] as PointerKind, encoder: !!match[2] },
-      right: { pointer: match[3] as PointerKind, encoder: !!match[4] },
-    } }
-  }
+  const match = /^L-(none|trackball|cirque|procyon)(\+enc)?\/R-(none|trackball|cirque|procyon)(\+enc)?$/.exec(key.slice(model.id.length + 1))
+  if (!match || /\s$/.test(key)) return
+  return { model: model.id, hardware: {
+    left: { pointer: match[1] as PointerKind, encoder: !!match[2] },
+    right: { pointer: match[3] as PointerKind, encoder: !!match[4] },
+  } }
+}
+
+export function parseHardwareKey(key: string): { model: ModelId; hardware: HardwareConfig } | undefined {
+  const canonical = parseCanonicalHardwareKey(key)
+  if (canonical) return { model: canonical.model, hardware: normalizeHardware(canonical.model, canonical.hardware) }
   const legacy = KEYBOARD_VARIANTS.find(variant => variant.id === key)
   if (!legacy) return
-  return { model: model.id, hardware: {
+  const model = MODELS.find(model => key === model.id || key.startsWith(`${model.id}-`))
+  if (!model) return
+  return { model: model.id, hardware: normalizeHardware(model, {
     left: { pointer: legacy.handedness === 'left' ? legacy.pointing : 'none', encoder: legacy.ec11 || model.stock.left.encoder },
     right: { pointer: legacy.handedness === 'right' ? legacy.pointing : 'none', encoder: model.stock.right.encoder },
-  } }
+  }) }
 }
 
 export function buildDefinition(model: KeyboardModel | ModelId, hardware: HardwareConfig): KeyboardDefinition {
   const selected = typeof model === 'string' ? MODELS.find(item => item.id === model) : model
   if (!selected) throw new Error(`Unknown keyboard model: ${model}`)
+  const composition = normalizeHardware(selected, hardware)
   const base = definitions[selected.id]!
   const leftDefinition = definitions[`${selected.id}-left`]
   const rightLayout = parseLayout(base)
   const leftLayout = leftDefinition ? parseLayout(leftDefinition) : rightLayout
   const halfRows = base.matrix.rows / 2
-  const isCharybdis = selected.family === 'Charybdis'
+  const isCharybdis = encoderSharesPointerSpot(selected)
   // Two large pads need a little extra room in the Max's narrower split gap.
-  const splitSpace = selected.id === 'dilemma-4x6-4' && hardware.left.pointer !== 'none' && hardware.right.pointer !== 'none' ? 1.2 : 0
+  const splitSpace = selected.id === 'dilemma-4x6-4' && composition.left.pointer !== 'none' && composition.right.pointer !== 'none' ? 1.2 : 0
   const pointers: HalfPointer[] = []
   const rotary: RotaryKnob[] = []
   const keymap: unknown[][] = []
   let encoderIndex = 0
   for (const side of sides) {
-    const { pointer, encoder } = hardware[side]
+    const { pointer, encoder } = composition[side]
     const left = side === 'left'
     const shift = left ? 0 : splitSpace
     const hasPointer = pointer !== 'none'
@@ -210,14 +237,11 @@ export function buildDefinition(model: KeyboardModel | ModelId, hardware: Hardwa
     const index = encoder ? encoderIndex++ : undefined
     const middleCol = base.matrix.cols - 2
     const push = encoder && (isCharybdis
-      ? (!hasPointer ? keys.find(key => key.row === thumbRow && key.col === middleCol) : undefined)
+      ? keys.find(key => key.row === thumbRow && key.col === middleCol)
       : keys.find(key => key.encoder !== undefined))
-    if (index !== undefined && !push) {
-      const device = hasPointer ? pointers.at(-1) : undefined
-      const x = isCharybdis && device
-        ? device.x + axis * (device.w / 2 + knobSize / 2 + .3)
-        : (left ? 3.1 : rightLayout.width - 3.1) + shift
-      rotary.push({ index, x, y: isCharybdis ? device?.y ?? anchor.y : 3.95, size: knobSize })
+    if (!isCharybdis && index !== undefined && !push) {
+      const x = (left ? 3.1 : rightLayout.width - 3.1) + shift
+      rotary.push({ index, x, y: 3.95, size: knobSize })
     }
     // The surviving upper thumb switches mirror the pointing half. On 4x6
     // the two lower switches are still present and keep their original positions.

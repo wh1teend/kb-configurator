@@ -261,7 +261,7 @@ async function save() {
               </Button>
               <Button v-if="step" variant="destructive" @click="deleteStep">{{ t('macros.deleteStep') }}</Button>
               <Button v-if="active.length" variant="destructive" @click="clearMacro">{{ t('macros.clear') }}</Button>
-              <i18n-t keypath="macros.trigger" tag="p" class="self-end py-1.5 text-sm text-muted-foreground">
+              <i18n-t keypath="macros.trigger" tag="p" scope="global" class="self-end py-1.5 text-sm text-muted-foreground">
                 <template #code><code>QK_MACRO_{{ selected }}</code></template>
               </i18n-t>
             </FieldGroup>
@@ -316,7 +316,7 @@ async function save() {
                 />
               </Field>
             </FieldGroup>
-            <i18n-t v-else-if="step?.action.kind === 'raw'" keypath="macros.preservedBytes" tag="p" class="text-sm wrap-anywhere text-muted-foreground">
+            <i18n-t v-else-if="step?.action.kind === 'raw'" keypath="macros.preservedBytes" tag="p" scope="global" class="text-sm wrap-anywhere text-muted-foreground">
               <template #bytes><code>{{ Array.from(step.action.bytes, byte => byte.toString(16).padStart(2, '0')).join(' ') }}</code></template>
             </i18n-t>
 

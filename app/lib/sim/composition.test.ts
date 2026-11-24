@@ -7,13 +7,27 @@ import { createSimulatedDevice } from './device'
 const empty = { pointer: 'none', encoder: false } as const
 const encoder = { pointer: 'none', encoder: true } as const
 
-it('finds a standalone encoder and a push-key encoder in VIA order', () => {
+it('finds standalone encoder indices in VIA order', () => {
   const hardware = { left: { pointer: 'cirque', encoder: true }, right: encoder } as const
-  const layout = parseLayout(buildDefinition('charybdis-3x6', hardware))
-  expect(layout.rotary.map(knob => knob.index)).toEqual([0])
-  expect(layout.keys.flatMap(key => key.encoder ?? [])).toEqual([1])
+  const layout = parseLayout(buildDefinition('dilemma-3x5-2', hardware))
+  expect(layout.rotary.map(knob => knob.index)).toEqual([0, 1])
+  expect(layout.keys.some(key => key.encoder !== undefined)).toBe(false)
   expect(layoutEncoderIndices(layout)).toEqual([0, 1])
   expect(layoutEncoderIndices({ ...layout, rotary: [...layout.rotary, ...layout.rotary] })).toEqual([0, 1])
+})
+
+it('prefers pointers over conflicting encoders on Charybdis halves', async () => {
+  const hardware = { left: { pointer: 'cirque', encoder: true }, right: encoder } as const
+  const session = await openSession(createSimulatedDevice({ model: 'charybdis-3x6', hardware }))
+  try {
+    expect(session.info.pointerType).toBe(3)
+    expect(session.info.argos?.pointingSide).toBe('left')
+    expect(session.info.encoderCount).toBe(1)
+    expect(await session.via.getEncoder(0, 0, true)).toBe(0x00da)
+    await expect(session.via.getEncoder(0, 1, true)).rejects.toBeInstanceOf(HidUnsupportedError)
+  } finally {
+    await session.close()
+  }
 })
 
 it.each([

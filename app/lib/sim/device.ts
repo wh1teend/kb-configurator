@@ -1,6 +1,6 @@
 import { REPORT_SIZE, type HidDeviceLike, type HidInputReport } from '../hid/types'
 import { BASTARDKB_VENDOR_ID } from '../hid/webhid'
-import { KEYBOARD_VARIANTS, MODELS, type HardwareConfig, type ModelId } from '../keyboards'
+import { KEYBOARD_VARIANTS, MODELS, normalizeHardware, type HardwareConfig, type ModelId } from '../keyboards'
 import { charybdisProfile, type BastardKbProductId } from '../protocol/profiles'
 import { uint } from '../protocol/bytes'
 import { TEXT_SLOT_COUNT, TEXT_SLOT_KEYCODE_BASE } from '../protocol/textSlots'
@@ -83,7 +83,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const board = model || variant
   if (!board) throw new Error(`Unknown demo keyboard: ${options.model ?? options.variant ?? options.productId}`)
   const { productId } = board
-  const hardware = options.hardware
+  const hardware = model && options.hardware ? normalizeHardware(model, options.hardware) : undefined
   const id = hardware && model ? compositionDefaults(model.id, hardware) : board.id
   const handedness = hardware ? (hardware.left.pointer !== 'none' ? 'left' : 'right') : variant!.handedness
   const pointingType = pointingTypes[hardware ? hardware[handedness].pointer : variant!.pointing]

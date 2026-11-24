@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  allowedPointers, buildDefinition, definitionFor, definitionForVariant, hardwareKey, KEYBOARD_VARIANTS,
-  layoutKeyCenter, MODELS, parseHardwareKey, parseLayout, variantsFor, type Layout,
+  allowedPointers, buildDefinition, definitionFor, definitionForVariant, encoderSharesPointerSpot, halfOptions, hardwareKey,
+  KEYBOARD_VARIANTS, layoutKeyCenter, MODELS, parseHardwareKey, parseLayout, variantsFor, type Layout,
 } from './keyboards'
 
 const thumbKeys = (layout: Layout) => layout.keys.filter(k => k.row === 3 || k.row === 7)
@@ -146,10 +146,15 @@ describe('keyboards', () => {
     const choices = allowedPointers(model).flatMap(pointer => [false, true].map(encoder => ({ pointer, encoder })))
     for (const l of choices) {
       for (const r of choices) {
-        const hardware = { left: l, right: r }
-        const name = hardwareKey(model, hardware)
+        const requested = { left: l, right: r }
+        const exclusive = model.family === 'Charybdis'
+        const hardware = {
+          left: { ...l, encoder: l.encoder && (!exclusive || l.pointer === 'none') },
+          right: { ...r, encoder: r.encoder && (!exclusive || r.pointer === 'none') },
+        }
+        const name = hardwareKey(model, requested)
         expect(parseHardwareKey(name)).toEqual({ model: model.id, hardware })
-        const def = buildDefinition(model.id, hardware)
+        const def = buildDefinition(model.id, requested)
         const layout = parseLayout(def)
         const { rows, cols } = def.matrix
         const halfRows = rows / 2
@@ -179,6 +184,27 @@ describe('keyboards', () => {
         }
       }
     }
+  })
+
+  it.each(MODELS)('offers a shared pointer/encoder control only on Charybdis: $id', (model) => {
+    expect(encoderSharesPointerSpot(model.id)).toBe(model.family === 'Charybdis')
+    expect(halfOptions(model)).toEqual(model.family === 'Charybdis'
+      ? ['none', 'trackball', 'cirque', 'procyon', 'encoder']
+      : ['none', 'trackball', 'cirque', 'procyon'])
+  })
+
+  it('normalizes older hardware keys while retaining legitimate Dilemma combinations', () => {
+    const suffix = ':L-cirque+enc/R-procyon+enc'
+    const charybdis = parseHardwareKey(`charybdis-3x6${suffix}`)!
+    expect(hardwareKey(charybdis.model, charybdis.hardware)).toBe('charybdis-3x6:L-cirque/R-procyon')
+    expect(charybdis.hardware).toEqual({
+      left: { pointer: 'cirque', encoder: false }, right: { pointer: 'procyon', encoder: false },
+    })
+    const dilemma = parseHardwareKey(`dilemma-3x5-3${suffix}`)!
+    expect(hardwareKey(dilemma.model, dilemma.hardware)).toBe(`dilemma-3x5-3${suffix}`)
+    expect(dilemma.hardware).toEqual({
+      left: { pointer: 'cirque', encoder: true }, right: { pointer: 'procyon', encoder: true },
+    })
   })
 
   it('rejects incomplete and unknown hardware keys', () => {
