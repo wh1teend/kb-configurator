@@ -94,6 +94,9 @@ async function run(action: () => Promise<void>, reopening = false) {
             <Button type="button" variant="outline" :disabled="!webHidAvailable || opening" @click="run(reconnect, true)">
               {{ t('connect.reopen') }}
             </Button>
+            <Button variant="outline" as-child>
+              <NuxtLink to="/apps">{{ t('connect.apps') }}</NuxtLink>
+            </Button>
           </div>
           <Separator />
 
@@ -136,9 +139,6 @@ async function run(action: () => Promise<void>, reopening = false) {
         <Spinner v-if="opening" aria-hidden="true" />
         {{ t(opening ? 'connect.opening' : 'connect.disconnected') }}
       </p>
-      <footer class="text-center text-sm">
-        <NuxtLink to="/apps" class="font-medium underline underline-offset-4">{{ t('connect.apps') }}</NuxtLink>
-      </footer>
     </div>
   </section>
 </template>
