@@ -251,11 +251,10 @@ function onDrop(event: DragEvent) {
           <span class="kb-legend" :class="{ 'kb-small': key.face.icon || key.face.label.length > 4, 'kb-long': key.face.label.length > 8 }">
             <KbLegendIcon v-if="key.face.icon" :name="key.face.icon" />
             <span :class="{ 'kb-layer-label': key.face.layerColor && !key.face.secondary }">{{ key.face.label }}</span>
-            <span v-if="key.face.secondary && !key.face.layerColor" class="kb-secondary">{{ key.face.secondary }}</span>
           </span>
-          <!-- Layer keys show their action (MO 1, LT 2…) as the bottom badge, like Argos. -->
-          <span v-if="key.face.badge ?? (key.face.layerColor && key.face.secondary)" class="kb-badge" :class="{ 'kb-long': (key.face.badge ?? key.face.secondary ?? '').length > 8 }">
-            {{ key.face.badge ?? key.face.secondary }}
+          <!-- Secondary actions (MO 1, LT 2, hold roles…) and badges render as the bottom strip, like Argos. -->
+          <span v-if="key.face.badge || key.face.secondary" class="kb-badge" :class="{ 'kb-long': (key.face.badge || key.face.secondary || '').length > 8 }">
+            {{ key.face.badge || key.face.secondary }}
           </span>
         </span>
       </button>
