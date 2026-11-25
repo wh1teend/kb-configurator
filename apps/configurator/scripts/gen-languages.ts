@@ -5,7 +5,9 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import spec from '../app/data/keycodes_0.0.8.json'
 
-const source = process.argv[2] ?? fileURLToPath(new URL('../../bastardkb-qmk/quantum/keymap_extras/', import.meta.url))
+// Default: QMK_HOME, else the monorepo's pinned firmware/qmk_firmware submodule.
+const qmkRoot = process.env.QMK_HOME ?? fileURLToPath(new URL('../../../firmware/qmk_firmware/', import.meta.url))
+const source = process.argv[2] ?? resolve(qmkRoot, 'quantum/keymap_extras')
 const output = fileURLToPath(new URL('../app/data/languages/', import.meta.url))
 const names: Record<string, string> = {
   belgian: 'Belgian', bepo: 'Bépo', brazilian_abnt2: 'Português (Brazilian ABNT2)',

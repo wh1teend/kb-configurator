@@ -6,14 +6,15 @@ import { fileURLToPath } from 'node:url'
 
 // Build ec11 for bastardkb/charybdis/{3x5,3x6}/splinktegrated_rev1 with QMK first.
 // Run from configurator: node scripts/gen-ec11-defaults.mjs 3x6 > app/lib/sim/defaults/charybdis_3x6.json
-// For a non-sibling checkout or a different toolchain set QMK_HOME or OBJCOPY.
+// Objects come from the userspace build dir that `moon run qmk:build` writes
+// (override with QMK_BUILD_DIR); set OBJCOPY to override arm-none-eabi-objcopy.
 const target = process.argv[2]
 if (target !== '3x5' && target !== '3x6') throw new Error('Usage: node scripts/gen-ec11-defaults.mjs <3x5|3x6>')
 const cols = target === '3x5' ? 5 : 6
 const rows = 8
-const qmkRoot = process.env.QMK_HOME ?? fileURLToPath(new URL('../../bastardkb-qmk/', import.meta.url))
+const qmkBuild = process.env.QMK_BUILD_DIR ?? fileURLToPath(new URL('../../../firmware/qmk/.build/', import.meta.url))
 const board = `bastardkb_charybdis_${target}_splinktegrated_rev1_ec11`
-const input = resolve(qmkRoot, `.build/obj_${board}/quantum/keymap_introspection.o`)
+const input = resolve(qmkBuild, `obj_${board}/quantum/keymap_introspection.o`)
 const temp = mkdtempSync(join(tmpdir(), 'ec11-defaults-'))
 
 try {
