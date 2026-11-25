@@ -235,9 +235,11 @@ export function buildDefinition(model: KeyboardModel | ModelId, hardware: Hardwa
       })
     }
     const index = encoder ? encoderIndex++ : undefined
-    // Measured on a Mini EC11: the left knob's push reports the innermost thumb switch ([3,1]; Nano [3,0]).
-    // The 4x6 and right-half wiring is unverified and keeps the middle thumb.
-    const pushCol = left && halfRows === 4 ? base.matrix.cols - 5 : base.matrix.cols - 2
+    // Measured on a Mini EC11: the knob sits on the innermost thumb ([3,1]; Nano [3,0]) and the other
+    // two switches keep their places. The 4x6 and right-half boards are unverified and keep the
+    // middle-thumb push drawn at the pointer spot.
+    const knobInPlace = isCharybdis && left && halfRows === 4
+    const pushCol = knobInPlace ? base.matrix.cols - 5 : base.matrix.cols - 2
     const push = encoder && (isCharybdis
       ? keys.find(key => key.row === thumbRow && key.col === pushCol)
       : keys.find(key => key.encoder !== undefined))
@@ -248,7 +250,7 @@ export function buildDefinition(model: KeyboardModel | ModelId, hardware: Hardwa
     // The surviving upper thumb switches mirror the pointing half. On 4x6
     // the two lower switches are still present and keep their original positions.
     const upperThumb = (key: LayoutKey, row: number) => key.row === row && (halfRows === 4 || layoutKeyCenter(key).y < 5.5)
-    const mirrors = isCharybdis && push
+    const mirrors = isCharybdis && push && !knobInPlace
       ? (left ? rightLayout : leftLayout).keys.filter(key => upperThumb(key, left ? base.matrix.rows - 1 : halfRows - 1))
         .sort((a, b) => axis * (layoutKeyCenter(a).x - layoutKeyCenter(b).x))
       : []
@@ -260,8 +262,8 @@ export function buildDefinition(model: KeyboardModel | ModelId, hardware: Hardwa
       const mirror = mirrors[remaining.indexOf(key)]
       const center = layoutKeyCenter(mirror ?? key)
       const moved = key === push && isCharybdis
-      const x = shift + (moved ? anchorX : mirror ? rightLayout.width - center.x : center.x)
-      const y = moved ? anchor.y : center.y
+      const x = shift + (moved && !knobInPlace ? anchorX : mirror ? rightLayout.width - center.x : center.x)
+      const y = moved && !knobInPlace ? anchor.y : center.y
       const w = moved ? knobSize : key.w
       const h = moved ? knobSize : key.h
       const r = key === push ? 0 : mirror ? -mirror.r : key.r
