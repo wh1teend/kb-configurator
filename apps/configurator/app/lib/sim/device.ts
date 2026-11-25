@@ -123,6 +123,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const macroCount = expanded ? EXPANDED_MACRO_COUNT : 16
   let secureUnlocked = options.secureUnlocked ?? false
   const matrix = new Uint8Array(rows) // All built-in targets fit one byte per row.
+  let heldLayers = 0 // Layers held by simulated MO presses.
   const layerSize = rows * cols
   const layerBytes = layerSize * 2
   const keyBytes = new Uint8Array(layers * layerBytes)
@@ -442,9 +443,17 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
       const mask = 1 << uint(col, cols - 1, 'Column')
       const wasDown = (matrix[row]! & mask) !== 0
       matrix[row] = down ? matrix[row]! | mask : matrix[row]! & ~mask
-      if (down && !wasDown && textSlots) {
-        const slot = keys.getUint16(keyAddress(0, row, col)) - TEXT_SLOT_KEYCODE_BASE
+      if (down === wasDown) return
+      const code = keys.getUint16(keyAddress(0, row, col))
+      if (down && textSlots) {
+        const slot = code - TEXT_SLOT_KEYCODE_BASE
         if (slot >= 0 && slot < (expanded ? TEXT_SLOT_COUNT : TEXT_SLOT_V1_COUNT)) textSlots.press(slot)
+      }
+      // QMK MO(layer) on the base layer, enough for the demo to report layer changes.
+      if (code >= 0x5220 && code < 0x5240) {
+        const bit = (1 << (code - 0x5220)) >>> 0
+        heldLayers = down ? (heldLayers | bit) >>> 0 : (heldLayers & ~bit) >>> 0
+        layerMeta?.setLayerState(heldLayers)
       }
     },
     setSecureUnlocked(unlocked) { secureUnlocked = unlocked },

@@ -170,8 +170,10 @@ watch([visible, session, status], ([shown, current, connection], _, onCleanup) =
     if (event && event.highestLayer < layerNames.value.length) layer.value = event.highestLayer
   })
   onCleanup(stop)
-  // Events stay on afterwards: bastard-agent may share the subscription, and suspend clears it.
-  void current.layerMeta.setEvents(true).catch(() => {})
+  // Firmware sends a snapshot only when events turn on, so re-arm them to learn the current layer.
+  // They stay on afterwards: bastard-agent may share the subscription (it gets the snapshot too).
+  const { layerMeta } = current
+  void layerMeta.setEvents(false).then(() => layerMeta.setEvents(true)).catch(() => {})
 }, { immediate: true })
 
 function browserUsage(event: KeyboardEvent) {
