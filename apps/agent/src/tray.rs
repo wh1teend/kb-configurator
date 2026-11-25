@@ -1,0 +1,327 @@
+use std::{
+    path::PathBuf,
+    sync::{Arc, mpsc::{Receiver, SyncSender}},
+    time::Instant,
+};
+
+use anyhow::{Context, Result};
+use tracing::warn;
+use tray_icon::{
+    Icon, TrayIcon, TrayIconBuilder,
+    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, Submenu},
+};
+
+use crate::{
+    APP_NAME, Event, Notify, api, apps,
+    devices::{Config, Watch},
+    event_loop,
+    hud::{self, Position, SettingsPatch},
+    input::TextInput,
+    layers::{Layers, TrayState},
+    login::Login,
+    sites::PairingStatus,
+};
+
+struct Tray {
+    _api: api::Server,
+    _watch: Watch,
+    icon: TrayIcon,
+    connected: MenuItem,
+    foreground: MenuItem,
+    app_layers: CheckMenuItem,
+    hud_enabled: CheckMenuItem,
+    hud_positions: [(CheckMenuItem, Position); 3],
+    assignment: Submenu,
+    choices: Vec<(CheckMenuItem, Option<u8>)>,
+    trusted: Submenu,
+    sites: Vec<(MenuItem, String)>,
+    allow_site: MenuItem,
+    pairing: Option<PairingStatus>,
+    refresh_apps: MenuItem,
+    pause: MenuItem,
+    login_item: CheckMenuItem,
+    open_log: MenuItem,
+    quit: MenuItem,
+    login: Option<Login>,
+    log_dir: PathBuf,
+    paused: bool,
+    texts: Receiver<String>,
+    input: TextInput,
+    layers: Arc<Layers>,
+    apps: apps::Watcher,
+    hud: hud::Hud,
+    hud_store: Arc<hud::Store>,
+    summary: Option<TrayState>,
+}
+
+impl Tray {
+    fn new(
+        mut config: Config,
+        log_dir: PathBuf,
+        layers: Arc<Layers>,
+        hud_store: Arc<hud::Store>,
+        text_tx: SyncSender<String>,
+        texts: Receiver<String>,
+        notify: Notify,
+    ) -> Result<Self> {
+        let login = Login::new().and_then(|login| Ok((login.enabled()?, login)))
+            .inspect_err(|err| warn!(%err, "login startup unavailable")).ok();
+        let title = MenuItem::new(APP_NAME, false, None);
+        let connected = MenuItem::new("0 keyboards connected", false, None);
+        let foreground = MenuItem::new("In front: No app", false, None);
+        let app_layers = CheckMenuItem::new("Per-app layers", true, true, None);
+        let hud_settings = hud_store.settings();
+        let hud_enabled = CheckMenuItem::new("Layer overlay", true, hud_settings.enabled, None);
+        let hud_position = Submenu::new("Layer overlay position", true);
+        let hud_positions = [
+            ("Bottom center", Position::Bottom), ("Top center", Position::Top), ("Center", Position::Center),
+        ].map(|(label, position)| (CheckMenuItem::new(label, true, hud_settings.position == position, None), position));
+        for (item, _) in &hud_positions { hud_position.append(item)?; }
+        let assignment = Submenu::new("Layer for app", false);
+        let trusted = Submenu::new("Trusted sites", false);
+        let allow_site = MenuItem::new("Allow a new site…", true, None);
+        let refresh_apps = MenuItem::new("Refresh app list", true, None);
+        let pause = MenuItem::new("Pause", true, None);
+        let login_item = CheckMenuItem::new(
+            "Start at login", login.is_some(), login.as_ref().is_some_and(|(enabled, _)| *enabled), None,
+        );
+        let open_log = MenuItem::new("Open log folder", true, None);
+        let quit = MenuItem::new("Quit", true, None);
+        let menu = Menu::with_items(&[
+            &title, &connected, &foreground, &assignment, &app_layers, &hud_enabled, &hud_position,
+            &refresh_apps, &allow_site, &trusted, &pause, &login_item, &open_log, &quit,
+        ])?;
+        let builder = TrayIconBuilder::new()
+            .with_id(APP_NAME)
+            .with_title(APP_NAME)
+            .with_tooltip(APP_NAME)
+            .with_menu(Box::new(menu));
+        #[cfg(target_os = "macos")]
+        let builder = builder.with_icon_templated(make_icon()?);
+        #[cfg(not(target_os = "macos"))]
+        let builder = builder.with_icon(make_icon()?);
+        let icon = builder
+            .build()
+            .context("creating the system tray (use --headless if no tray is available)")?;
+        let menu = Arc::clone(&notify);
+        MenuEvent::set_event_handler(Some(move |event| menu(Event::Menu(event))));
+        let apps = apps::Watcher::new(Arc::clone(&layers), Arc::clone(&notify));
+        let api = api::Server::start(config.api_port, std::mem::take(&mut config.allowed_origins), Arc::clone(&layers), Arc::clone(&hud_store), Arc::clone(&notify))?;
+        let input = TextInput::new(&config);
+        let watch = Watch::start(config, Some(Arc::clone(&layers)), text_tx, move |event| notify(event))?;
+        let mut tray = Self {
+            _api: api, _watch: watch, icon,
+            connected, foreground, app_layers, refresh_apps, pause, login_item, open_log, quit,
+            hud_enabled, hud_positions, hud: hud::Hud::new(Arc::clone(&hud_store)), hud_store,
+            assignment, choices: Vec::new(), trusted, sites: Vec::new(),
+            allow_site, pairing: None,
+            login: login.map(|(_, login)| login), log_dir, paused: false, texts, input,
+            layers, apps, summary: None,
+        };
+        tray.refresh_menu();
+        tray.refresh_trusted();
+        Ok(tray)
+    }
+
+    fn refresh_menu(&mut self) {
+        let summary = self.layers.tray_state();
+        if self.summary.as_ref() == Some(&summary) { return; }
+        let name = summary.app.as_ref().map_or("No app", |app| app.name.as_str()).replace('&', "&&");
+        self.foreground.set_text(format!("In front: {name}"));
+        self.app_layers.set_checked(summary.enabled);
+        self.assignment.set_text(summary.app.as_ref().map_or_else(|| "Layer for app".into(), |_| format!("Layer for {name}")));
+        self.assignment.set_enabled(summary.app.is_some());
+        while self.assignment.remove_at(0).is_some() {}
+        self.choices.clear();
+        if summary.app.is_some() {
+            let labels = std::iter::once((None, "None".to_owned())).chain(
+                summary.names.iter().enumerate().map(|(layer, name)| (Some(layer as u8), name.replace('&', "&&")))
+            );
+            for (layer, label) in labels {
+                let item = CheckMenuItem::new(label, true, summary.assigned == layer, None);
+                match self.assignment.append(&item) {
+                    Ok(()) => self.choices.push((item, layer)),
+                    Err(err) => warn!(%err, "adding tray layer choice failed"),
+                }
+            }
+        }
+        self.summary = Some(summary);
+    }
+
+    fn refresh_trusted(&mut self) {
+        while self.trusted.remove_at(0).is_some() {}
+        self.sites.clear();
+        for origin in self._api.sites.allowed() {
+            let item = MenuItem::new(format!("Remove {origin}"), true, None);
+            match self.trusted.append(&item) {
+                Ok(()) => self.sites.push((item, origin)),
+                Err(err) => warn!(%err, "adding trusted site to tray failed"),
+            }
+        }
+        self.trusted.set_enabled(!self.sites.is_empty());
+    }
+
+    fn refresh_pairing(&mut self) -> PairingStatus {
+        let status = self._api.sites.pairing();
+        if self.pairing != Some(status) {
+            self.allow_site.set_text(match status {
+                PairingStatus::Closed => "Allow a new site…",
+                PairingStatus::Waiting(_) => "Waiting for a site… (cancel)",
+                PairingStatus::Asking => "Confirm the site in the dialog",
+            });
+            self.allow_site.set_enabled(status != PairingStatus::Asking);
+            self.pairing = Some(status);
+        }
+        status
+    }
+
+    fn refresh_hud(&mut self) {
+        let settings = self.hud_store.settings();
+        self.hud_enabled.set_checked(settings.enabled);
+        for (item, position) in &self.hud_positions { item.set_checked(*position == settings.position); }
+        self.hud.changed();
+    }
+
+    fn change_hud(&mut self, patch: SettingsPatch) {
+        if let Err(err) = self.hud_store.update(patch).and_then(|result| result) {
+            warn!(%err, "saving layer overlay preferences failed");
+        }
+        self.refresh_hud();
+    }
+
+}
+
+impl event_loop::App for Tray {
+    fn tick(&mut self) -> Instant {
+        let next = self.apps.tick();
+        let next = self.hud.tick().map_or(next, |hud| hud.min(next));
+        if let PairingStatus::Waiting(deadline) = self.refresh_pairing() {
+            next.min(deadline)
+        } else {
+            next
+        }
+    }
+
+    fn event(&mut self, event: Event) -> bool {
+        match event {
+            Event::Quit => return false,
+            Event::ForegroundChanged | Event::RulesChanged | Event::KeyboardLayersChanged => self.refresh_menu(),
+            Event::HudLayer(notice) => self.hud.record(notice),
+            Event::HudChanged => self.refresh_hud(),
+            Event::AppsChanged => self.apps.apps_changed(),
+            Event::TrustChanged => {
+                self.refresh_pairing();
+                self.refresh_trusted();
+            }
+            Event::AskSite(origin) => self._api.sites.prompt(origin),
+            Event::RefreshApps(done) => {
+                self.apps.refresh_apps();
+                let _ = done.send(());
+            }
+            Event::Input => {
+                match self.texts.try_recv() {
+                    Ok(text) if !self.paused => self.input.type_text(&text),
+                    Ok(_) => {}
+                    Err(err) => warn!(%err, "missing queued HID text"),
+                }
+            }
+            Event::Connected(count) => {
+                let noun = if count == 1 { "keyboard" } else { "keyboards" };
+                let status = format!("{count} {noun} connected");
+                self.connected.set_text(&status);
+                if let Err(err) = self.icon.set_tooltip(Some(format!("{APP_NAME} — {status}"))) {
+                    warn!(%err, "updating tray tooltip failed");
+                }
+            }
+            Event::Menu(menu) if menu.id == *self.quit.id() => return false,
+            Event::Menu(menu) if menu.id == *self.refresh_apps.id() => self.apps.refresh_apps(),
+            Event::Menu(menu) if menu.id == *self.allow_site.id() => {
+                self._api.sites.toggle_pairing();
+                self.refresh_pairing();
+            }
+            Event::Menu(menu) if menu.id == *self.pause.id() => {
+                self.paused = !self.paused;
+                self.layers.pause(self.paused);
+                self.pause.set_text(if self.paused { "Resume" } else { "Pause" });
+                self.refresh_menu();
+            }
+            Event::Menu(menu) if menu.id == *self.app_layers.id() => {
+                self.layers.toggle();
+                self.refresh_menu();
+            }
+            Event::Menu(menu) if menu.id == *self.hud_enabled.id() => {
+                self.change_hud(SettingsPatch::enabled(!self.hud_store.settings().enabled));
+            }
+            Event::Menu(menu) if menu.id == *self.login_item.id() => {
+                if let Some(login) = &self.login {
+                    // Menu backends may toggle the check before notifying us.
+                    match login.enabled() {
+                        Ok(previous) => match login.set_enabled(!previous) {
+                            Ok(()) => self.login_item.set_checked(!previous),
+                            Err(err) => {
+                                self.login_item.set_checked(previous);
+                                warn!(%err, "updating login startup failed");
+                            }
+                        },
+                        Err(err) => {
+                            self.login_item.set_enabled(false);
+                            warn!(%err, "cannot read login startup status");
+                        }
+                    }
+                }
+            }
+            Event::Menu(menu) if menu.id == *self.open_log.id() => {
+                if let Err(err) = open::that(&self.log_dir) {
+                    warn!(%err, "opening log folder failed");
+                }
+            }
+            Event::Menu(menu) => {
+                if let Some((_, position)) = self.hud_positions.iter().find(|(item, _)| *item.id() == menu.id) {
+                    self.change_hud(SettingsPatch::position(*position));
+                } else if let Some((_, layer)) = self.choices.iter().find(|(item, _)| *item.id() == menu.id)
+                    && let Some(app) = self.summary.as_ref().and_then(|summary| summary.app.as_ref())
+                {
+                    if let Err(err) = self.layers.assign(app, *layer) {
+                        warn!(%err, "saving tray rule failed");
+                    }
+                    // Native menu items optimistically toggle even if persistence fails.
+                    self.summary = None;
+                    self.refresh_menu();
+                } else if let Some((_, origin)) = self.sites.iter().find(|(item, _)| *item.id() == menu.id) {
+                    if let Err(err) = self._api.sites.remove(origin) {
+                        warn!(%err, "removing trusted site failed");
+                    }
+                    self.refresh_trusted();
+                }
+            }
+        }
+        true
+    }
+}
+
+fn make_icon() -> Result<Icon> {
+    let mut rgba = Vec::with_capacity(16 * 16 * 4);
+    for y in 0..16 {
+        for x in 0..16 {
+            let ink = ((3..=5).contains(&y) && (3..=12).contains(&x))
+                || ((6..=12).contains(&y) && (7..=8).contains(&x));
+            if cfg!(target_os = "macos") {
+                rgba.extend_from_slice(&[0, 0, 0, if ink { 255 } else { 0 }]);
+            } else {
+                let color = if ink { [255, 255, 255, 255] }
+                    else if (1..=14).contains(&x) && (1..=14).contains(&y) { [31, 84, 133, 255] }
+                    else { [0, 0, 0, 0] };
+                rgba.extend_from_slice(&color);
+            }
+        }
+    }
+    Ok(Icon::from_rgba(rgba, 16, 16)?)
+}
+
+pub fn run(config: Config, layers: Arc<Layers>, hud: Arc<hud::Store>, log_dir: PathBuf, text_tx: SyncSender<String>, texts: Receiver<String>) -> Result<()> {
+    let build = move |notify| Tray::new(config, log_dir, layers, hud, text_tx, texts, notify);
+    #[cfg(not(target_os = "linux"))]
+    return event_loop::native(build);
+    #[cfg(target_os = "linux")]
+    event_loop::channel(build)
+}
