@@ -12,7 +12,7 @@ import { getGrantedKeyboards, getGrantedUpdaters, requestBkboot } from '~/lib/hi
 const props = defineProps<{ disabled: boolean }>()
 const busy = defineModel<boolean>('busy', { required: true })
 const { t, n } = useI18n()
-const { session, status, simulator, webHidAvailable, updaterTarget, attachGranted, connect } = useKeyboard()
+const { session, status, simulator, webHidAvailable, updaterTarget, attachGranted, connect, disconnect } = useKeyboard()
 const target = shallowRef<UpdaterTarget>()
 const capable = computed(() => status.value === 'connected' && !!session.value?.info.bkboot)
 const demoUpdater = computed(() => target.value?.simulated ?? simulator.value?.updater)
@@ -69,6 +69,22 @@ async function loadPackage(name: string, read: () => Promise<ArrayBuffer>) {
   }
 }
 
+// Reopen a granted keyboard that can enter bkboot, so an update needs no separate connect step.
+async function attachCapable() {
+  for (const device of await getGrantedKeyboards()) {
+    if (await attachGranted(device) && session.value?.info.bkboot) return true
+  }
+  if (session.value && !session.value.info.bkboot) await disconnect()
+  return false
+}
+
+onMounted(async () => {
+  if (!session.value && webHidAvailable && !busy.value) {
+    busy.value = true
+    try { await attachCapable() } finally { busy.value = false }
+  }
+})
+
 async function waitForDevice(find: () => Promise<HidDeviceLike | undefined>) {
   const deadline = performance.now() + 2500
   do {
@@ -86,6 +102,15 @@ async function update() {
   let client: BkbootClient | undefined
   try {
     let updater: HidDeviceLike | null | undefined
+    // Nothing connected and no updater waiting: ask for the keyboard within this click's user gesture.
+    if (!session.value && !target.value && webHidAvailable && !(await getGrantedUpdaters()).length) {
+      phase.value = 'choose'
+      try { await connect() } catch (error) {
+        if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
+      }
+      if (!session.value) return
+      if (!capable.value) throw new BkbootError('device')
+    }
     if (capable.value && !target.value) {
       phase.value = 'enter'
       const current = updaterTarget()
@@ -176,7 +201,7 @@ async function reconnectKeyboard() {
               {{ t('firmware.signed.demoFile') }}
             </Button>
             <Button v-if="installedVersion === undefined" type="button" :disabled="disabled || !selected" @click="update">
-              {{ t(capable && !target || demoUpdater ? 'firmware.signed.update' : 'firmware.signed.connectUpdater') }}
+              {{ t(target && !demoUpdater ? 'firmware.signed.connectUpdater' : 'firmware.signed.update') }}
             </Button>
           </div>
           <p v-if="selected" class="text-sm wrap-anywhere tabular-nums" role="status">
