@@ -45,7 +45,7 @@ Moon orchestrates Nuxt, Cargo, QMK and CMake. Bazel only builds and runs the QMK
 
 ## CI access
 
-For CI to check firmware, create a GitHub fine-grained personal access token with only `Contents: Read-only` on `wh1teend/qmk_userspace`. In `wh1teend/bastardkb-monorepo`, add it under **Settings → Secrets and variables → Actions → New repository secret**, named `QMK_USERSPACE_TOKEN`. CI uses the ordinary repository token for the monorepo checkout and the separate read-only token for the recursive firmware checkout. Without the secret it reports that firmware tests were skipped and still checks the apps. Cross-compiling firmware remains a local task.
+For CI to check firmware, create a GitHub fine-grained personal access token with only `Contents: Read-only` on `wh1teend/qmk_userspace` and `wh1teend/qmk_modules` (its private vendor-module submodule, a mirror of `Bastardkb/qmk_modules` with security fixes). In `wh1teend/bastardkb-monorepo`, add it under **Settings → Secrets and variables → Actions → New repository secret**, named `QMK_USERSPACE_TOKEN`. CI uses the ordinary repository token for the monorepo checkout and the separate read-only token for the recursive firmware checkout. Without the secret it reports that firmware tests were skipped and still checks the apps. Cross-compiling firmware remains a local task.
 
 App and bootloader protocol outputs are checked even without the QMK credential. The QMK outputs are checked only when its checkout is available.
 
