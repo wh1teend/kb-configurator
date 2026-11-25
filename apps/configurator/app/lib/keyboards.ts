@@ -235,9 +235,11 @@ export function buildDefinition(model: KeyboardModel | ModelId, hardware: Hardwa
       })
     }
     const index = encoder ? encoderIndex++ : undefined
-    const middleCol = base.matrix.cols - 2
+    // Measured on a Mini EC11: the left knob's push reports the innermost thumb switch ([3,1]; Nano [3,0]).
+    // The right-half wiring is unverified and keeps the middle thumb.
+    const pushCol = left ? base.matrix.cols - 5 : base.matrix.cols - 2
     const push = encoder && (isCharybdis
-      ? keys.find(key => key.row === thumbRow && key.col === middleCol)
+      ? keys.find(key => key.row === thumbRow && key.col === pushCol)
       : keys.find(key => key.encoder !== undefined))
     if (!isCharybdis && index !== undefined && !push) {
       const x = (left ? 3.1 : rightLayout.width - 3.1) + shift

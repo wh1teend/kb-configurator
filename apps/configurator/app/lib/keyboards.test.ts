@@ -37,7 +37,7 @@ describe('keyboards', () => {
     const retrofit = variantsFor(pid).find(variant => variant.ec11)!
     const ec11 = parseLayout(definitionForVariant(retrofit.id))
     expect(ec11.keys.filter(k => k.encoder !== undefined).map(k => `${k.row},${k.col}:${k.encoder}`))
-      .toEqual([`${rightThumbs[1]}:0`])
+      .toEqual([`${rightThumbs[2]}:0`])
   })
 
   it.each([
