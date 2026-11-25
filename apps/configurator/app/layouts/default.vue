@@ -19,7 +19,8 @@ const router = useRouter()
 const recovering = ref(false)
 const onConnectPage = computed(() => route.path === '/')
 const publicRoutes = new Set(['/', '/design', '/apps', '/firmware'])
-const onPublicPage = computed(() => publicRoutes.has(route.path))
+// Static hosts and cached 301s can add a trailing slash (`/firmware/`).
+const onPublicPage = computed(() => publicRoutes.has(route.path.replace(/(.)\/$/, '$1')))
 const warningDismissedFor = shallowRef<NonNullable<typeof session.value>['transport']>()
 
 function returnToConnect() {
