@@ -1,0 +1,13 @@
+{
+  "common": {
+    "notifications": "Уведомления",
+    "cancel": "Отмена",
+    "confirm": "Подтвердить",
+    "dismiss": "Скрыть",
+    "close": "Закрыть",
+    "language": "Язык",
+    "model": "Модель",
+    "none": "Нет",
+    "demo": "Демо"
+  }
+}

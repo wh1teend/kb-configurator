@@ -1,0 +1,16 @@
+[
+  {
+    "file": "bastardkb_charybdis_3x5_splinktegrated_rev1_ec11.uf2",
+    "model": "Charybdis Nano (3×5)",
+    "label": "Charybdis Nano (3×5) · Splinktegrated rev1 · EC11",
+    "size": 184832,
+    "sha256": "ae2394fae19cc82259aeee22e2dbce67d06362abdcff4bfe40a9f930ed6a1043"
+  },
+  {
+    "file": "bastardkb_charybdis_3x6_splinktegrated_rev1_ec11.uf2",
+    "model": "Charybdis Mini (3×6)",
+    "label": "Charybdis Mini (3×6) · Splinktegrated rev1 · EC11",
+    "size": 184832,
+    "sha256": "5cfd3d1fe84ad7035a15be1805eb725758257c196471c782d37b6c80addd1a74"
+  }
+]

@@ -1,0 +1,25 @@
+{
+  "combos": {
+    "title": "Combos",
+    "requiresArgos": "Combos require Argos firmware.",
+    "loading": "Reading combo slots…",
+    "noSlots": "This keyboard reports no combo slots.",
+    "readError": "Could not read combos: {error}",
+    "writeError": "Could not write combo {index}: {error}",
+    "slotLabel": "Combo",
+    "slotOption": "#{index}: {keys} → {result}",
+    "choose": "Select a combo…",
+    "noTriggers": "No triggers",
+    "result": "Result: {result}",
+    "resultPicker": "Combo result",
+    "create": "New combo",
+    "chooseHint": "Select a combo to edit or click New combo to create one.",
+    "editHint": "Click keys on the keyboard above to add or remove triggers. Choose a result below.",
+    "storedDifferently": "The keyboard stored a different combo. The editor shows what was read back.",
+    "triggerLimit": "This combo can contain at most {count} trigger key. | This combo can contain at most {count} trigger keys.",
+    "delete": "Delete",
+    "deleteTitle": "Delete combo {index}?",
+    "deleteDescription": "This immediately removes the triggers and result from the keyboard.",
+    "deleted": "Combo {index} deleted"
+  }
+}

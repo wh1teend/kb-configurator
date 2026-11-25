@@ -1,0 +1,22 @@
+{
+  "connect": {
+    "title": "Let’s connect to your keyboard",
+    "description": "Connect a Charybdis or Dilemma with VIA firmware, or try an example keymap.",
+    "webHidTitle": "WebHID is not available",
+    "webHidMessage": "Open this page in Chrome or Edge over HTTPS or on localhost.",
+    "errorTitle": "Could not open the keyboard",
+    "customDefinition": "Load a VIA definition on the Design page",
+    "connect": "Connect",
+    "reopen": "Reopen last keyboard",
+    "noGrant": "No previously granted keyboard was found. Use Connect to choose a keyboard.",
+    "tryExample": "Try an example keymap",
+    "argos": "Argos firmware",
+    "argosHint": "Combos, tap dance, RGB, pointer modes",
+    "loadExample": "Load example",
+    "otherKeyboard": "Using another VIA keyboard? {design} to load its layout.",
+    "design": "Open Design",
+    "opening": "Opening keyboard…",
+    "disconnected": "No keyboard connected.",
+    "apps": "Per-app layers"
+  }
+}

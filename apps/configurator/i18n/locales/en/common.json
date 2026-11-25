@@ -1,0 +1,13 @@
+{
+  "common": {
+    "notifications": "Notifications",
+    "cancel": "Cancel",
+    "confirm": "Confirm",
+    "dismiss": "Dismiss",
+    "close": "Close",
+    "language": "Language",
+    "model": "Model",
+    "none": "None",
+    "demo": "Demo"
+  }
+}

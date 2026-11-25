@@ -1,0 +1,196 @@
+{
+  "name": "Charybdis Mini (3x6)",
+  "vendorId": "0xA8F8",
+  "productId": "0x1834",
+  "pointing": {"kind": "trackball", "x": 12.18, "y": 4.64, "w": 1.15, "h": 1.15},
+  "matrix": {
+    "rows": 8,
+    "cols": 6
+  },
+  "customKeycodes": [
+    {
+      "name": "DPI_MOD",
+      "title": "Default DPI forward (DPI_MOD)",
+      "shortName": "DPI+"
+    },
+    {
+      "name": "DPI_RMOD",
+      "title": "Default DPI reverse (DPI_RMOD)",
+      "shortName": "DPI-"
+    },
+    {
+      "name": "S_D_MOD",
+      "title": "Sniping DPI forward (S_D_MOD)",
+      "shortName": "Snp+"
+    },
+    {
+      "name": "S_D_RMOD",
+      "title": "Sniping DPI reverse (S_D_RMOD)",
+      "shortName": "Snp-"
+    },
+    {
+      "name": "SNIPING",
+      "title": "Sniping mode (hold) (SNIPING)",
+      "shortName": "Snp"
+    },
+    {
+      "name": "SNP_TOG",
+      "title": "Sniping mode toggle (SNP_TOG)",
+      "shortName": "SnpT"
+    },
+    {
+      "name": "DRGSCRL",
+      "title": "Drag-scroll mode (hold) (DRGSCRL)",
+      "shortName": "Drg"
+    },
+    {
+      "name": "DRG_TOG",
+      "title": "Drag-scroll mode toggle (DRG_TOG)",
+      "shortName": "DrgT"
+    },
+    {
+      "name": "CURSOR",
+      "title": "Cursor mode (hold) (CURSOR)",
+      "shortName": "Cur"
+    },
+    {
+      "name": "CUR_TOG",
+      "title": "Cursor mode toggle (CUR_TOG)",
+      "shortName": "CurT"
+    },
+    {
+      "name": "PBRIGHT",
+      "title": "Brightness mode (hold) (PBRIGHT)",
+      "shortName": "Brt"
+    },
+    {
+      "name": "PBRIGHT_TOG",
+      "title": "Brightness mode toggle (PBRIGHT_TOG)",
+      "shortName": "BrtT"
+    },
+    {
+      "name": "PZOOM",
+      "title": "Zoom mode (hold) (PZOOM)",
+      "shortName": "Zoom"
+    },
+    {
+      "name": "PZOOM_TOG",
+      "title": "Zoom mode toggle (PZOOM_TOG)",
+      "shortName": "ZoomT"
+    },
+    {
+      "name": "PVOLUME",
+      "title": "Volume mode (hold) (PVOLUME)",
+      "shortName": "Vol"
+    },
+    {
+      "name": "PVOLUME_TOG",
+      "title": "Volume mode toggle (PVOLUME_TOG)",
+      "shortName": "VolT"
+    },
+    {
+      "name": "PTABS",
+      "title": "Tab switch mode (hold) (PTABS)",
+      "shortName": "Tabs"
+    },
+    {
+      "name": "PTABS_TOG",
+      "title": "Tab switch mode toggle (PTABS_TOG)",
+      "shortName": "TabsT"
+    },
+    {
+      "name": "PHIST",
+      "title": "History mode (hold) (PHIST)",
+      "shortName": "Hist"
+    },
+    {
+      "name": "PHIST_TOG",
+      "title": "History mode toggle (PHIST_TOG)",
+      "shortName": "HistT"
+    },
+    {
+      "name": "PCUSTOM1",
+      "title": "Custom mode 1 (hold) (PCUSTOM1)",
+      "shortName": "C1"
+    },
+    {
+      "name": "PCUSTOM1_TOG",
+      "title": "Custom mode 1 toggle (PCUSTOM1_TOG)",
+      "shortName": "C1T"
+    },
+    {
+      "name": "PCUSTOM2",
+      "title": "Custom mode 2 (hold) (PCUSTOM2)",
+      "shortName": "C2"
+    },
+    {
+      "name": "PCUSTOM2_TOG",
+      "title": "Custom mode 2 toggle (PCUSTOM2_TOG)",
+      "shortName": "C2T"
+    },
+    {
+      "name": "PCUSTOM3",
+      "title": "Custom mode 3 (hold) (PCUSTOM3)",
+      "shortName": "C3"
+    },
+    {
+      "name": "PCUSTOM3_TOG",
+      "title": "Custom mode 3 toggle (PCUSTOM3_TOG)",
+      "shortName": "C3T"
+    },
+    {
+      "name": "PCUSTOM4",
+      "title": "Custom mode 4 (hold) (PCUSTOM4)",
+      "shortName": "C4"
+    },
+    {
+      "name": "PCUSTOM4_TOG",
+      "title": "Custom mode 4 toggle (PCUSTOM4_TOG)",
+      "shortName": "C4T"
+    },
+    {
+      "name": "PCUSTOM5",
+      "title": "Custom mode 5 (hold) (PCUSTOM5)",
+      "shortName": "C5"
+    },
+    {
+      "name": "PCUSTOM5_TOG",
+      "title": "Custom mode 5 toggle (PCUSTOM5_TOG)",
+      "shortName": "C5T"
+    },
+    {
+      "name": "INVX",
+      "title": "Invert X axis (INVX)",
+      "shortName": "InvX"
+    },
+    {
+      "name": "INVY",
+      "title": "Invert Y axis (INVY)",
+      "shortName": "InvY"
+    }
+  ],
+  "keycodes": [
+    "qmk_rgb_matrix_keycodes"
+  ],
+  "menus": [
+    "qmk_rgb_matrix"
+  ],
+  "layouts": {
+    "keymap": [
+      [{"x": 3}, "0,3", {"x": 8}, "4,3"],
+      [{"y": -0.75, "x": 2}, "0,2", {"x": 1}, "0,4", "0,5", {"x": 4}, "4,5", "4,4", {"x": 1}, "4,2"],
+      [{"y": -0.75}, "0,0", "0,1", {"x": 12}, "4,1", "4,0"],
+      [{"y": -0.5, "x": 3}, "1,3", {"x": 8}, "5,3"],
+      [{"y": -0.75, "x": 2}, "1,2", {"x": 1}, "1,4", "1,5", {"x": 4}, "5,5", "5,4", {"x": 1}, "5,2"],
+      [{"y": -0.75}, "1,0", "1,1", {"x": 12}, "5,1", "5,0"],
+      [{"y": -0.5, "x": 3}, "2,3", {"x": 8}, "6,3"],
+      [{"y": -0.75, "x": 2}, "2,2", {"x": 1}, "2,4", "2,5", {"x": 4}, "6,5", "6,4", {"x": 1}, "6,2"],
+      [{"y": -0.75}, "2,0", "2,1", {"x": 12}, "6,1", "6,0"],
+      [{"r": 10, "y": -0.9, "x": 5.05}, "3,3"],
+      [{"r": 20.5, "y": -2.2, "x": 6.7}, "3,4\n\n\n\n\n\n\n\n\ne0"],
+      [{"r": 30, "y": -2.3, "x": 8.1}, "3,1"],
+      [{"r": -30, "y": 6.95, "x": 4.7}, "7,1"],
+      [{"r": -20.5, "y": -2.03, "x": 7.25}, "7,3"]
+    ]
+  }
+}

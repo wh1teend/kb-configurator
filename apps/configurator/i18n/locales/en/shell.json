@@ -1,0 +1,103 @@
+{
+  "shell": {
+    "configurator": "Configurator",
+    "navigation": "Keyboard configuration",
+    "sidebarTitle": "Navigation",
+    "sidebarDescription": "Keyboard configuration pages",
+    "expand": "Expand sidebar",
+    "collapse": "Collapse sidebar",
+    "toggleNav": "Open navigation",
+    "disconnect": "Disconnect",
+    "nav": {
+      "keymap": "Keymap",
+      "combos": "Combos",
+      "macros": "Macros",
+      "apps": "Apps",
+      "settings": "Settings",
+      "rgb": "Lighting",
+      "pointer": "Pointer",
+      "actions": "Tap Dance",
+      "test": "Test keyboard",
+      "design": "Design"
+    },
+    "group": {
+      "keyboard": "Keyboard",
+      "computer": "Computer",
+      "tools": "Tools"
+    },
+    "commands": {
+      "title": "Command palette",
+      "description": "Search commands and press Enter to run one.",
+      "search": "Search commands…",
+      "empty": "No matching commands.",
+      "connect": "Connect a keyboard",
+      "keys": "Keys",
+      "text": "Text",
+      "en": "Switch to English",
+      "ru": "Switch to Russian",
+      "group": {
+        "navigation": "Go to",
+        "layers": "Layers",
+        "keycodes": "Keycodes",
+        "actions": "Actions",
+        "language": "Interface language"
+      }
+    },
+    "unavailable": {
+      "argos": "Requires Argos-enabled firmware",
+      "rgb": "This keyboard has no RGB lighting",
+      "label": "{page} — {reason}"
+    },
+    "recovery": {
+      "title": "Lost sync with the keyboard",
+      "description": "Reconnect to resume sending commands.",
+      "working": "Reconnecting…",
+      "action": "Reconnect"
+    },
+    "firmwareWarning": {
+      "title": "Argos firmware not detected",
+      "description": "Combos, key actions (Tap Dance), per-key RGB, trackball modes and term settings are unavailable.",
+      "guidance": "Install Argos-enabled firmware to use these features, such as the Charybdis builds in {path}.",
+      "dismiss": "Dismiss Argos firmware warning"
+    },
+    "info": {
+      "title": "Keyboard information",
+      "label": "Keyboard information: {model}",
+      "via": "VIA {version} · {argos}",
+      "argosDetected": "Argos detected",
+      "argosMissing": "Argos not detected",
+      "pointingSide": "Primary pointing side",
+      "unverified": "{half} · not verified by firmware",
+      "protocol": "VIA protocol",
+      "layerCount": "Layers",
+      "encoderSlots": "Encoder slots",
+      "unknownCount": "Detected · count unknown",
+      "argosProtocol": "Argos protocol",
+      "notDetected": "Not detected",
+      "pointing": "Pointing controls",
+      "supported": "Supported",
+      "definition": "VIA definition",
+      "custom": "Custom",
+      "builtIn": "Built-in",
+      "hardware": "Hardware",
+      "unknownEncoder": "The firmware reports encoders, but not how many. Select the halves that have one.",
+      "singleEncoder": "The firmware reports one encoder. Select the half where it is installed.",
+      "encoderConflict": "The detected encoders do not fit alongside the configured pointing devices. Each Charybdis half can hold one or the other.",
+      "confirmTouchpad": "Per-key RGB needs a confirmed Cirque or Procyon touchpad. Select the installed hardware and apply.",
+      "customLayout": "Your custom definition still controls the key layout.",
+      "apply": "Apply hardware"
+    },
+    "hardware": {
+      "left": "Left half",
+      "right": "Right half",
+      "pointer": "Pointing device",
+      "component": "Hardware",
+      "trackball": "Trackball",
+      "cirque": "Cirque touchpad",
+      "procyon": "Procyon touchpad",
+      "detected": "Pointing device detected on this half",
+      "encoder": "Encoder",
+      "controlLabel": "{control} — {half}"
+    }
+  }
+}

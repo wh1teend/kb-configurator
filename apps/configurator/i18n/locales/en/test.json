@@ -1,0 +1,20 @@
+{
+  "test": {
+    "title": "Test keyboard",
+    "matrixUnavailable": "Matrix unavailable",
+    "matrixActive": "Matrix active",
+    "matrixLocked": "Matrix locked",
+    "matrixIdle": "Matrix locked or idle",
+    "viaHint": "VIA shows physical switches, including layer-hold (MO) keys.",
+    "browserHint": "Browser events active. Pure layer-hold (MO) keys can’t be captured by the browser and are greyed out.",
+    "unlockHint": "Hold the two outermost top keys together: three white blinks mean the matrix is unlocked; green means it’s locked. Try pressing a key after unlocking.",
+    "layer": "Layer",
+    "simulateUnlock": "Simulate unlock",
+    "simulatePressHint": "Click a key to simulate a physical press.",
+    "switchesTested": "Switches tested: {count} of {total}",
+    "reset": "Reset",
+    "resetCommand": "Reset keyboard tester",
+    "readKeymapError": "Could not read keymap: {error}",
+    "readMatrixError": "Could not read switch matrix: {error}"
+  }
+}
