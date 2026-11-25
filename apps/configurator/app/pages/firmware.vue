@@ -7,7 +7,7 @@ import { Card, CardContent } from '~/components/ui/card'
 import { Progress } from '~/components/ui/progress'
 import { flashFirmware, PICOBOOT_FILTER, PicobootError, webUsb, type FlashProgress } from '~/lib/flash/picoboot'
 import { MAX_UF2_BYTES, parseUf2, Uf2Error, type Uf2Firmware } from '~/lib/flash/uf2'
-import manifest from '../../public/firmware/manifest.json'
+import manifest from '../../public/uf2/manifest.json'
 
 const { t, n } = useI18n()
 const { session, status, model, modelName, demo, webHidAvailable, connect, disconnect } = useKeyboard()
@@ -92,7 +92,7 @@ function chooseBundled(build: typeof manifest[number]) {
 
 function loadBundled(build: typeof manifest[number]) {
   return loadImage(build.label, async () => {
-    const response = await fetch(`${appBase}firmware/${build.file}`)
+    const response = await fetch(`${appBase}uf2/${build.file}`)
     if (!response.ok) throw new Error(t('firmware.errors.download'))
     const buffer = await response.arrayBuffer()
     if (buffer.byteLength !== build.size) throw new Error(t('firmware.errors.checksum'))

@@ -4,7 +4,8 @@ import { pathToFileURL } from 'node:url'
 
 // Default: the UF2s `moon run qmk:build` leaves in firmware/qmk; override with FIRMWARE_DIR.
 const source = process.env.FIRMWARE_DIR ? pathToFileURL(`${process.env.FIRMWARE_DIR}/`) : new URL('../../../firmware/qmk/', import.meta.url)
-const output = new URL('../public/firmware/', import.meta.url)
+// Not public/firmware: a directory there shadows the /firmware page on static hosts.
+const output = new URL('../public/uf2/', import.meta.url)
 const builds = [
   { model: 'Charybdis Nano (3×5)', matrix: '3x5' },
   { model: 'Charybdis Mini (3×6)', matrix: '3x6' },

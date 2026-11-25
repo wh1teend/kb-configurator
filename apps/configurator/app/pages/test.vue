@@ -49,6 +49,9 @@ const visible = ref(false)
 const simulatedUnlock = ref(false)
 const matrixError = ref(false)
 const matrixPressed = shallowRef(new Set<string>())
+// VIA reports a locked and an idle matrix the same way. After the first physical press arrives, stay
+// on matrix input: browser key events would also light every key sharing a keycode, from any keyboard.
+const matrixSeen = ref(false)
 const browserHeld = shallowRef(new Set<number>())
 const covered = shallowRef(new Set<string>())
 
@@ -74,7 +77,7 @@ const browserPressed = computed(() => {
   return result
 })
 const matrixActive = computed(() => !matrixError.value && Boolean(
-  matrixPressed.value.size || (simulator.value && simulatedUnlock.value),
+  matrixSeen.value || matrixPressed.value.size || (simulator.value && simulatedUnlock.value),
 ))
 const pressed = computed(() => matrixActive.value ? matrixPressed.value : browserPressed.value)
 const matrixStatus = computed(() => {
@@ -125,6 +128,7 @@ watch([session, status, layer], ([current, connection, index], _, onCleanup) => 
 
 watch([visible, session, status], ([shown, current, connection], _, onCleanup) => {
   matrixPressed.value = new Set()
+  matrixSeen.value = false
   matrixError.value = false
   const matrix = current?.info.matrix
   if (!shown || !current || !matrix || connection !== 'connected') return
@@ -142,6 +146,7 @@ watch([visible, session, status], ([shown, current, connection], _, onCleanup) =
         if (state[row]?.[col]) next.add(`${row},${col}`)
       }
       if (next.size !== matrixPressed.value.size || [...next].some(id => !matrixPressed.value.has(id))) matrixPressed.value = next
+      if (next.size) matrixSeen.value = true
       timer = setTimeout(() => { void poll() }, Math.max(0, 1000 / 30 - (performance.now() - start)))
     } catch (error) {
       if (!active) return
