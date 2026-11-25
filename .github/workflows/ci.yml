@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, signed-bootloader]
+    branches: [main]
   pull_request:
-    branches: [main, signed-bootloader]
+    branches: [main]
 
 permissions:
   contents: read
