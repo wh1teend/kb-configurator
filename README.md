@@ -25,6 +25,7 @@ Run the commands below from the repository root using `mise exec --`, or activat
 | `pnpm generate` | Configurator static site in `apps/configurator/.output/public` |
 | `moon run agent:build agent:test agent:clippy` | Desktop agent build, tests and lint |
 | `moon run qmk:build` | EC11 RP2040 builds for Charybdis 3x6 and 3x5 |
+| `moon run configurator:sync-firmware` | Build both EC11 images and bundle them into the configurator's `/firmware` page |
 | `moon run :test` | All tests for projects present on this branch |
 | `moon run bootloader:build` | Build bkboot on `signed-bootloader` only |
 | `moon run protocol:generate` / `moon run protocol:check` | Regenerate or check the shared protocol declarations |

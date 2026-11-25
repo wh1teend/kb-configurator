@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 
-// Built UF2s live outside the repos; override with FIRMWARE_DIR.
-const source = pathToFileURL(`${process.env.FIRMWARE_DIR ?? `${homedir()}/Documents/Keyboards/Firmwares/ec11`}/`)
+// Default: the UF2s `moon run qmk:build` leaves in firmware/qmk; override with FIRMWARE_DIR.
+const source = process.env.FIRMWARE_DIR ? pathToFileURL(`${process.env.FIRMWARE_DIR}/`) : new URL('../../../firmware/qmk/', import.meta.url)
 const output = new URL('../public/firmware/', import.meta.url)
 const builds = [
   { model: 'Charybdis Nano (3×5)', matrix: '3x5' },
