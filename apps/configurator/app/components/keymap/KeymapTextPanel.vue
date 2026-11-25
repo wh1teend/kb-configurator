@@ -3,20 +3,26 @@ import { TypeIcon } from '@lucide/vue'
 import KeymapTextEditor from '~/components/keymap/KeymapTextEditor.vue'
 import { Alert, AlertDescription } from '~/components/ui/alert'
 import { Badge } from '~/components/ui/badge'
+import KbPickerChoice from '~/components/kb/KbPickerChoice.vue'
+import { TooltipProvider } from '~/components/ui/tooltip'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '~/components/ui/empty'
 import { Skeleton } from '~/components/ui/skeleton'
 import { layoutEncoderIndices } from '~/lib/keyboards'
+import { TEXT_SLOT_KEYCODE_BASE } from '~/lib/protocol/textSlots'
 import type { TextSlotUsage } from '~/lib/textSlotAllocation'
 
 type TextMode = 'assign' | 'edit' | 'split'
 const props = defineProps<{
   activeTab: boolean
+  /** A key is selected on the board, so clicking a text tile puts it on that key. */
+  canAssign: boolean
   disabled: boolean
   revision: number
   layerNames: readonly string[]
   inspect: (isCurrent: () => boolean) => Promise<TextSlotUsage>
   submit: (layer: number, id: string, slot: number, text: string, mode: TextMode, clearHistory?: boolean) => Promise<void>
 }>()
+const emit = defineEmits<{ assign: [code: number] }>()
 const { t } = useI18n()
 const { session, layout } = useKeyboard()
 const { cache, slots, problem, loading } = useTextAssignmentInventory(
@@ -42,6 +48,9 @@ const rows = computed(() => {
     }),
   )
 })
+// One tile per text; several keys can share a slot.
+const texts = computed(() => [...new Map(rows.value.map(row => [row.slot, row.text])).entries()]
+  .map(([slot, text]) => ({ slot, code: TEXT_SLOT_KEYCODE_BASE + slot, text })))
 </script>
 
 <template>
@@ -66,24 +75,43 @@ const rows = computed(() => {
         <EmptyDescription>{{ t('keymap.textWorkspace.emptyHint') }}</EmptyDescription>
       </EmptyHeader>
     </Empty>
-    <div v-else class="flex flex-col gap-3">
-      <h2 class="text-sm font-semibold">{{ t('keymap.textWorkspace.title') }}</h2>
-      <ul class="divide-y">
-        <li v-for="row in rows" :key="`${row.layer}:${row.id}`" class="flex flex-wrap items-start justify-between gap-3 py-3">
-          <div class="flex min-w-0 flex-1 basis-48 flex-col gap-1">
-            <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-              <Badge variant="outline" class="font-mono">TS_{{ row.slot }}</Badge>
-              <span class="text-sm text-muted-foreground">{{ row.label }}</span>
-            </div>
-            <p dir="auto" class="max-h-36 overflow-auto text-sm wrap-anywhere whitespace-pre-wrap">{{ row.text || t('keymap.empty') }}</p>
+    <div v-else class="flex flex-col gap-4">
+      <div class="flex flex-col gap-2">
+        <h2 class="text-sm font-semibold">{{ t('keymap.textWorkspace.palette') }}</h2>
+        <p class="text-sm text-pretty text-muted-foreground">{{ t('keymap.textWorkspace.assignHint') }}</p>
+        <TooltipProvider>
+          <div class="flex flex-wrap gap-1.5">
+            <KbPickerChoice
+              v-for="item in texts" :key="item.slot" :code="item.code" :title="item.text || t('keymap.empty')"
+              :disabled="disabled || !canAssign" :allow-drag="!disabled" @pick="emit('assign', $event)"
+            >
+              <span class="flex max-w-48 flex-col items-start gap-0.5 py-1 text-start">
+                <span dir="auto" class="line-clamp-2 wrap-anywhere">{{ item.text || t('keymap.empty') }}</span>
+                <span class="font-mono text-[0.625rem] text-muted-foreground">TS_{{ item.slot }}</span>
+              </span>
+            </KbPickerChoice>
           </div>
-          <KeymapTextEditor
-            :target="`${row.layer}:${row.id}`" :slot="row.slot" :disabled="disabled"
-            :inspect="async () => row.references"
-            :submit="(text, mode, clear) => submit(row.layer, row.id, row.slot, text, mode, clear)"
-          />
-        </li>
-      </ul>
+        </TooltipProvider>
+      </div>
+      <div class="flex flex-col gap-1">
+        <h2 class="text-sm font-semibold">{{ t('keymap.textWorkspace.title') }}</h2>
+        <ul class="divide-y">
+          <li v-for="row in rows" :key="`${row.layer}:${row.id}`" class="flex flex-wrap items-start justify-between gap-3 py-3">
+            <div class="flex min-w-0 flex-1 basis-48 flex-col gap-1">
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <Badge variant="outline" class="font-mono">TS_{{ row.slot }}</Badge>
+                <span class="text-sm text-muted-foreground">{{ row.label }}</span>
+              </div>
+              <p dir="auto" class="max-h-36 overflow-auto text-sm wrap-anywhere whitespace-pre-wrap">{{ row.text || t('keymap.empty') }}</p>
+            </div>
+            <KeymapTextEditor
+              :target="`${row.layer}:${row.id}`" :slot="row.slot" :disabled="disabled"
+              :inspect="async () => row.references"
+              :submit="(text, mode, clear) => submit(row.layer, row.id, row.slot, text, mode, clear)"
+            />
+          </li>
+        </ul>
+      </div>
     </div>
   </section>
 </template>

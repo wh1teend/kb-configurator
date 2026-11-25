@@ -155,7 +155,7 @@ function pick(code: number) {
 }
 
 function dropKeycode(id: string, code: number) {
-  if (locked.value || tab.value !== 'keys' || codeAt(id, layer.value) === undefined) return
+  if (locked.value || (tab.value !== 'keys' && tab.value !== 'text') || codeAt(id, layer.value) === undefined) return
   selected.value = id
   return assignKey(id, code, true)
 }
@@ -496,7 +496,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
     <h1 class="text-xl font-semibold">{{ t('keymap.title') }}</h1>
     <KeymapBoard
       v-model="layer" :selected="boardSelection" :busy="locked" :pointer-dpi="trackball?.normalDpi"
-      :pointer-editor="tab === 'keys'" :accept-keycode-drop="tab === 'keys' && !!data"
+      :pointer-editor="tab === 'keys'" :accept-keycode-drop="(tab === 'keys' || tab === 'text') && !!data"
       :highlights="tab === 'combos' ? combosPanel?.triggerHighlights : undefined" :disabled-slots="boardDisabledSlots"
       @select="selectKey" @assign="dropKeycode" @rearrange="dropBoardKey"
       @blank="deselect" @rename="rename" @add="startAdd" @delete="removeLayer"
@@ -611,8 +611,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
           :blocked="busy" @changed="textRevision++" />
       </TabsContent>
       <TabsContent value="text" force-mount v-show="tab === 'text'">
-        <KeymapTextPanel v-if="visited.has('text')" :active-tab="tab === 'text'" :disabled="locked" :layer-names="layerNames" :revision="textRevision"
-          :inspect="inspectCurrentTextSlots" :submit="editListedText" />
+        <KeymapTextPanel v-if="visited.has('text')" :active-tab="tab === 'text'" :can-assign="!pickerDisabled" :disabled="locked" :layer-names="layerNames" :revision="textRevision"
+          :inspect="inspectCurrentTextSlots" :submit="editListedText" @assign="pick" />
       </TabsContent>
     </Tabs>
     <Dialog :open="!!addPreview" @update:open="open => { if (!open) cancelAdd() }">
