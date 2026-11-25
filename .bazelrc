@@ -1,0 +1,2 @@
+# Keep Bazel convenience symlinks out of the repository root.
+build --symlink_prefix=.bazel/
