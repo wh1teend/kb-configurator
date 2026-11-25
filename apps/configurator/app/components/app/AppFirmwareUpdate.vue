@@ -94,7 +94,8 @@ async function waitForDevice(find: () => Promise<HidDeviceLike | undefined>) {
   } while (performance.now() < deadline)
 }
 
-async function update() {
+/** `fromUpdater`: the keyboard already runs bkboot, possibly not yet granted, so pick it directly. */
+async function update(fromUpdater = false) {
   const firmware = selected.value?.firmware
   if (!firmware || disabled.value || installedVersion.value !== undefined) return
   busy.value = true
@@ -103,7 +104,7 @@ async function update() {
   try {
     let updater: HidDeviceLike | null | undefined
     // Nothing connected and no updater waiting: ask for the keyboard within this click's user gesture.
-    if (!session.value && !target.value && webHidAvailable && !(await getGrantedUpdaters()).length) {
+    if (!fromUpdater && !session.value && !target.value && webHidAvailable && !(await getGrantedUpdaters()).length) {
       phase.value = 'choose'
       try { await connect() } catch (error) {
         if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
@@ -111,7 +112,7 @@ async function update() {
       if (!session.value) return
       if (!capable.value) throw new BkbootError('device')
     }
-    if (capable.value && !target.value) {
+    if (!fromUpdater && capable.value && !target.value) {
       phase.value = 'enter'
       const current = updaterTarget()
       if (!current) throw new BkbootError('device')
@@ -200,8 +201,14 @@ async function reconnectKeyboard() {
             <Button v-if="demoUpdater" type="button" variant="outline" :disabled="disabled" @click="chooseDemoFile">
               {{ t('firmware.signed.demoFile') }}
             </Button>
-            <Button v-if="installedVersion === undefined" type="button" :disabled="disabled || !selected" @click="update">
+            <Button v-if="installedVersion === undefined" type="button" :disabled="disabled || !selected" @click="update()">
               {{ t(target && !demoUpdater ? 'firmware.signed.connectUpdater' : 'firmware.signed.update') }}
+            </Button>
+            <Button
+              v-if="installedVersion === undefined && !capable && !target && !demoUpdater && webHidAvailable"
+              type="button" variant="ghost" :disabled="disabled || !selected" @click="update(true)"
+            >
+              {{ t('firmware.signed.alreadyUpdater') }}
             </Button>
           </div>
           <p v-if="selected" class="text-sm wrap-anywhere tabular-nums" role="status">
