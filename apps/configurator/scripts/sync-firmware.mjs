@@ -12,7 +12,8 @@ const builds = [
 const files = await Promise.all(builds.map(async ({ model, matrix }) => {
   const file = `bastardkb_charybdis_${matrix}_splinktegrated_rev1_ec11.uf2`
   const bytes = await readFile(new URL(file, source))
-  return { bytes, manifest: { file, model, label: `${model} · Splinktegrated rev1 · EC11`, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } }
+  // modelId matches the configurator's ModelId so the connected keyboard can pick its build.
+  return { bytes, manifest: { file, model, modelId: `charybdis-${matrix}`, label: `${model} · Splinktegrated rev1 · EC11`, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } }
 }))
 await mkdir(output, { recursive: true })
 await Promise.all(files.map(({ bytes, manifest }) => writeFile(new URL(manifest.file, output), bytes)))

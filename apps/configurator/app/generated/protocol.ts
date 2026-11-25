@@ -6,6 +6,7 @@ export const BKBOOT_LOAD_ADDRESS = 268500992
 export const BKBOOT_VIA_VALUE = 128
 export const BKBOOT_VIA_CAPABILITY = [66, 75, 66, 1] as const
 export const BKBOOT_VIA_ENTER = 1
+export const ROM_BOOTSEL_VIA_CAPABILITY = [82, 79, 77, 1] as const
 export const BKBOOT_USB_PID = 45057
 export const BKBOOT_REPORT_BYTES = 64
 export const BKBOOT_CHUNK_BYTES = 57
