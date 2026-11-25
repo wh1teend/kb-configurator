@@ -219,6 +219,21 @@ static enum bk_status install(struct bkboot *boot) {
     return state_append(boot, boot->version, NULL);
 }
 
+enum bk_status bk_install_staged(struct bkboot *boot) {
+    // Copy to RAM first: the checks and the install then use bytes that can no longer change.
+    const uint8_t *staged = boot->flash.mapped + BK_STAGING_OFFSET;
+    memcpy(boot->header, staged, BK_HEADER_SIZE);
+    enum bk_status status = verify_header(boot, boot->header, &boot->version, &boot->image_size);
+    if (status != BK_OK) return status;
+    if (boot->app_valid && boot->version == boot->installed_version &&
+        !memcmp(boot->header + BK_MANIFEST_DIGEST_OFFSET,
+                boot->flash.mapped + BK_HEADER_OFFSET + BK_MANIFEST_DIGEST_OFFSET, BK_DIGEST_SIZE)) {
+        return BK_OK; // already installed: a repeated request must not rewrite flash
+    }
+    memcpy(boot->image, staged + BK_HEADER_SIZE, boot->image_size);
+    return install(boot);
+}
+
 static enum bk_status info(const struct bkboot *boot, uint8_t page, uint8_t *r) {
     if (page == BK_INFO_SUMMARY) {
         r[BK_INFO_PROTOCOL_OFFSET] = BK_PROTOCOL_VERSION;

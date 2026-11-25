@@ -1,14 +1,19 @@
 constants:
-  BKBOOT_FLASH_BASE: {value: 0x10000000, boot: BK_XIP_BASE, js: true}
+  BKBOOT_FLASH_BASE: {value: 0x10000000, boot: BK_XIP_BASE, c: WH1TEEND_BKBOOT_FLASH_BASE, js: true}
   BKBOOT_STATE_A: {value: 0xE000, boot: BK_STATE_A, js: true}
   BKBOOT_STATE_B: {value: 0xF000, boot: BK_STATE_B, ts: false}
-  BKBOOT_APP_OFFSET: {value: 0x10000, boot: BK_APP_OFFSET, ts: false}
+  BKBOOT_APP_OFFSET: {value: 0x10000, boot: BK_APP_OFFSET, c: WH1TEEND_BKBOOT_APP_OFFSET, ts: false}
   BKBOOT_LOAD_ADDRESS: {value: 0x10010000, boot: BK_APP_ADDRESS, js: true}
-  BKBOOT_HEADER_OFFSET: {value: 0x40000, boot: BK_HEADER_OFFSET, ts: false}
-  BKBOOT_FLASH_USED: {value: 0x41000, boot: BK_FLASH_USED, ts: false}
-  BKBOOT_SECTOR_BYTES: {value: 4096, boot: BK_SECTOR_SIZE, ts: false}
-  BKBOOT_PAGE_BYTES: {value: 256, boot: BK_PAGE_SIZE, ts: false, js: true}
+  BKBOOT_HEADER_OFFSET: {value: 0x40000, boot: BK_HEADER_OFFSET, c: WH1TEEND_BKBOOT_HEADER_OFFSET, ts: false}
+  BKBOOT_FLASH_USED: {value: 0x41000, boot: BK_FLASH_USED, c: WH1TEEND_BKBOOT_FLASH_USED, ts: false}
+  BKBOOT_SECTOR_BYTES: {value: 4096, boot: BK_SECTOR_SIZE, c: WH1TEEND_BKBOOT_SECTOR_BYTES, ts: false}
+  BKBOOT_PAGE_BYTES: {value: 256, boot: BK_PAGE_SIZE, c: WH1TEEND_BKBOOT_PAGE_BYTES, ts: false, js: true}
   BKBOOT_SCRATCH_MAGIC: {value: 0x424B4254, boot: BK_SCRATCH_MAGIC, c: WH1TEEND_BKBOOT_SCRATCH_MAGIC, ts: false}
+  # Split clone: the other half's app stages a whole .bkfw (header, then image) at this flash offset and
+  # reboots with BKBOOT_STAGED_MAGIC; bkboot verifies it like a USB package and installs it.
+  BKBOOT_STAGED_MAGIC: {value: 0x424B5347, boot: BK_STAGED_MAGIC, c: WH1TEEND_BKBOOT_STAGED_MAGIC, ts: false}
+  BKBOOT_STAGING_OFFSET: {value: 0x100000, boot: BK_STAGING_OFFSET, c: WH1TEEND_BKBOOT_STAGING_OFFSET, ts: false}
+  BKBOOT_STAGING_BYTES: {value: 0x31000, boot: BK_STAGING_SIZE, c: WH1TEEND_BKBOOT_STAGING_BYTES, ts: false}
   BKBOOT_VIA_VALUE: {value: 0x80, c: WH1TEEND_BKBOOT_VIA_VALUE}
   BKBOOT_VIA_CAPABILITY: {value: [0x42, 0x4B, 0x42, 1], c: WH1TEEND_BKBOOT_VIA_CAPABILITY}
   BKBOOT_VIA_ENTER: {value: 1, c: WH1TEEND_BKBOOT_VIA_ENTER}
@@ -21,7 +26,7 @@ constants:
   BKBOOT_USAGE: {value: 0x61, boot: BK_USAGE, ts: false}
   BKBOOT_REPORT_BYTES: {value: 64, boot: BK_REPORT_SIZE}
   BKBOOT_CHUNK_BYTES: {value: 57, boot: BK_CHUNK_SIZE}
-  BKBOOT_MAX_IMAGE: {value: 196608, boot: BK_MAX_IMAGE, js: true}
+  BKBOOT_MAX_IMAGE: {value: 196608, boot: BK_MAX_IMAGE, c: WH1TEEND_BKBOOT_MAX_IMAGE, js: true}
   BKBOOT_MIN_IMAGE: {value: 8, boot: BK_MIN_IMAGE, js: true}
   BKBOOT_BOARD_BYTES: {value: 60, boot: BK_BOARD_MAX, js: true}
   BKBOOT_PROTOCOL_VERSION: {value: 1, boot: BK_PROTOCOL_VERSION}
@@ -29,9 +34,9 @@ constants:
   BKBOOT_INFO_BOARD: {value: 1, boot: BK_INFO_BOARD}
   BKFW_MANIFEST_BYTES: {value: 112, boot: BK_MANIFEST_SIZE, js: true}
   BKFW_SIGNATURE_BYTES: {value: 64, boot: BK_SIGNATURE_SIZE, ts: false}
-  BKFW_HEADER_BYTES: {value: 176, boot: BK_HEADER_SIZE, js: true}
+  BKFW_HEADER_BYTES: {value: 176, boot: BK_HEADER_SIZE, c: WH1TEEND_BKFW_HEADER_BYTES, js: true}
   BKFW_DIGEST_BYTES: {value: 32, boot: BK_DIGEST_SIZE}
-  BKFW_MAGIC: {value: BKFW, boot: BK_MANIFEST_MAGIC, js: true, ts: false}
+  BKFW_MAGIC: {value: BKFW, boot: BK_MANIFEST_MAGIC, c: WH1TEEND_BKFW_MAGIC, js: true, ts: false}
   BKFW_MAGIC_BE: {value: 0x424B4657}
   BKFW_FORMAT: {value: 1, boot: BK_MANIFEST_FORMAT, js: true}
   BKFW_HALVES: {value: [any, left, right], js: true}
@@ -39,8 +44,8 @@ constants:
   BKFW_HALF_OFFSET: {value: 5, boot: BK_MANIFEST_HALF_OFFSET, js: true}
   BKFW_BOARD_LENGTH_OFFSET: {value: 6, boot: BK_MANIFEST_BOARD_LENGTH_OFFSET, js: true}
   BKFW_RESERVED_OFFSET: {value: 7, boot: BK_MANIFEST_RESERVED_OFFSET}
-  BKFW_VERSION_OFFSET: {value: 8, boot: BK_MANIFEST_VERSION_OFFSET, js: true}
-  BKFW_IMAGE_SIZE_OFFSET: {value: 12, boot: BK_MANIFEST_IMAGE_SIZE_OFFSET, js: true}
+  BKFW_VERSION_OFFSET: {value: 8, boot: BK_MANIFEST_VERSION_OFFSET, c: WH1TEEND_BKFW_VERSION_OFFSET, js: true}
+  BKFW_IMAGE_SIZE_OFFSET: {value: 12, boot: BK_MANIFEST_IMAGE_SIZE_OFFSET, c: WH1TEEND_BKFW_IMAGE_SIZE_OFFSET, js: true}
   BKFW_LOAD_ADDRESS_OFFSET: {value: 16, boot: BK_MANIFEST_LOAD_ADDRESS_OFFSET, js: true}
   BKFW_DIGEST_OFFSET: {value: 20, boot: BK_MANIFEST_DIGEST_OFFSET, js: true}
   BKFW_BOARD_OFFSET: {value: 52, boot: BK_MANIFEST_BOARD_OFFSET, js: true}

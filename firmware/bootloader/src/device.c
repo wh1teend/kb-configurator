@@ -18,6 +18,9 @@ _Static_assert(BK_FLASH_USED % BK_SECTOR_SIZE == 0 && BK_APP_REGION_END % BK_SEC
                "app/header/backing boundaries must be sector-aligned");
 _Static_assert(BK_XIP_BASE + BK_FLASH_USED <= BK_APP_REGION_END && BK_APP_REGION_END <= 0x11000000u,
                "writes must stop before QMK backing and lie within the flash window");
+_Static_assert(BK_STAGING_OFFSET >= BK_FLASH_USED && BK_XIP_BASE + BK_STAGING_OFFSET + BK_STAGING_SIZE <= BK_APP_REGION_END,
+               "staged packages lie between the app header and QMK backing");
+_Static_assert(BK_HEADER_SIZE + BK_MAX_IMAGE <= BK_STAGING_SIZE, "a whole package fits in staging");
 
 static struct bkboot boot;
 volatile uint32_t bkboot_boot_verify_us;
@@ -86,13 +89,19 @@ void tud_umount_cb(void) {
 }
 
 int main(void) {
-    const bool stay = watchdog_hw->scratch[0] == BK_SCRATCH_MAGIC;
+    const uint32_t boot_request = watchdog_hw->scratch[0];
+    const bool stay = boot_request == BK_SCRATCH_MAGIC;
     watchdog_hw->scratch[0] = 0;
     const struct bk_flash flash = {(const uint8_t *)BK_XIP_BASE, erase_sector, program_page};
     bk_init(&boot, flash, BK_BOARD_ID, BK_DEVICE_HALF, board_public_key);
     uint64_t start = time_us_64();
     bool app_valid = bk_verify_installed(&boot);
     bkboot_boot_verify_us = (uint32_t)(time_us_64() - start);
+    if (boot_request == BK_STAGED_MAGIC) {
+        // Sent by the app after the other half streamed it a package; a rejected one changes nothing.
+        bk_install_staged(&boot);
+        app_valid = boot.app_valid;
+    }
     if (app_valid && !stay) jump_app();
 
     tusb_init();

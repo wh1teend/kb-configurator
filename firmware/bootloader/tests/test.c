@@ -11,7 +11,7 @@
 #define BOARD "bastardkb/charybdis/3x6/splinktegrated_rev1:ec11"
 
 static uint8_t pub[32], secret[64];
-static uint8_t flash[BK_FLASH_USED + BK_SECTOR_SIZE], snapshot[sizeof flash];
+static uint8_t flash[BK_STAGING_OFFSET + BK_STAGING_SIZE], snapshot[sizeof flash];
 static struct bkboot boot;
 static jmp_buf reset_env;
 static unsigned operation, reset_at, reset_part;
@@ -52,7 +52,7 @@ static void mount(uint8_t half) {
 static void fresh(void) {
     memset(flash, 0xff, sizeof flash);
     memset(flash, 0xa5, BK_STATE_A);
-    memset(flash + BK_FLASH_USED, 0x5a, BK_SECTOR_SIZE);
+    memset(flash + BK_FLASH_USED, 0x5a, sizeof flash - BK_FLASH_USED);
     operation = reset_at = 0;
     pending_op = header_op = erase_a_op = 0;
     mount(0);
@@ -234,6 +234,50 @@ static void invalid_packages(void) {
     assert(bk_verify_installed(&boot));
 }
 
+static void stage(const struct package *p) {
+    memcpy(flash + BK_STAGING_OFFSET, p->h, sizeof p->h);
+    memcpy(flash + BK_STAGING_OFFSET + BK_HEADER_SIZE, p->image, sizeof p->image);
+}
+
+static void staged(void) {
+    struct package old, next, p;
+    fresh();
+    make_package(&old, 2, BOARD, 0);
+    provision(&old);
+    assert(bk_verify_installed(&boot));
+    const unsigned before = operation;
+
+    // Every rejection happens before the first flash write; the fakes also reject writes to staging.
+    assert(bk_install_staged(&boot) == BK_BAD_MANIFEST);
+    make_package(&p, 1, BOARD, 0);
+    stage(&p);
+    assert(bk_install_staged(&boot) == BK_ROLLBACK);
+    make_package(&p, 3, "other/keyboard", 0);
+    stage(&p);
+    assert(bk_install_staged(&boot) == BK_WRONG_BOARD);
+    make_package(&p, 3, BOARD, 0);
+    p.h[BK_HEADER_SIZE - 1] ^= 1;
+    stage(&p);
+    assert(bk_install_staged(&boot) == BK_BAD_SIGNATURE);
+    make_package(&p, 3, BOARD, 0);
+    stage(&p);
+    flash[BK_STAGING_OFFSET + BK_HEADER_SIZE + 8] ^= 1;
+    assert(bk_install_staged(&boot) == BK_BAD_DIGEST);
+    stage(&old);
+    assert(bk_install_staged(&boot) == BK_OK);
+    assert(operation == before && boot.installed_version == 2);
+
+    make_package(&next, 3, BOARD, 0);
+    stage(&next);
+    assert(bk_install_staged(&boot) == BK_OK);
+    assert(!memcmp(flash + BK_APP_OFFSET, next.image, sizeof next.image));
+    assert(!memcmp(flash + BK_HEADER_OFFSET, next.h, sizeof next.h));
+    mount(0);
+    assert(bk_verify_installed(&boot));
+    assert_info(true, 3, 3);
+    assert(!memcmp(flash + BK_STAGING_OFFSET, next.h, sizeof next.h));
+}
+
 static void try_cut(const struct package *next) {
     if (setjmp(reset_env) == 0) {
         install(next);
@@ -318,6 +362,7 @@ int main(void) {
     protocol();
     invalid_packages();
     power_loss();
+    staged();
     crypto_wipe(secret, sizeof secret);
-    puts("bkboot protocol, signature/digest/rollback and flash-cut tests passed");
+    puts("bkboot protocol, signature/digest/rollback, flash-cut and staged-install tests passed");
 }

@@ -36,6 +36,8 @@ struct bkboot {
 void bk_init(struct bkboot *boot, struct bk_flash flash, const char *board,
              uint8_t half, const uint8_t public_key[32]);
 bool bk_verify_installed(struct bkboot *boot);
+// Install the package the app staged at BK_STAGING_OFFSET, with the same checks as a USB update.
+enum bk_status bk_install_staged(struct bkboot *boot);
 void bk_report(struct bkboot *boot, const uint8_t req[BK_REPORT_SIZE],
                uint8_t reply[BK_REPORT_SIZE]);
 uint32_t bk_get_u32(const uint8_t *p);
