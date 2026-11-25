@@ -1,0 +1,31 @@
+id: bootloader
+language: c
+
+tasks:
+  build:
+    script: |
+      cmake -S . -B build/firmware \
+        -DPICO_SDK_PATH="${PICO_SDK_PATH:?Set the Pico SDK 1.5.1 path with TinyUSB initialized}" \
+        -DBKBOOT_BOARD_ID="${BKBOOT_BOARD_ID:?Set the signed board ID}" \
+        -DBKBOOT_HALF="${BKBOOT_HALF-0}" \
+        -DBKBOOT_APP_REGION_END="${BKBOOT_APP_REGION_END:?Set the QMK flash backing start in hex}" \
+        -DBKBOOT_PUBLIC_KEY_HEX="${BKBOOT_PUBLIC_KEY_HEX:?Set the raw Ed25519 public key in hex}" &&
+      cmake --build build/firmware --parallel
+    outputs:
+      - build/firmware/bkboot.elf
+      - build/firmware/bkboot.uf2
+    options:
+      cache: false
+      runInCI: false
+
+  test:
+    command: ['bazelisk', 'test', '//firmware/bootloader:bkboot-test']
+    inputs:
+      - '**/*'
+      - '/.bazelrc'
+      - '/.bazelversion'
+      - '/MODULE.bazel'
+      - '/MODULE.bazel.lock'
+    options:
+      cache: false
+      runFromWorkspaceRoot: true

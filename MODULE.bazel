@@ -9,3 +9,5 @@ http_file(
     sha256 = "baec2a05fb56ad0195350127846b23e42799593635186c464c1a46ddaf631891",
     urls = ["https://raw.githubusercontent.com/bastardkb/bastardkb-qmk/70912524452a217d056f22658713e3932a1f016b/quantum/keycodes.h"],
 )
+
+include("//firmware/bootloader:deps.MODULE.bazel")
