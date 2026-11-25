@@ -36,7 +36,7 @@ export class HidTransport {
   private readonly stateListeners = new Set<(state: HidTransportState) => void>()
   private readonly unsolicitedListeners = new Set<(data: DataView) => void>()
 
-  constructor(private readonly device: HidDeviceLike, private readonly timeoutMs = 1000) {
+  constructor(private readonly device: HidDeviceLike, private readonly timeoutMs = 1000, private readonly reportSize = REPORT_SIZE) {
     if (!device.opened) throw new Error('Raw HID device is not open')
     device.addEventListener('inputreport', this.onInputReport)
   }
@@ -77,7 +77,7 @@ export class HidTransport {
   private enqueue(bytes: ArrayLike<number>, headerLength: number, timeoutMs: number, unsupportedHeaderByte?: HidRequestOptions['unsupportedHeaderByte']): Promise<HidReply | undefined> {
     if (this.state !== 'ready') return Promise.reject(this.stateError())
     if (!Number.isInteger(headerLength) || headerLength < 0 || headerLength > bytes.length ||
-        !Number.isInteger(bytes.length) || bytes.length < 1 || bytes.length > REPORT_SIZE ||
+        !Number.isInteger(bytes.length) || bytes.length < 1 || bytes.length > this.reportSize ||
         !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
       return Promise.reject(new RangeError('Invalid HID packet, header length, or timeout'))
     }
@@ -86,7 +86,7 @@ export class HidTransport {
       !Number.isInteger(unsupportedHeaderByte.value) || unsupportedHeaderByte.value < 0 || unsupportedHeaderByte.value > 255)) {
       return Promise.reject(new RangeError('Invalid unsupported HID header byte'))
     }
-    const report = new Uint8Array(REPORT_SIZE)
+    const report = new Uint8Array(this.reportSize)
     for (let i = 0; i < bytes.length; i++) {
       const byte = bytes[i]!
       if (!Number.isInteger(byte) || byte < 0 || byte > 255) return Promise.reject(new RangeError('Invalid HID byte'))
@@ -112,7 +112,7 @@ export class HidTransport {
       }
       const pending: Pending = {
         accept: (data) => {
-          if (!headerLength || data.byteLength !== REPORT_SIZE) return false
+          if (!headerLength || data.byteLength !== this.reportSize) return false
           const id = data.getUint8(0)
           if (id !== report[0] && id !== 0xff) return false
           for (let i = 1; i < headerLength; i++) {

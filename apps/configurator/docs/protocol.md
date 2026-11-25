@@ -185,7 +185,11 @@ Backup v8 saves tap-hold settings/overrides and all five OS profiles when suppor
 
 ## RP2040 firmware updates
 
-VIA `0B` is listed in `quantum/via.h` but is unhandled in this fork's `raw_hid_receive()` (`quantum/via.c:290–490`). It is not a Secure unlock issue. Use the board's RESET double-tap or BOOT while plugging in, then select the `2e8a:0003` USB boot ROM. The ROM cannot identify the keyboard model; choose a matching UF2 and flash each half separately.
+The supported VIA application answers `08 00 80` with `08 00 80 42 4B 42 01`. `07 00 80 01` echoes its request before rebooting into the signed updater. VIA `0B` is not used.
+
+The `a8f8:b001` updater uses unnumbered 64-byte HID reports on usage page `ff60`, usage `61`. Each reply echoes the command and tag and includes one status byte. The configurator checks the `.bkfw` manifest, board ID, half, version floor, image size and SHA-256 before upload. The updater authenticates the signature and verifies flash before acknowledging `FINISH`; the configurator then sends `REBOOT` and reconnects the keyboard. The first updater connection may require its own browser device-picker permission.
+
+**BOOT recovery:** Hold BOOT while plugging in the disconnected half, then select the `2e8a:0003` USB boot ROM. Double-tapping RESET is only an option on older firmware. The ROM cannot identify the keyboard model or authenticate a UF2; choose an image matching the exact hardware and intended flash layout, and flash each half separately. Do not use application-only `.bkfw` files for BOOT recovery.
 
 `node scripts/sync-firmware.mjs` copies the two local EC11 builds from `~/Documents/Keyboards/Firmwares/ec11` (override with `FIRMWARE_DIR`) and records lengths and SHA-256 hashes. The application validates the hash for bundled images and the block signatures, RP2040 family, complete numbering, and aligned XIP addresses for all images. Before erasing a partially covered 4 KiB sector, the configurator reads its current contents and overlays only pages supplied by the UF2. All pages in each erased sector are restored and verified. A power loss after an erase can still lose neighbouring data, and verification does not establish hardware compatibility.
 

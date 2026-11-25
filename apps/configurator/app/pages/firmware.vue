@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ArrowLeftIcon, CircleCheckIcon, TriangleAlertIcon } from '@lucide/vue'
+import AppFirmwareUpdate from '~/components/app/AppFirmwareUpdate.vue'
 import AppLanguageSwitch from '~/components/app/AppLanguageSwitch.vue'
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
 import { Button } from '~/components/ui/button'
@@ -15,6 +16,7 @@ const appBase = useRuntimeConfig().app.baseURL
 const firmware = shallowRef<{ image: Uf2Firmware; name: string; size: number }>()
 const progress = shallowRef<FlashProgress>()
 const busy = ref(false)
+const updateBusy = ref(false)
 const loadingFile = ref(false)
 const done = ref(false)
 const otherHalf = ref(false)
@@ -41,7 +43,7 @@ function describeError(error: unknown) {
 }
 
 async function loadImage(name: string, load: () => Promise<ArrayBuffer>) {
-  if (busy.value || loadingFile.value) return
+  if (busy.value || updateBusy.value || loadingFile.value) return
   firmware.value = undefined
   selectionError.value = undefined
   flashError.value = undefined
@@ -85,7 +87,7 @@ function chooseBundled(build: typeof manifest[number]) {
 async function flash() {
   const usb = webUsb()
   const selected = firmware.value
-  if (!usb || !selected || busy.value || loadingFile.value || done.value) return
+  if (!usb || !selected || busy.value || updateBusy.value || loadingFile.value || done.value) return
   flashError.value = undefined
   busy.value = true
   controller = new AbortController()
@@ -115,7 +117,7 @@ async function flashOtherHalf() {
 }
 
 function protectUnload(event: BeforeUnloadEvent) {
-  if (!progress.value) return
+  if (!progress.value && !updateBusy.value) return
   event.preventDefault()
   event.returnValue = ''
 }
@@ -124,7 +126,7 @@ onBeforeUnmount(() => {
   controller?.abort()
   window.removeEventListener('beforeunload', protectUnload)
 })
-onBeforeRouteLeave(() => !progress.value)
+onBeforeRouteLeave(() => !progress.value && !updateBusy.value)
 </script>
 
 <template>
@@ -139,12 +141,14 @@ onBeforeRouteLeave(() => !progress.value)
       <h1 class="text-2xl font-semibold text-balance">{{ t('firmware.title') }}</h1>
       <p class="max-w-prose text-sm text-pretty text-muted-foreground">{{ t('firmware.description') }}</p>
     </header>
+    <AppFirmwareUpdate v-model:busy="updateBusy" :disabled="busy || loadingFile" />
+    <h2 id="firmware-recovery" class="text-lg font-semibold text-balance">{{ t('firmware.recovery') }}</h2>
     <Alert v-if="!available">
       <TriangleAlertIcon aria-hidden="true" />
       <AlertTitle>{{ t('firmware.webUsbTitle') }}</AlertTitle>
       <AlertDescription>{{ t('firmware.webUsb') }}</AlertDescription>
     </Alert>
-    <Card class="py-0">
+    <Card class="py-0" aria-labelledby="firmware-recovery">
       <CardContent class="p-0">
         <ol class="divide-y divide-border">
           <li class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3 p-4 sm:p-5">
@@ -152,11 +156,11 @@ onBeforeRouteLeave(() => !progress.value)
             <section aria-labelledby="firmware-choose" class="flex min-w-0 flex-col gap-3 pt-0.5">
               <h2 id="firmware-choose" class="font-semibold">{{ t('firmware.choose') }}</h2>
               <div class="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" size="sm" :disabled="busy || loadingFile" @click="fileInput?.click()">
+                <Button type="button" variant="outline" size="sm" :disabled="busy || updateBusy || loadingFile" @click="fileInput?.click()">
                   {{ t('firmware.chooseFile') }}
                 </Button>
                 <input ref="fileInput" type="file" hidden accept=".uf2" @change="chooseFile">
-                <Button v-for="build in manifest" :key="build.file" type="button" variant="secondary" size="sm" :disabled="busy || loadingFile" @click="chooseBundled(build)">
+                <Button v-for="build in manifest" :key="build.file" type="button" variant="secondary" size="sm" :disabled="busy || updateBusy || loadingFile" @click="chooseBundled(build)">
                   {{ build.model }} EC11
                 </Button>
               </div>
@@ -173,7 +177,7 @@ onBeforeRouteLeave(() => !progress.value)
             <section aria-labelledby="firmware-backup" class="flex flex-col gap-2 pt-0.5">
               <h2 id="firmware-backup" class="font-semibold">{{ t('firmware.backup') }}</h2>
               <p class="text-sm text-pretty text-muted-foreground">{{ t('firmware.backupHint') }}</p>
-              <NuxtLink v-if="hasBackup && !busy" to="/settings#backup-heading" class="self-start text-sm font-medium underline underline-offset-4">
+              <NuxtLink v-if="hasBackup && !busy && !updateBusy" to="/settings#backup-heading" class="self-start text-sm font-medium underline underline-offset-4">
                 {{ t('firmware.backupLink') }}
               </NuxtLink>
             </section>
@@ -196,12 +200,12 @@ onBeforeRouteLeave(() => !progress.value)
                   <AlertTitle>{{ t('firmware.success') }}</AlertTitle>
                   <AlertDescription>{{ t('firmware.splitSuccess') }}</AlertDescription>
                 </Alert>
-                <Button type="button" variant="outline" size="sm" class="self-start" @click="flashOtherHalf">{{ t('firmware.otherHalf') }}</Button>
+                <Button type="button" variant="outline" size="sm" class="self-start" :disabled="updateBusy" @click="flashOtherHalf">{{ t('firmware.otherHalf') }}</Button>
               </template>
               <template v-else>
                 <p class="text-sm text-pretty text-muted-foreground">{{ t('firmware.flashHint') }}</p>
                 <div class="flex flex-wrap gap-2">
-                  <Button type="button" :disabled="!firmware || !available || busy || loadingFile" @click="flash">{{ t('firmware.connect') }}</Button>
+                  <Button type="button" :disabled="!firmware || !available || busy || updateBusy || loadingFile" @click="flash">{{ t('firmware.connect') }}</Button>
                   <Button v-if="progress && progress.phase !== 'reboot'" type="button" variant="outline" @click="controller?.abort()">{{ t('common.cancel') }}</Button>
                 </div>
                 <p v-if="busy" class="text-sm text-muted-foreground" role="status">{{ progressLabel }}</p>
