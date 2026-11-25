@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
 
-// Default: the UF2s `moon run qmk:build` leaves in firmware/qmk; override with FIRMWARE_DIR.
-const source = process.env.FIRMWARE_DIR ? pathToFileURL(`${process.env.FIRMWARE_DIR}/`) : new URL('../../../firmware/qmk/', import.meta.url)
+// This branch builds signed bkboot apps (.bin), not standalone UF2s. The bundled images are legacy
+// recovery builds, so only an explicit directory of verified legacy UF2s may replace them.
+if (!process.env.FIRMWARE_DIR) throw new Error('Set FIRMWARE_DIR to a directory of verified legacy (unsigned) EC11 UF2s')
+const source = pathToFileURL(`${process.env.FIRMWARE_DIR}/`)
 // Not public/firmware: a directory there shadows the /firmware page on static hosts.
 const output = new URL('../public/uf2/', import.meta.url)
 const builds = [
