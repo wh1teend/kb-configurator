@@ -1,6 +1,6 @@
 # BastardKB monorepo
 
-The WebHID configurator and desktop agent live in `apps/`. QMK userspace lives in a private submodule at `firmware/qmk`, pinned per branch. BastardKB QMK itself is an opt-in submodule at `firmware/qmk_firmware`. The `signed-bootloader` branch also includes the RP2040 bootloader in `firmware/bootloader`.
+The WebHID configurator and desktop agent live in `apps/`. QMK userspace lives in a private submodule at `firmware/qmk`, pinned per branch. BastardKB QMK itself is an opt-in submodule at `firmware/qmk_firmware`. The RP2040 signed bootloader (bkboot) is in `firmware/bootloader`; the EC11 firmware builds are bkboot apps.
 
 See the [architecture](docs/architecture.md) and [wire protocol notes](docs/protocol/raw-hid.md).
 
@@ -26,7 +26,7 @@ Run the commands below from the repository root using `mise exec --`, or activat
 | `moon run agent:build agent:test agent:clippy` | Desktop agent build, tests and lint |
 | `moon run qmk:build` | EC11 RP2040 builds for Charybdis 3x6 and 3x5 |
 | `moon run :test` | All tests for projects present on this branch |
-| `moon run bootloader:build` | Build bkboot on `signed-bootloader` only |
+| `moon run bootloader:build` | Build bkboot (needs the owner's **public** key) |
 | `moon run protocol:generate` / `moon run protocol:check` | Regenerate or check the shared protocol declarations |
 
 ## Firmware tooling
@@ -39,9 +39,9 @@ git -c submodule.firmware/qmk_firmware.update=checkout submodule update --init -
 
 `mise.toml` sets `QMK_HOME` to that checkout, so `mise exec -- moon run qmk:build` uses it; override `QMK_HOME` to build against another checkout. The task points `QMK_USERSPACE` at `firmware/qmk` just for the builds; it does not write the global QMK configuration.
 
-The bootloader firmware build requires Pico SDK 1.5.1 with TinyUSB and a board ID and **public** key; see [bootloader build instructions](firmware/bootloader/README.md) on `signed-bootloader`. Do not pass a private key to a build task. No attached keyboard or key is required for host tests.
+The bootloader firmware build requires Pico SDK 1.5.1 with TinyUSB and a board ID and **public** key; see [bootloader build instructions](firmware/bootloader/README.md). Signing, first install and the ROM escape build are in the [userspace README](firmware/qmk/README.md). Do not pass a private key to a build task. No attached keyboard or key is required for host tests.
 
-Moon orchestrates Nuxt, Cargo, QMK and CMake. Bazel only builds and runs the QMK C module suites and, on `signed-bootloader`, the bkboot core C suite. Cross builds and app builds retain their native toolchains.
+Moon orchestrates Nuxt, Cargo, QMK and CMake. Bazel only builds and runs the QMK C module suites and the bkboot core C suite. Cross builds and app builds retain their native toolchains.
 
 ## CI access
 
@@ -49,4 +49,4 @@ For CI to check firmware, create a GitHub fine-grained personal access token wit
 
 App and bootloader protocol outputs are checked even without the QMK credential. The QMK outputs are checked only when its checkout is available.
 
-Push changes from `firmware/qmk` to its dedicated `monorepo` or `monorepo-signed-bootloader` branch before publishing the parent gitlink. Never generate a link to an unpublished QMK commit.
+Push changes from `firmware/qmk` to its `monorepo` branch before publishing the parent gitlink. Never generate a link to an unpublished QMK commit.
