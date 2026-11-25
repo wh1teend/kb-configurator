@@ -1,3 +1,7 @@
 [submodule "qmk"]
 	path = firmware/qmk
 	url = https://github.com/wh1teend/qmk_userspace.git
+[submodule "firmware/qmk_firmware"]
+	path = firmware/qmk_firmware
+	url = https://github.com/bastardkb/bastardkb-qmk.git
+	update = none

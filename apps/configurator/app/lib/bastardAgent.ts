@@ -1,1 +1,1 @@
-export const BASTARD_AGENT_PATH = 'bastard-agent/target/release/bastard-agent'
+export const BASTARD_AGENT_PATH = 'apps/agent/target/release/bastard-agent'

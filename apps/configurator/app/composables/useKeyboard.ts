@@ -222,7 +222,7 @@ export function useKeyboard() {
         async enter() {
           if (!simulated) otherKeyboards = (await getGrantedKeyboards()).filter(dev => dev !== original)
           if (session.value !== current || status.value !== 'connected') throw new Error('Keyboard connection changed')
-          await current.via.rebootToUpdater()
+          await current.via.rebootToBootloader()
           if (session.value === current) await detach()
         },
         async findKeyboard() {

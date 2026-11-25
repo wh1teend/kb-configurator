@@ -8,12 +8,12 @@ import { Card, CardContent } from '~/components/ui/card'
 import { Progress } from '~/components/ui/progress'
 import { flashFirmware, PICOBOOT_FILTER, PicobootError, webUsb, type FlashProgress } from '~/lib/flash/picoboot'
 import { MAX_UF2_BYTES, parseUf2, Uf2Error, type Uf2Firmware } from '~/lib/flash/uf2'
-import manifest from '../../public/firmware/manifest.json'
+import manifest from '../../public/uf2/manifest.json'
 
 const { t, n } = useI18n()
-const { session, status } = useKeyboard()
+const { session, status, model, modelName, demo, webHidAvailable, connect, disconnect } = useKeyboard()
 const appBase = useRuntimeConfig().app.baseURL
-const firmware = shallowRef<{ image: Uf2Firmware; name: string; size: number }>()
+const firmware = shallowRef<{ image: Uf2Firmware; name: string; size: number; modelId?: string }>()
 const progress = shallowRef<FlashProgress>()
 const busy = ref(false)
 const updateBusy = ref(false)
@@ -24,6 +24,15 @@ const selectionError = shallowRef<unknown>()
 const flashError = shallowRef<unknown>()
 const fileInput = useTemplateRef<HTMLInputElement>('fileInput')
 const rebootStep = useTemplateRef<HTMLElement>('rebootStep')
+const flashStep = useTemplateRef<HTMLElement>('flashStep')
+// Firmware that answers the VIA probe can reboot itself into the ROM bootloader; stock firmware cannot.
+const canReboot = ref(false)
+const rebooting = ref(false)
+const rebooted = ref(false)
+const rebootError = shallowRef<unknown>()
+// Model of the half switched from this page: the ROM bootloader cannot report it, so flashing checks against it.
+const bootselModel = ref<string>()
+const matchingBuild = computed(() => manifest.find(build => build.modelId === model.value?.id))
 const available = !!webUsb()
 const hasBackup = computed(() => !!session.value && status.value === 'connected')
 const progressLabel = computed(() => {
@@ -31,6 +40,13 @@ const progressLabel = computed(() => {
   return current ? t(`firmware.phase.${current.phase}`, { completed: current.completed, total: current.total }) : t('firmware.chooser')
 })
 let controller: AbortController | undefined
+
+watch([session, status], async ([current, state]) => {
+  canReboot.value = false
+  if (!current || state !== 'connected' || demo.value) return
+  const supported = await current.via.supportsBootsel().catch(() => false)
+  if (session.value === current) canReboot.value = supported
+}, { immediate: true })
 
 function describeError(error: unknown) {
   if (error instanceof Uf2Error) return t(`firmware.errors.${error.reason}`)
@@ -42,7 +58,7 @@ function describeError(error: unknown) {
   return t('firmware.errors.unexpected', { detail: error instanceof Error ? error.message : String(error) })
 }
 
-async function loadImage(name: string, load: () => Promise<ArrayBuffer>) {
+async function loadImage(name: string, load: () => Promise<ArrayBuffer>, modelId?: string) {
   if (busy.value || updateBusy.value || loadingFile.value) return
   firmware.value = undefined
   selectionError.value = undefined
@@ -52,7 +68,7 @@ async function loadImage(name: string, load: () => Promise<ArrayBuffer>) {
   loadingFile.value = true
   try {
     const buffer = await load()
-    firmware.value = { image: parseUf2(buffer), name, size: buffer.byteLength }
+    firmware.value = { image: parseUf2(buffer), name, size: buffer.byteLength, modelId }
   } catch (error) {
     selectionError.value = error
   } finally {
@@ -64,6 +80,7 @@ function chooseFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
+  if (rebooting.value) return
   if (!file) return
   return loadImage(file.name, () => {
     if (file.size > MAX_UF2_BYTES) throw new Uf2Error('size')
@@ -72,8 +89,12 @@ function chooseFile(event: Event) {
 }
 
 function chooseBundled(build: typeof manifest[number]) {
+  if (!rebooting.value) return loadBundled(build)
+}
+
+function loadBundled(build: typeof manifest[number]) {
   return loadImage(build.label, async () => {
-    const response = await fetch(`${appBase}firmware/${build.file}`)
+    const response = await fetch(`${appBase}uf2/${build.file}`)
     if (!response.ok) throw new Error(t('firmware.errors.download'))
     const buffer = await response.arrayBuffer()
     if (buffer.byteLength !== build.size) throw new Error(t('firmware.errors.checksum'))
@@ -81,14 +102,65 @@ function chooseBundled(build: typeof manifest[number]) {
     const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
     if (hash !== build.sha256) throw new Error(t('firmware.errors.checksum'))
     return buffer
-  })
+  }, build.modelId)
+}
+
+async function connectKeyboard() {
+  rebootError.value = undefined
+  try {
+    await connect()
+  } catch (error) {
+    rebootError.value = error
+  }
+}
+
+function wrongBuild(modelId: string | undefined) {
+  const name = manifest.find(build => build.modelId === modelId)?.model ?? modelName.value ?? ''
+  return new Error(t('firmware.errors.wrongBuild', { model: name }))
+}
+
+async function rebootToBootsel() {
+  const current = session.value
+  if (!current || !canReboot.value || busy.value || updateBusy.value || loadingFile.value || rebooting.value) return
+  const modelId = model.value?.id
+  rebootError.value = undefined
+  rebooted.value = false
+  bootselModel.value = undefined
+  // Locks file choice and flashing until the keyboard has left, so the checked build cannot change mid-switch.
+  rebooting.value = true
+  try {
+    // The ROM bootloader cannot identify the board, so pick the build while the keyboard still can.
+    if (!firmware.value) {
+      if (!matchingBuild.value) throw new Error(t('firmware.errors.noBuild'))
+      await loadBundled(matchingBuild.value)
+      if (!firmware.value) return
+    }
+    if (firmware.value.modelId && firmware.value.modelId !== modelId) throw wrongBuild(modelId)
+    if (session.value !== current) throw new Error(t('firmware.errors.connectionChanged'))
+    await current.via.rebootToBootloader()
+    if (session.value === current) await disconnect()
+    bootselModel.value = modelId
+    done.value = false
+    rebooted.value = true
+    await nextTick()
+    flashStep.value?.focus()
+  } catch (error) {
+    rebootError.value = error
+  } finally {
+    rebooting.value = false
+  }
 }
 
 async function flash() {
   const usb = webUsb()
   const selected = firmware.value
-  if (!usb || !selected || busy.value || updateBusy.value || loadingFile.value || done.value) return
+  if (!usb || !selected || busy.value || updateBusy.value || loadingFile.value || rebooting.value || done.value) return
+  if (bootselModel.value && selected.modelId && selected.modelId !== bootselModel.value) {
+    flashError.value = wrongBuild(bootselModel.value)
+    return
+  }
   flashError.value = undefined
+  rebooted.value = false
   busy.value = true
   controller = new AbortController()
   try {
@@ -111,6 +183,8 @@ async function flash() {
 async function flashOtherHalf() {
   done.value = false
   flashError.value = undefined
+  rebootError.value = undefined
+  bootselModel.value = undefined
   otherHalf.value = true
   await nextTick()
   rebootStep.value?.focus()
@@ -156,11 +230,11 @@ onBeforeRouteLeave(() => !progress.value && !updateBusy.value)
             <section aria-labelledby="firmware-choose" class="flex min-w-0 flex-col gap-3 pt-0.5">
               <h2 id="firmware-choose" class="font-semibold">{{ t('firmware.choose') }}</h2>
               <div class="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" size="sm" :disabled="busy || updateBusy || loadingFile" @click="fileInput?.click()">
+                <Button type="button" variant="outline" size="sm" :disabled="busy || updateBusy || loadingFile || rebooting" @click="fileInput?.click()">
                   {{ t('firmware.chooseFile') }}
                 </Button>
                 <input ref="fileInput" type="file" hidden accept=".uf2" @change="chooseFile">
-                <Button v-for="build in manifest" :key="build.file" type="button" variant="secondary" size="sm" :disabled="busy || updateBusy || loadingFile" @click="chooseBundled(build)">
+                <Button v-for="build in manifest" :key="build.file" type="button" variant="secondary" size="sm" :disabled="busy || updateBusy || loadingFile || rebooting" @click="chooseBundled(build)">
                   {{ build.model }} EC11
                 </Button>
               </div>
@@ -187,13 +261,23 @@ onBeforeRouteLeave(() => !progress.value && !updateBusy.value)
             <section aria-labelledby="firmware-boot" class="flex flex-col gap-2 pt-0.5">
               <h2 id="firmware-boot" ref="rebootStep" tabindex="-1" class="font-semibold">{{ t('firmware.boot') }}</h2>
               <p v-if="otherHalf" class="text-sm font-medium" role="status">{{ t('firmware.otherHalfHint') }}</p>
-              <p class="text-sm text-pretty text-muted-foreground">{{ t('firmware.bootHint') }}</p>
+              <template v-if="canReboot">
+                <p class="text-sm text-pretty text-muted-foreground">{{ t('firmware.bootAuto') }}</p>
+                <Button type="button" size="sm" class="self-start" :disabled="busy || loadingFile || rebooting" @click="rebootToBootsel">{{ t('firmware.bootButton') }}</Button>
+              </template>
+              <template v-else-if="!session && webHidAvailable && !busy">
+                <p class="text-sm text-pretty text-muted-foreground">{{ t('firmware.bootConnectHint') }}</p>
+                <Button type="button" variant="outline" size="sm" class="self-start" @click="connectKeyboard">{{ t('firmware.bootConnect') }}</Button>
+              </template>
+              <p v-if="rebooted" class="text-sm font-medium" role="status">{{ t('firmware.bootSent') }}</p>
+              <Alert v-if="rebootError" variant="destructive" role="alert"><AlertDescription class="wrap-anywhere">{{ describeError(rebootError) }}</AlertDescription></Alert>
+              <p class="text-sm text-pretty text-muted-foreground">{{ t(canReboot ? 'firmware.bootManual' : 'firmware.bootHint') }}</p>
             </section>
           </li>
           <li class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3 p-4 sm:p-5">
             <span aria-hidden="true" class="flex size-7 items-center justify-center rounded-full bg-muted text-xs font-semibold tabular-nums">4</span>
             <section aria-labelledby="firmware-flash" class="flex min-w-0 flex-col gap-3 pt-0.5">
-              <h2 id="firmware-flash" class="font-semibold">{{ t('firmware.flash') }}</h2>
+              <h2 id="firmware-flash" ref="flashStep" tabindex="-1" class="font-semibold">{{ t('firmware.flash') }}</h2>
               <template v-if="done">
                 <Alert role="status">
                   <CircleCheckIcon aria-hidden="true" />
@@ -205,7 +289,7 @@ onBeforeRouteLeave(() => !progress.value && !updateBusy.value)
               <template v-else>
                 <p class="text-sm text-pretty text-muted-foreground">{{ t('firmware.flashHint') }}</p>
                 <div class="flex flex-wrap gap-2">
-                  <Button type="button" :disabled="!firmware || !available || busy || updateBusy || loadingFile" @click="flash">{{ t('firmware.connect') }}</Button>
+                  <Button type="button" :disabled="!firmware || !available || busy || updateBusy || loadingFile || rebooting" @click="flash">{{ t('firmware.connect') }}</Button>
                   <Button v-if="progress && progress.phase !== 'reboot'" type="button" variant="outline" @click="controller?.abort()">{{ t('common.cancel') }}</Button>
                 </div>
                 <p v-if="busy" class="text-sm text-muted-foreground" role="status">{{ progressLabel }}</p>

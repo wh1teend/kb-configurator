@@ -6,3 +6,7 @@ rust = "1.99.1"
 bazelisk = "1.28.1"
 cmake = "3.31.12"
 make = "4.4.1"
+
+[env]
+# Pinned BastardKB QMK checkout (submodule, opt-in); `moon run qmk:build` builds against it.
+QMK_HOME = "{{config_root}}/firmware/qmk_firmware"

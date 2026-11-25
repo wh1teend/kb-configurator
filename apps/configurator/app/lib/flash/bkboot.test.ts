@@ -12,7 +12,7 @@ it('discovers VIA capability, uploads over 64-byte HID, then reconnects the same
   const updater = keyboard.updater!
   const session = await openSession(keyboard)
   expect(session.info.bkboot).toBe(true)
-  await session.via.rebootToUpdater()
+  await session.via.rebootToBootloader()
   await session.close()
   await expect(keyboard.open()).rejects.toThrow('updater mode')
 

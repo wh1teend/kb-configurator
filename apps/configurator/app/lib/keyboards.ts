@@ -250,9 +250,12 @@ export function buildDefinition(model: KeyboardModel | ModelId, hardware: Hardwa
       ? (left ? rightLayout : leftLayout).keys.filter(key => upperThumb(key, left ? base.matrix.rows - 1 : halfRows - 1))
         .sort((a, b) => axis * (layoutKeyCenter(a).x - layoutKeyCenter(b).x))
       : []
+    // Checked on a Mini EC11: next to the knob sits [3,1], nearest the split [3,3] (Nano [3,0], [3,2]).
+    // The 4x6 and right-half boards are unverified and keep the stock order.
+    const order = isCharybdis && left && halfRows === 4 ? axis : -axis
     const remaining = mirrors.length
       ? keys.filter(key => key !== push && upperThumb(key, thumbRow))
-        .sort((a, b) => -axis * (layoutKeyCenter(a).x - layoutKeyCenter(b).x))
+        .sort((a, b) => order * (layoutKeyCenter(a).x - layoutKeyCenter(b).x))
       : []
     for (const key of keys) {
       const mirror = mirrors[remaining.indexOf(key)]

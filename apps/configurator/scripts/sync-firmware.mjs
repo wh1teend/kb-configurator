@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { pathToFileURL } from 'node:url'
 
-// Built UF2s live outside the repos; override with FIRMWARE_DIR.
-const source = pathToFileURL(`${process.env.FIRMWARE_DIR ?? `${homedir()}/Documents/Keyboards/Firmwares/ec11`}/`)
-const output = new URL('../public/firmware/', import.meta.url)
+// Default: the UF2s `moon run qmk:build` leaves in firmware/qmk; override with FIRMWARE_DIR.
+const source = process.env.FIRMWARE_DIR ? pathToFileURL(`${process.env.FIRMWARE_DIR}/`) : new URL('../../../firmware/qmk/', import.meta.url)
+// Not public/firmware: a directory there shadows the /firmware page on static hosts.
+const output = new URL('../public/uf2/', import.meta.url)
 const builds = [
   { model: 'Charybdis Nano (3×5)', matrix: '3x5' },
   { model: 'Charybdis Mini (3×6)', matrix: '3x6' },
@@ -13,7 +13,8 @@ const builds = [
 const files = await Promise.all(builds.map(async ({ model, matrix }) => {
   const file = `bastardkb_charybdis_${matrix}_splinktegrated_rev1_ec11.uf2`
   const bytes = await readFile(new URL(file, source))
-  return { bytes, manifest: { file, model, label: `${model} · Splinktegrated rev1 · EC11`, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } }
+  // modelId matches the configurator's ModelId so the connected keyboard can pick its build.
+  return { bytes, manifest: { file, model, modelId: `charybdis-${matrix}`, label: `${model} · Splinktegrated rev1 · EC11`, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') } }
 }))
 await mkdir(output, { recursive: true })
 await Promise.all(files.map(({ bytes, manifest }) => writeFile(new URL(manifest.file, output), bytes)))

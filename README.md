@@ -1,6 +1,6 @@
 # BastardKB monorepo
 
-The WebHID configurator and desktop agent live in `apps/`. QMK userspace lives in a private submodule at `firmware/qmk`, pinned per branch. The `signed-bootloader` branch also includes the RP2040 bootloader in `firmware/bootloader`.
+The WebHID configurator and desktop agent live in `apps/`. QMK userspace lives in a private submodule at `firmware/qmk`, pinned per branch. BastardKB QMK itself is an opt-in submodule at `firmware/qmk_firmware`. The `signed-bootloader` branch also includes the RP2040 bootloader in `firmware/bootloader`.
 
 See the [architecture](docs/architecture.md) and [wire protocol notes](docs/protocol/raw-hid.md).
 
@@ -25,13 +25,20 @@ Run the commands below from the repository root using `mise exec --`, or activat
 | `pnpm generate` | Configurator static site in `apps/configurator/.output/public` |
 | `moon run agent:build agent:test agent:clippy` | Desktop agent build, tests and lint |
 | `moon run qmk:build` | EC11 RP2040 builds for Charybdis 3x6 and 3x5 |
+| `moon run configurator:sync-firmware` | Build both EC11 images and bundle them into the configurator's `/firmware` page |
 | `moon run :test` | All tests for projects present on this branch |
 | `moon run bootloader:build` | Build bkboot on `signed-bootloader` only |
 | `moon run protocol:generate` / `moon run protocol:check` | Regenerate or check the shared protocol declarations |
 
 ## Firmware tooling
 
-Firmware builds require the QMK CLI, GNU Make, ARM GNU Embedded GCC and binutils on `PATH`. The main and signed EC11 variants use [BastardKB QMK `7091252`](https://github.com/Bastardkb/bastardkb-qmk/tree/70912524452a217d056f22658713e3932a1f016b) with its own submodules initialized. Use `QMK_HOME=/absolute/path/to/bastardkb-qmk moon run qmk:build` to select the firmware checkout for this command. The task points `QMK_USERSPACE` at `firmware/qmk` just for the builds; it does not write the global QMK configuration. Prefer a separate build checkout of BastardKB QMK so compiled output does not affect another workspace.
+Firmware builds require the QMK CLI, GNU Make, ARM GNU Embedded GCC and binutils on `PATH`. The main and signed EC11 variants use [BastardKB QMK `7091252`](https://github.com/Bastardkb/bastardkb-qmk/tree/70912524452a217d056f22658713e3932a1f016b), pinned as the submodule `firmware/qmk_firmware`. It is about 2 GB with its own submodules, so `git submodule update --init --recursive` skips it (`update = none`). Check it out once before building firmware:
+
+```sh
+git -c submodule.firmware/qmk_firmware.update=checkout submodule update --init --recursive firmware/qmk_firmware
+```
+
+`mise.toml` sets `QMK_HOME` to that checkout, so `mise exec -- moon run qmk:build` uses it; override `QMK_HOME` to build against another checkout. The task points `QMK_USERSPACE` at `firmware/qmk` just for the builds; it does not write the global QMK configuration.
 
 The bootloader firmware build requires Pico SDK 1.5.1 with TinyUSB and a board ID and **public** key; see [bootloader build instructions](firmware/bootloader/README.md) on `signed-bootloader`. Do not pass a private key to a build task. No attached keyboard or key is required for host tests.
 

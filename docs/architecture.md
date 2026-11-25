@@ -2,7 +2,7 @@
 
 - `apps/configurator` is a Nuxt static SPA. It uses WebHID to communicate with keyboards or an in-process simulator and calls the optional agent over HTTP on loopback.
 - `apps/agent` is the Rust desktop helper. It listens for unsolicited text-slot and layer events, applies foreground application rules, and renders the layer HUD. Its HTTP API retains its existing origin approval and payload validation.
-- `firmware/qmk` is the private userspace overlay, pinned per monorepo branch. It builds against a separate BastardKB QMK checkout; the recursive `modules/bastardkb` submodule supplies vendor modules. `signed-bootloader` also carries `firmware/bootloader`, the RP2040 signed updater.
+- `firmware/qmk` is the private userspace overlay, pinned per monorepo branch. It builds against BastardKB QMK, pinned as the opt-in submodule `firmware/qmk_firmware` (not fetched by a plain recursive update because of its size); the recursive `modules/bastardkb` submodule supplies vendor modules. `signed-bootloader` also carries `firmware/bootloader`, the RP2040 signed updater.
 - `packages/protocol/spec` describes shared wire constants, report layouts, and HUD JSON records. Committed TypeScript, Rust, and C declarations let every consumer build without a generation step. Regenerate them together with `moon run protocol:generate` and use `moon run protocol:check` to detect drift. The [protocol notes](protocol/raw-hid.md) explain transactions and compatibility.
 
 Moon orchestrates the workspace. Nuxt and Cargo build the apps; QMK and CMake build the device images. Bazel builds only host C tests with pinned inputs. Neither Bazel nor CI provisions or flashes a device.

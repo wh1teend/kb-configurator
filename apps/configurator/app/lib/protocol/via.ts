@@ -1,6 +1,6 @@
-import { BKBOOT_VIA_CAPABILITY, BKBOOT_VIA_ENTER, BKBOOT_VIA_VALUE, VIA_CUSTOM_CHANNEL, VIA_GET_CUSTOM, VIA_SET_CUSTOM } from '../../generated/protocol'
+import { BKBOOT_VIA_CAPABILITY, BKBOOT_VIA_ENTER, BKBOOT_VIA_VALUE, ROM_BOOTSEL_VIA_CAPABILITY, VIA_CUSTOM_CHANNEL, VIA_GET_CUSTOM, VIA_SET_CUSTOM } from '../../generated/protocol'
 import type { HidTransport } from '../hid/transport'
-import { exchange, uint, word } from './bytes'
+import { exchange, HidUnsupportedError, uint, word } from './bytes'
 
 /** RGB matrix color is a pair of QMK hue and saturation bytes. */
 export interface ViaRgbColor { hue: number; saturation: number }
@@ -9,7 +9,7 @@ export interface ViaRgbColor { hue: number; saturation: number }
 export class ViaClient {
   private macroQueue = Promise.resolve()
 
-  constructor(private readonly transport: HidTransport) {}
+  constructor(private readonly transport: HidTransport) { }
 
   async getProtocolVersion(): Promise<number> {
     return (await this.call(1, 0x01)).getUint16(1)
@@ -24,7 +24,19 @@ export class ViaClient {
     return BKBOOT_VIA_CAPABILITY.every((byte, i) => reply.getUint8(3 + i) === byte)
   }
 
-  async rebootToUpdater(): Promise<void> {
+  /** Whether this firmware can reboot itself into the RP2040 ROM bootloader. Stock firmware replies unhandled. */
+  async supportsBootsel(): Promise<boolean> {
+    try {
+      const reply = await this.call(3, VIA_GET_CUSTOM, VIA_CUSTOM_CHANNEL, BKBOOT_VIA_VALUE)
+      return ROM_BOOTSEL_VIA_CAPABILITY.every((byte, i) => reply.getUint8(3 + i) === byte)
+    } catch (error) {
+      if (error instanceof HidUnsupportedError) return false
+      throw error
+    }
+  }
+
+  /** The keyboard echoes, then drops off USB about 100 ms later and reappears as its bootloader (bkboot or the ROM). */
+  async rebootToBootloader(): Promise<void> {
     await this.call(4, VIA_SET_CUSTOM, VIA_CUSTOM_CHANNEL, BKBOOT_VIA_VALUE, BKBOOT_VIA_ENTER)
   }
 
@@ -141,7 +153,7 @@ export class ViaClient {
 
   private queueMacro<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.macroQueue.then(operation)
-    this.macroQueue = result.then(() => {}, () => {})
+    this.macroQueue = result.then(() => { }, () => { })
     return result
   }
 

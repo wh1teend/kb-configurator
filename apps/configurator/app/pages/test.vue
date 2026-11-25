@@ -49,6 +49,9 @@ const visible = ref(false)
 const simulatedUnlock = ref(false)
 const matrixError = ref(false)
 const matrixPressed = shallowRef(new Set<string>())
+// VIA reports a locked and an idle matrix the same way. After the first physical press arrives, stay
+// on matrix input: browser key events would also light every key sharing a keycode, from any keyboard.
+const matrixSeen = ref(false)
 const browserHeld = shallowRef(new Set<number>())
 const covered = shallowRef(new Set<string>())
 
@@ -73,10 +76,13 @@ const browserPressed = computed(() => {
   }
   return result
 })
+// The simulator knows its lock state; hardware only proves "unlocked" while a key is down.
 const matrixActive = computed(() => !matrixError.value && Boolean(
-  matrixPressed.value.size || (simulator.value && simulatedUnlock.value),
+  simulator.value ? simulatedUnlock.value : matrixPressed.value.size,
 ))
-const pressed = computed(() => matrixActive.value ? matrixPressed.value : browserPressed.value)
+// Highlight source: hardware stays on matrix input after its first physical press.
+const matrixInput = computed(() => matrixActive.value || (!matrixError.value && !simulator.value && matrixSeen.value))
+const pressed = computed(() => matrixInput.value ? matrixPressed.value : browserPressed.value)
 const matrixStatus = computed(() => {
   if (!session.value?.info.matrix || matrixError.value || status.value !== 'connected') return t('test.matrixUnavailable')
   if (matrixActive.value) return t('test.matrixActive')
@@ -88,7 +94,7 @@ const highlights = computed(() => {
   for (const [id, code] of keycodes.value) {
     if (pressed.value.has(id)) active.set(id, 'primary')
     else if (covered.value.has(id)) active.set(id, 'secondary')
-    else if (!matrixActive.value && code >= 0x5220 && code < 0x5240) active.set(id, 'muted') // QMK MO(layer)
+    else if (!matrixInput.value && code >= 0x5220 && code < 0x5240) active.set(id, 'muted') // QMK MO(layer)
   }
   // Matrix input is useful even before the selected layer's legend read finishes.
   for (const id of pressed.value) active.set(id, 'primary')
@@ -125,6 +131,7 @@ watch([session, status, layer], ([current, connection, index], _, onCleanup) => 
 
 watch([visible, session, status], ([shown, current, connection], _, onCleanup) => {
   matrixPressed.value = new Set()
+  matrixSeen.value = false
   matrixError.value = false
   const matrix = current?.info.matrix
   if (!shown || !current || !matrix || connection !== 'connected') return
@@ -142,6 +149,7 @@ watch([visible, session, status], ([shown, current, connection], _, onCleanup) =
         if (state[row]?.[col]) next.add(`${row},${col}`)
       }
       if (next.size !== matrixPressed.value.size || [...next].some(id => !matrixPressed.value.has(id))) matrixPressed.value = next
+      if (next.size) matrixSeen.value = true
       timer = setTimeout(() => { void poll() }, Math.max(0, 1000 / 30 - (performance.now() - start)))
     } catch (error) {
       if (!active) return
@@ -287,7 +295,7 @@ onBeforeUnmount(() => {
     <Alert role="note">
       <Info aria-hidden="true" />
       <AlertDescription class="flex flex-col gap-1 text-pretty">
-        <div>{{ matrixActive ? t('test.viaHint') : t('test.browserHint') }}</div>
+        <div>{{ matrixInput ? t('test.viaHint') : t('test.browserHint') }}</div>
         <div>{{ t('test.unlockHint') }}</div>
       </AlertDescription>
     </Alert>

@@ -9,3 +9,5 @@ target/
 build/
 dist-dev/
 bazel-*
+.claude/settings.local.json
+.bazel/

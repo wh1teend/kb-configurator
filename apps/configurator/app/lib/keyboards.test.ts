@@ -41,6 +41,16 @@ describe('keyboards', () => {
   })
 
   it.each([
+    { id: 'charybdis-3x6-ec11', outward: ['3,4', '3,1', '3,3'] },
+    { id: 'charybdis-3x5-ec11', outward: ['3,3', '3,0', '3,2'] },
+  ])('orders the $id left thumbs as knob, then the switches it was checked to report', ({ id, outward }) => {
+    // Left half: smaller x is farther from the split. Order checked on a Mini EC11 by pressing each control.
+    const layout = parseLayout(definitionForVariant(id))
+    const x = (position: string) => layoutKeyCenter(layout.keys.find(k => `${k.row},${k.col}` === position)!).x
+    expect([...outward].sort((a, b) => x(a) - x(b))).toEqual(outward)
+  })
+
+  it.each([
     { id: 'charybdis-4x6', cols: 6, thumbs: ['4,3', '4,4', '4,1', '9,1', '9,3', '4,5', '4,2', '9,5'], encoders: [] },
     { id: 'charybdis-4x6-left', cols: 6, thumbs: ['4,3', '4,1', '9,1', '9,4', '9,3', '4,5', '9,2', '9,5'], encoders: [] },
     { id: 'dilemma-3x5-2', cols: 5, thumbs: ['3,0', '3,2', '7,2', '7,0'], encoders: [] },

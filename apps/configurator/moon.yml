@@ -17,3 +17,9 @@ tasks:
   generate:
     command: pnpm generate
     outputs: ['.output']
+  sync-firmware:
+    command: node scripts/sync-firmware.mjs
+    deps: ['qmk:build']
+    options:
+      cache: false
+      runInCI: false

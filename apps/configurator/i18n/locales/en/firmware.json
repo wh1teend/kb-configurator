@@ -70,6 +70,12 @@
     "backupLink": "Open Settings backup",
     "boot": "Enter bootloader mode",
     "bootHint": "Unplug USB before separating a split keyboard. Connect only the half you want to flash. Hold BOOT while plugging in USB, and release it when the RPI-RP2 drive appears. On older firmware, double-tapping RESET may also work.",
+    "bootAuto": "This keyboard can restart into bootloader mode itself. Only the half on the USB cable restarts; it disconnects and reappears as RP2 Boot.",
+    "bootButton": "Switch to bootloader mode",
+    "bootSent": "The keyboard restarted into bootloader mode. Now press “Connect bootloader and flash” and select RP2 Boot.",
+    "bootConnect": "Connect the running keyboard (not RP2 Boot)",
+    "bootConnectHint": "Already running the EC11 firmware from this configurator? Connect the half you want to flash to switch it to bootloader mode without the buttons.",
+    "bootManual": "Without the button: unplug USB before separating the halves, connect only the half you want to flash, then double-tap RESET or hold BOOT while plugging it in.",
     "flash": "Connect bootloader and flash",
     "flashHint": "Select RP2 Boot in the USB chooser. Flashing starts when you choose the device; leave its cable connected until it restarts.",
     "connect": "Connect bootloader and flash",
@@ -108,6 +114,9 @@
       "cancelled": "Flashing was cancelled. The board was not restarted; you can try again in bootloader mode.",
       "download": "Could not download the bundled firmware.",
       "checksum": "The bundled firmware did not match its published checksum.",
+      "noBuild": "There is no bundled build for this keyboard. Choose a firmware file first.",
+      "wrongBuild": "The selected build is for a different keyboard. Choose the build for {model}.",
+      "connectionChanged": "The keyboard connection changed. Connect the half you want to flash and try again.",
       "unexpected": "{detail}"
     }
   }

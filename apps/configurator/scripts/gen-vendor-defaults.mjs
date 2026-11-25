@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 
 // Compile the two right-handed Mini/Nano targets with `-km default` and the rest with `-km vendor`.
 // From configurator: node scripts/gen-vendor-defaults.mjs > app/lib/sim/defaults/vendor.json
-// Set QMK_HOME or OBJCOPY to override the sibling checkout or arm-none-eabi-objcopy.
+// QMK_HOME defaults to the pinned firmware/qmk_firmware submodule (stock builds land in its .build);
+// set QMK_BUILD_DIR or OBJCOPY to override the build dir or arm-none-eabi-objcopy.
 const stockTargets = [
   'charybdis/3x5/splinktegrated_rev1',
   'charybdis/3x6/splinktegrated_rev1',
@@ -24,14 +25,15 @@ const targets = [
   'dilemma/4x6_4',
   'dilemma/4x6_4_procyon',
 ]
-const qmkRoot = process.env.QMK_HOME ?? fileURLToPath(new URL('../../bastardkb-qmk/', import.meta.url))
+const qmkRoot = process.env.QMK_HOME ?? fileURLToPath(new URL('../../../firmware/qmk_firmware/', import.meta.url))
+const qmkBuild = process.env.QMK_BUILD_DIR ?? resolve(qmkRoot, '.build')
 const temp = mkdtempSync(join(tmpdir(), 'vendor-defaults-'))
 
 try {
   const variants = []
   for (const target of targets) {
     const stock = stockTargets.includes(target)
-    const build = resolve(qmkRoot, '.build', `obj_bastardkb_${target.replaceAll('/', '_')}_${stock ? 'default' : 'vendor'}`)
+    const build = resolve(qmkBuild, `obj_bastardkb_${target.replaceAll('/', '_')}_${stock ? 'default' : 'vendor'}`)
     const config = readFileSync(join(build, 'src', 'info_config.h'), 'utf8')
     const rows = Number(config.match(/^#\s*define MATRIX_ROWS (\d+)/m)?.[1])
     const cols = Number(config.match(/^#\s*define MATRIX_COLS (\d+)/m)?.[1])
