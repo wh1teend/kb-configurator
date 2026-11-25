@@ -1,0 +1,111 @@
+constants:
+  HELPER_API_PORT: { value: 47613, rust: u16 }
+  HUD_STATUS_PATH: { value: /v1/hud, rust: '&str' }
+  HUD_SETTINGS_PATH: { value: /v1/hud/settings, rust: '&str' }
+  HUD_LAYOUT_PATH: { value: /v1/hud/layout, rust: '&str' }
+  HUD_LAYOUT_MAX_BYTES: { value: 2097152, ts: false, rust: usize }
+  HUD_SETTINGS_MAX_BYTES: { value: 4096, ts: false, rust: usize }
+  HUD_LAYER_COUNT: { value: 32, rust: u8 }
+  HUD_MIN_SIZE: { value: 0.5, rust: f32 }
+  HUD_MAX_SIZE: { value: 2, rust: f32 }
+  HUD_MIN_OPACITY: { value: 0.2, rust: f32 }
+  HUD_MAX_OPACITY: { value: 1, rust: f32 }
+  HUD_MAX_DELAY: { value: 2000, rust: u16 }
+
+enums:
+  HudPosition:
+    rustName: Position
+    rustDerive: [Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize]
+    serde: rename_all = "lowercase"
+    default: Bottom
+    tsValues: hudPositions
+    rustOrder: [Top, Center, Bottom]
+    values: { Bottom: bottom, Top: top, Center: center }
+
+records:
+  HudSettings:
+    rustName: Settings
+    rustDerive: [Clone, Debug, Deserialize, PartialEq, Serialize]
+    serde: default, deny_unknown_fields, rename_all = "camelCase"
+    fields:
+      enabled: { ts: boolean, rust: bool }
+      position: { ts: HudPosition, rust: Position }
+      size: { ts: number, rust: f32 }
+      opacity: { ts: number, rust: f32 }
+      delayMs: { ts: number, rust: u16, rustName: delay_ms }
+      excludedLayers: { ts: 'number[]', rust: 'Vec<u8>', rustName: excluded_layers }
+  HudSettingsPatch:
+    rustName: SettingsPatch
+    rustDerive: [Default, Deserialize]
+    serde: default, deny_unknown_fields, rename_all = "camelCase"
+    fields:
+      enabled: { ts: boolean, rust: 'Option<bool>', optional: true }
+      position: { ts: HudPosition, rust: 'Option<Position>', optional: true }
+      size: { ts: number, rust: 'Option<f32>', optional: true, rustPub: false }
+      opacity: { ts: number, rust: 'Option<f32>', optional: true, rustPub: false }
+      delayMs: { ts: number, rust: 'Option<u16>', rustName: delay_ms, optional: true, rustPub: false }
+      excludedLayers: { ts: 'number[]', rust: 'Option<Vec<u8>>', rustName: excluded_layers, optional: true, rustPub: false }
+  HudLayout:
+    rustName: Layout
+    rustDerive: [Deserialize]
+    serde: deny_unknown_fields
+    fields:
+      vid: { ts: number, rust: u16 }
+      pid: { ts: number, rust: u16 }
+      name: { ts: string, rust: String }
+      keys: { ts: 'HudKey[]', rust: 'Vec<Key>' }
+      layers: { ts: 'HudLayer[]', rust: 'Vec<Layer>' }
+  HudKey:
+    rustName: Key
+    rustDerive: [Deserialize]
+    serde: deny_unknown_fields
+    fields:
+      id: { ts: string, rust: String }
+      x: { ts: number, rust: f32 }
+      y: { ts: number, rust: f32 }
+      w: { ts: number, rust: f32 }
+      h: { ts: number, rust: f32 }
+      r: { ts: number, rust: f32, default: true }
+      rx: { ts: number, rust: f32, default: true }
+      ry: { ts: number, rust: f32, default: true }
+  HudLayer:
+    rustName: Layer
+    rustDerive: [Deserialize]
+    serde: deny_unknown_fields
+    fields:
+      index: { ts: number, rust: u8 }
+      name: { ts: string, rust: String }
+      color: { ts: string, rust: String }
+      legends: { ts: 'Record<string, HudLegend>', rust: 'BTreeMap<String, Legend>' }
+  HudLegend:
+    rustName: Legend
+    rustDerive: [Deserialize]
+    serde: deny_unknown_fields
+    fields:
+      label: { ts: string, rust: String }
+      sub: { ts: string, rust: 'Option<String>', optional: true, default: true }
+  HudIdentity:
+    rustName: StoredLayout
+    rustDerive: [Serialize]
+    rustPub: false
+    rustLifetime: "<'a>"
+    fields:
+      vid: { ts: number, rust: u16, rustPub: false }
+      pid: { ts: number, rust: u16, rustPub: false }
+      name: { ts: string, rust: "&'a str", rustPub: false }
+  HudSnapshot:
+    rustName: Status
+    rustDerive: [Serialize]
+    rustPub: false
+    rustLifetime: "<'a>"
+    fields:
+      settings: { ts: HudSettings, rust: "&'a Settings", rustPub: false }
+      layouts: { ts: 'HudIdentity[]', rust: "Vec<StoredLayout<'a>>", rustPub: false }
+
+layouts:
+  hudApi:
+    status: { method: GET, path: HUD_STATUS_PATH, response: HudSnapshot }
+    settings: { method: PUT, path: HUD_SETTINGS_PATH, request: HudSettingsPatch, response: HudSettings, maxBytes: HUD_SETTINGS_MAX_BYTES }
+    layout: { method: PUT, path: HUD_LAYOUT_PATH, request: HudLayout, status: 204, maxBytes: HUD_LAYOUT_MAX_BYTES }
+    settingsDefaults: { enabled: true, position: bottom, size: 1, opacity: 0.94, delayMs: 150, excludedLayers: [] }
+    geometry: { units: key units, rotationUnits: degrees, defaultRotation: 0, defaultRotationOrigin: [0, 0] }

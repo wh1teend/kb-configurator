@@ -7,30 +7,17 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
-use crate::{layers::Layers, report::REPORT_SIZE};
+use crate::{
+    layers::Layers,
+    protocol_generated::{
+        EVENT_MAGIC, HUD_LAYER_COUNT, HUD_LAYOUT_MAX_BYTES, HUD_MAX_DELAY, HUD_MAX_OPACITY,
+        HUD_MAX_SIZE, HUD_MIN_OPACITY, HUD_MIN_SIZE, LAYER_EVENT, REPORT_SIZE,
+    },
+};
 
-pub const LAYOUT_MAX_BYTES: usize = 2 * 1024 * 1024;
 const DISPLAY_POLL: Duration = Duration::from_millis(200);
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Position {
-    Top,
-    Center,
-    #[default]
-    Bottom,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
-pub struct Settings {
-    pub enabled: bool,
-    pub position: Position,
-    pub size: f32,
-    pub opacity: f32,
-    pub delay_ms: u16,
-    pub excluded_layers: Vec<u8>,
-}
+include!("protocol_hud_generated.rs");
 
 impl Default for Settings {
     fn default() -> Self {
@@ -40,23 +27,12 @@ impl Default for Settings {
 
 impl Settings {
     pub fn validate(&self) -> Result<()> {
-        ensure!((0.5..=2.0).contains(&self.size), "size must be from 0.5 through 2");
-        ensure!((0.2..=1.0).contains(&self.opacity), "opacity must be from 0.2 through 1");
-        ensure!(self.delay_ms <= 2000, "delayMs must be from 0 through 2000");
-        ensure!(self.excluded_layers.iter().all(|&index| index < 32), "excludedLayers must contain indexes 0 through 31");
+        ensure!((HUD_MIN_SIZE..=HUD_MAX_SIZE).contains(&self.size), "size must be from 0.5 through 2");
+        ensure!((HUD_MIN_OPACITY..=HUD_MAX_OPACITY).contains(&self.opacity), "opacity must be from 0.2 through 1");
+        ensure!(self.delay_ms <= HUD_MAX_DELAY, "delayMs must be from 0 through 2000");
+        ensure!(self.excluded_layers.iter().all(|&index| index < HUD_LAYER_COUNT), "excludedLayers must contain indexes 0 through 31");
         Ok(())
     }
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
-pub struct SettingsPatch {
-    pub enabled: Option<bool>,
-    pub position: Option<Position>,
-    size: Option<f32>,
-    opacity: Option<f32>,
-    delay_ms: Option<u16>,
-    excluded_layers: Option<Vec<u8>>,
 }
 
 impl SettingsPatch {
@@ -86,49 +62,6 @@ impl Keyboard {
     fn filename(self) -> String { format!("{:04x}-{:04x}.json", self.0, self.1) }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Layout {
-    pub vid: u16,
-    pub pid: u16,
-    pub name: String,
-    pub keys: Vec<Key>,
-    pub layers: Vec<Layer>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Key {
-    pub id: String,
-    pub x: f32,
-    pub y: f32,
-    pub w: f32,
-    pub h: f32,
-    #[serde(default)]
-    pub r: f32,
-    #[serde(default)]
-    pub rx: f32,
-    #[serde(default)]
-    pub ry: f32,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Layer {
-    pub index: u8,
-    pub name: String,
-    pub color: String,
-    pub legends: BTreeMap<String, Legend>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Legend {
-    pub label: String,
-    #[serde(default)]
-    pub sub: Option<String>,
-}
-
 impl Layout {
     fn id(&self) -> Keyboard { Keyboard(self.vid, self.pid) }
 
@@ -137,7 +70,7 @@ impl Layout {
         ensure!(self.vid != 0, "vid must be a USB vendor ID");
         ensure!(text(&self.name, 255) && !self.name.trim().is_empty(), "invalid keyboard name");
         ensure!((1..=192).contains(&self.keys.len()), "layout must contain 1–192 keys");
-        ensure!((1..=32).contains(&self.layers.len()), "layout must contain 1–32 layers");
+        ensure!((1..=usize::from(HUD_LAYER_COUNT)).contains(&self.layers.len()), "layout must contain 1–32 layers");
         let mut keys = HashSet::with_capacity(self.keys.len());
         for key in &self.keys {
             ensure!(text(&key.id, 128) && !key.id.is_empty() && keys.insert(key.id.as_str()), "invalid or duplicate key id");
@@ -147,7 +80,7 @@ impl Layout {
         }
         let mut seen = 0u32;
         for layer in &self.layers {
-            ensure!(layer.index < 32 && (seen & (1 << layer.index)) == 0, "invalid or duplicate layer index");
+            ensure!(layer.index < HUD_LAYER_COUNT && (seen & (1 << layer.index)) == 0, "invalid or duplicate layer index");
             seen |= 1 << layer.index;
             ensure!(text(&layer.name, 128) && color(&layer.color).is_some(), "invalid layer name or color");
             for (id, legend) in &layer.legends {
@@ -170,12 +103,6 @@ fn color(value: &str) -> Option<[u8; 3]> {
     }
 }
 
-#[derive(Serialize)]
-struct StoredLayout<'a> { vid: u16, pid: u16, name: &'a str }
-
-#[derive(Serialize)]
-struct Status<'a> { settings: &'a Settings, layouts: Vec<StoredLayout<'a>> }
-
 pub struct Store {
     path: PathBuf,
     layers: Arc<Layers>,
@@ -192,8 +119,8 @@ impl Store {
                 let result = (|| -> Result<Layout> {
                     ensure!(entry.file_type()?.is_file(), "layout entry must be a regular file");
                     let mut bytes = Vec::new();
-                    fs::File::open(entry.path())?.take((LAYOUT_MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;
-                    ensure!(bytes.len() <= LAYOUT_MAX_BYTES, "layout file exceeds 2 MiB");
+                    fs::File::open(entry.path())?.take((HUD_LAYOUT_MAX_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+                    ensure!(bytes.len() <= HUD_LAYOUT_MAX_BYTES, "layout file exceeds 2 MiB");
                     let layout: Layout = serde_json::from_slice(&bytes)?;
                     layout.validate()?;
                     ensure!(entry.file_name() == layout.id().filename().as_str(), "layout name does not match VID/PID");
@@ -256,7 +183,8 @@ pub struct LayerEvent { pub seq: u8, pub state: u32, pub default_state: u32, pub
 impl LayerEvent {
     pub fn parse(report: &[u8]) -> Option<Self> {
         if report.len() != REPORT_SIZE { return None; }
-        let [0xA7, b'L', seq, a, b, c, d, e, f, g, h, highest @ 0..=31, ..] = *report else { return None; };
+        let [EVENT_MAGIC, LAYER_EVENT, seq, a, b, c, d, e, f, g, h, highest, ..] = *report else { return None; };
+        if highest >= HUD_LAYER_COUNT { return None; }
         Some(Self { seq, state: u32::from_le_bytes([a, b, c, d]), default_state: u32::from_le_bytes([e, f, g, h]), highest })
     }
 
@@ -389,7 +317,7 @@ impl crate::event_loop::App for Demo {
             let step = usize::from(self.sequence) % 8;
             let layer = [1, 1, 1, 0, 2, 2, 2, 0][step];
             let mut packet = [0u8; REPORT_SIZE];
-            packet[..3].copy_from_slice(&[0xA7, b'L', self.sequence]);
+            packet[..3].copy_from_slice(&[EVENT_MAGIC, LAYER_EVENT, self.sequence]);
             packet[3..7].copy_from_slice(&(1u32 << layer).to_le_bytes());
             packet[7] = 1;
             packet[11] = layer;

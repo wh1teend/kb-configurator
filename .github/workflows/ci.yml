@@ -41,11 +41,18 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
       - run: mise exec -- pnpm install --frozen-lockfile
+      - name: Check generated protocol files
+        env:
+          QMK_REF: ${{ steps.qmk.outputs.ref }}
+        run: |
+          args=()
+          if [[ -z "$QMK_REF" ]]; then args+=(-- --skip-qmk); fi
+          mise exec -- moon run protocol:check "${args[@]}"
       - name: Test affected projects
         env:
           QMK_REF: ${{ steps.qmk.outputs.ref }}
         run: |
-          tasks=(configurator:test configurator:typecheck configurator:generate agent:build agent:test agent:clippy)
+          tasks=(configurator:test configurator:typecheck configurator:generate agent:build agent:test agent:clippy protocol:test)
           if [[ -n "$QMK_REF" ]]; then
             tasks+=(qmk:test)
             if [[ -f firmware/bootloader/moon.yml ]]; then tasks+=(bootloader:test); fi

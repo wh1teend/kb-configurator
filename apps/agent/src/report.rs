@@ -1,11 +1,12 @@
 use std::time::{Duration, Instant};
 
-pub const REPORT_SIZE: usize = 32;
+use crate::protocol_generated::{
+    EVENT_MAGIC, REPORT_SIZE, TEXT_EVENT_V1, TEXT_EVENT_V2, TEXT_SLOT_CHUNK_SIZE, TEXT_SLOT_MAX_LEN,
+    TEXT_SLOT_V1_COUNT, TEXT_SLOT_V1_MAX_LEN,
+};
+
 #[cfg(test)]
 const V1_CHUNK: usize = REPORT_SIZE - 6;
-const V1_MAX_TEXT: usize = 126;
-const V2_CHUNK: usize = REPORT_SIZE - 8;
-pub const MAX_TEXT: usize = 1024;
 const MIN_EXPIRY: Duration = Duration::from_millis(500);
 
 #[derive(Default)]
@@ -48,11 +49,11 @@ impl<'a> Packet<'a> {
             return None;
         }
         let (extended, id, slot, len, offset, chunk, max) = match *report {
-            [0xA7, b'T', id, slot @ 0..=31, len, offset, ref chunk @ ..] =>
-                (false, id, slot, usize::from(len), usize::from(offset), chunk, V1_MAX_TEXT),
-            [0xA7, b'U', id, slot, len_lo, len_hi, off_lo, off_hi, ref chunk @ ..] =>
+            [EVENT_MAGIC, TEXT_EVENT_V1, id, slot, len, offset, ref chunk @ ..] if slot < TEXT_SLOT_V1_COUNT =>
+                (false, id, slot, usize::from(len), usize::from(offset), chunk, TEXT_SLOT_V1_MAX_LEN),
+            [EVENT_MAGIC, TEXT_EVENT_V2, id, slot, len_lo, len_hi, off_lo, off_hi, ref chunk @ ..] =>
                 (true, id, slot, usize::from(u16::from_le_bytes([len_lo, len_hi])),
-                    usize::from(u16::from_le_bytes([off_lo, off_hi])), chunk, MAX_TEXT),
+                    usize::from(u16::from_le_bytes([off_lo, off_hi])), chunk, TEXT_SLOT_MAX_LEN),
             _ => return None,
         };
         if len > max || offset >= len || !offset.is_multiple_of(chunk.len()) {
@@ -64,7 +65,7 @@ impl<'a> Packet<'a> {
     fn expiry(&self) -> Duration {
         if self.extended {
             // Keep v1's 500 ms deadline; longer v2 events get 100 ms per report.
-            MIN_EXPIRY.max(Duration::from_millis(100 * self.len.div_ceil(V2_CHUNK) as u64))
+            MIN_EXPIRY.max(Duration::from_millis(100 * self.len.div_ceil(TEXT_SLOT_CHUNK_SIZE) as u64))
         } else {
             MIN_EXPIRY
         }
@@ -133,7 +134,7 @@ mod tests {
         let now = Instant::now();
         let mut reports = Reports::default();
         let text = "ё😀".repeat(21);
-        assert_eq!(text.len(), V1_MAX_TEXT);
+        assert_eq!(text.len(), TEXT_SLOT_V1_MAX_LEN);
         for offset in [0, 26, 52, 78] {
             assert_eq!(reports.push(&packet(42, 31, text.as_bytes(), offset), now), None);
         }
@@ -210,7 +211,7 @@ mod tests {
         report[..4].copy_from_slice(&[0xA7, b'U', id, slot]);
         report[4..6].copy_from_slice(&(text.len() as u16).to_le_bytes());
         report[6..8].copy_from_slice(&(offset as u16).to_le_bytes());
-        let chunk = &text[offset..(offset + V2_CHUNK).min(text.len())];
+        let chunk = &text[offset..(offset + TEXT_SLOT_CHUNK_SIZE).min(text.len())];
         report[8..8 + chunk.len()].copy_from_slice(chunk);
         report
     }
@@ -220,8 +221,8 @@ mod tests {
         let now = Instant::now();
         let mut reports = Reports::default();
         let text = format!("x{}abc", "ё😀".repeat(170));
-        assert_eq!(text.len(), MAX_TEXT);
-        for (i, offset) in (0..text.len()).step_by(V2_CHUNK).enumerate() {
+        assert_eq!(text.len(), TEXT_SLOT_MAX_LEN);
+        for (i, offset) in (0..text.len()).step_by(TEXT_SLOT_CHUNK_SIZE).enumerate() {
             let expected = (i == 42).then_some(text.as_str());
             assert_eq!(
                 reports.push(&v2_packet(255, 255, text.as_bytes(), offset), now + Duration::from_millis(i as u64 * 80)),
@@ -257,7 +258,7 @@ mod tests {
         let mut reports = Reports::default();
         let text = [b'a'; 145]; // Seven packets, so 700 ms.
         let deadline = now + Duration::from_millis(700);
-        for offset in (0..144).step_by(V2_CHUNK) {
+        for offset in (0..144).step_by(TEXT_SLOT_CHUNK_SIZE) {
             let at = if offset == 0 { now } else { deadline - Duration::from_millis(1) };
             assert_eq!(reports.push(&v2_packet(1, 0, &text, offset), at), None);
         }

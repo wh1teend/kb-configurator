@@ -2,9 +2,15 @@ use std::time::{Duration, Instant};
 
 use hidapi::{HidDevice, HidError, HidResult};
 
-use crate::{layers::NO_LAYER, report::REPORT_SIZE};
-
-use crate::layers::LayerChange;
+use crate::{
+    layers::LayerChange,
+    protocol_generated::{
+        LAYER_META_EVENTS_VERSION, LAYER_META_HOST_VERSION, LAYER_META_LONG_NAME_VERSION,
+        LAYER_NAME_MAX_BYTES, LAYER_NAME_V1_V2_MAX_BYTES, NO_LAYER, RAW_HID_REPORT_ID, REPORT_SIZE,
+        VIA_CUSTOM_CHANNEL, VIA_GET_CUSTOM, VIA_LAYER_META_EVENTS, VIA_LAYER_META_HOST,
+        VIA_LAYER_META_INFO, VIA_LAYER_META_NAME, VIA_SET_CUSTOM, VIA_UNHANDLED,
+    },
+};
 
 pub fn dispatch(change: LayerChange, layer: u8, device: Option<&HidDevice>, trace: bool) -> HidResult<()> {
     let packet = Command::Set(layer).packet();
@@ -22,12 +28,6 @@ pub fn dispatch(change: LayerChange, layer: u8, device: Option<&HidDevice>, trac
 }
 
 pub const ACK_WAIT: Duration = Duration::from_millis(200);
-const GET: u8 = 0x08;
-const SET: u8 = 0x07;
-const EVENTS: u8 = 0x73;
-const INFO: u8 = 0x74;
-const NAME: u8 = 0x75;
-const HOST_LAYER: u8 = 0x77;
 
 #[derive(Clone, Copy)]
 pub enum Command {
@@ -42,32 +42,33 @@ impl Command {
     fn packet(self) -> [u8; REPORT_SIZE + 1] {
         let mut packet = [0; REPORT_SIZE + 1];
         // HIDAPI writes include an initial report ID (zero for this unnumbered QMK interface).
+        packet[0] = RAW_HID_REPORT_ID;
         match self {
-            Self::Info => packet[1..4].copy_from_slice(&[GET, 0, INFO]),
-            Self::Name { layer, .. } => packet[1..5].copy_from_slice(&[GET, 0, NAME, layer]),
-            Self::Get => packet[1..4].copy_from_slice(&[GET, 0, HOST_LAYER]),
-            Self::Set(layer) => packet[1..5].copy_from_slice(&[SET, 0, HOST_LAYER, layer]),
-            Self::Events(enabled) => packet[1..5].copy_from_slice(&[SET, 0, EVENTS, u8::from(enabled)]),
+            Self::Info => packet[1..4].copy_from_slice(&[VIA_GET_CUSTOM, VIA_CUSTOM_CHANNEL, VIA_LAYER_META_INFO]),
+            Self::Name { layer, .. } => packet[1..5].copy_from_slice(&[VIA_GET_CUSTOM, VIA_CUSTOM_CHANNEL, VIA_LAYER_META_NAME, layer]),
+            Self::Get => packet[1..4].copy_from_slice(&[VIA_GET_CUSTOM, VIA_CUSTOM_CHANNEL, VIA_LAYER_META_HOST]),
+            Self::Set(layer) => packet[1..5].copy_from_slice(&[VIA_SET_CUSTOM, VIA_CUSTOM_CHANNEL, VIA_LAYER_META_HOST, layer]),
+            Self::Events(enabled) => packet[1..5].copy_from_slice(&[VIA_SET_CUSTOM, VIA_CUSTOM_CHANNEL, VIA_LAYER_META_EVENTS, u8::from(enabled)]),
         }
         packet
     }
 
     pub fn reply(self, report: &[u8]) -> Option<Reply> {
-        if report.len() != REPORT_SIZE || report[1] != 0 {
+        if report.len() != REPORT_SIZE || report[1] != VIA_CUSTOM_CHANNEL {
             return None;
         }
         match self {
-            Self::Info if report[2] == INFO => match report[0] {
-                GET if report[3] >= 2 && report[4] >= 1 && (1..=report[4]).contains(&report[5]) => {
-                    let limit = if report[3] >= 3 { 24 } else { 16 };
+            Self::Info if report[2] == VIA_LAYER_META_INFO => match report[0] {
+                VIA_GET_CUSTOM if report[3] >= LAYER_META_HOST_VERSION && report[4] >= 1 && (1..=report[4]).contains(&report[5]) => {
+                    let limit = if report[3] >= LAYER_META_LONG_NAME_VERSION { LAYER_NAME_MAX_BYTES } else { LAYER_NAME_V1_V2_MAX_BYTES };
                     let name_max = report[6].min(limit);
-                    Some(Reply::Supported { max: report[4], visible: report[5], name_max, events: report[3] >= 4 })
+                    Some(Reply::Supported { max: report[4], visible: report[5], name_max, events: report[3] >= LAYER_META_EVENTS_VERSION })
                 }
-                GET | 0xFF => Some(Reply::Unsupported),
+                VIA_GET_CUSTOM | VIA_UNHANDLED => Some(Reply::Unsupported),
                 _ => None,
             },
-            Self::Name { layer, max_len } if report[2] == NAME && report[3] == layer => match report[0] {
-                GET => {
+            Self::Name { layer, max_len } if report[2] == VIA_LAYER_META_NAME && report[3] == layer => match report[0] {
+                VIA_GET_CUSTOM => {
                     let len = usize::from(report[4]);
                     let name = if let Some(bytes) = report[5..].get(..len).filter(|_| len <= usize::from(max_len)) {
                         std::str::from_utf8(bytes).ok().map(str::trim)
@@ -76,13 +77,13 @@ impl Command {
                     } else { None };
                     Some(Reply::Name(name))
                 }
-                0xFF => Some(Reply::Name(None)),
+                VIA_UNHANDLED => Some(Reply::Name(None)),
                 _ => None,
             },
-            Self::Get if report[0] == GET && report[2] == HOST_LAYER => Some(Reply::HostLayer(report[3])),
-            Self::Set(layer) if report[2] == HOST_LAYER && report[3] == layer => match report[0] {
-                SET => Some(Reply::Applied),
-                0xFF => Some(Reply::Rejected),
+            Self::Get if report[0] == VIA_GET_CUSTOM && report[2] == VIA_LAYER_META_HOST => Some(Reply::HostLayer(report[3])),
+            Self::Set(layer) if report[2] == VIA_LAYER_META_HOST && report[3] == layer => match report[0] {
+                VIA_SET_CUSTOM => Some(Reply::Applied),
+                VIA_UNHANDLED => Some(Reply::Rejected),
                 _ => None,
             },
             _ => None,
@@ -255,7 +256,7 @@ mod tests {
     fn layer_names_must_match_the_requested_index_and_be_valid_utf8() {
         let mut report = [0; REPORT_SIZE];
         let command = Command::Name { layer: 3, max_len: 16 };
-        report[..8].copy_from_slice(&[GET, 0, NAME, 3, 3, b'W', b'e', b'b']);
+        report[..8].copy_from_slice(&[8, 0, 0x75, 3, 3, b'W', b'e', b'b']);
         assert_eq!(command.reply(&report), Some(Reply::Name(Some("Web".into()))));
         assert_eq!(Command::Name { layer: 4, max_len: 16 }.reply(&report), None);
         report[5] = 0xFF;
@@ -267,9 +268,9 @@ mod tests {
     #[test]
     fn long_names_require_v3_info_and_respect_the_advertised_capacity() {
         let mut info = [0; REPORT_SIZE];
-        info[..7].copy_from_slice(&[GET, 0, INFO, 2, 32, 32, 24]);
+        info[..7].copy_from_slice(&[8, 0, 0x74, 2, 32, 32, 24]);
         let mut report = [0; REPORT_SIZE];
-        report[..5].copy_from_slice(&[GET, 0, NAME, 31, 24]);
+        report[..5].copy_from_slice(&[8, 0, 0x75, 31, 24]);
         let name = "é😀".repeat(4);
         assert_eq!(name.len(), 24);
         report[5..29].copy_from_slice(name.as_bytes());
@@ -290,11 +291,11 @@ mod tests {
     #[test]
     fn get_reads_the_device_layer_and_ignores_other_reports() {
         let mut report = [0; REPORT_SIZE];
-        report[..4].copy_from_slice(&[GET, 0, HOST_LAYER, NO_LAYER]);
+        report[..4].copy_from_slice(&[8, 0, 0x77, 0xFF]);
         assert_eq!(Command::Get.reply(&report), Some(Reply::HostLayer(NO_LAYER)));
         report[3] = 3;
         assert_eq!(Command::Get.reply(&report), Some(Reply::HostLayer(3)));
-        for command in [SET, 0xFF, 0xA7] {
+        for command in [7, 0xFF, 0xA7] {
             report[0] = command;
             assert_eq!(Command::Get.reply(&report), None);
         }

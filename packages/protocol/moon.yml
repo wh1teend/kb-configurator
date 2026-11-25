@@ -1,0 +1,16 @@
+id: protocol
+language: javascript
+layer: library
+
+tasks:
+  generate:
+    command: pnpm generate
+    options:
+      cache: false
+      runInCI: false
+  check:
+    command: pnpm check
+    options:
+      cache: false
+  test:
+    command: pnpm test

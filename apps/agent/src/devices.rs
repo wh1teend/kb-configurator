@@ -21,13 +21,12 @@ use crate::{
     Event, api,
     host_layers::{self, Catalog, Command, LayerSync, Reply},
     hud,
-    layers::{self, Keyboard, LayerChange, Layers, NO_LAYER, Rule},
-    report::{REPORT_SIZE, Reports},
+    layers::{self, Keyboard, LayerChange, Layers, Rule},
+    protocol_generated::{HELPER_API_PORT, NO_LAYER, RAW_HID_USAGE, RAW_HID_USAGE_PAGE, REPORT_SIZE},
+    report::Reports,
 };
 
 const DEFAULT_VENDOR: u16 = 0xA8F8;
-const USAGE_PAGE: u16 = 0xFF60;
-const USAGE: u16 = 0x61;
 const RESCAN: Duration = Duration::from_secs(2);
 
 #[derive(Deserialize)]
@@ -48,7 +47,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             devices: Vec::new(),
-            api_port: api::DEFAULT_PORT,
+            api_port: HELPER_API_PORT,
             allowed_origins: api::default_origins(),
             app_layers: Vec::new(),
             app_rules_revision: 0,
@@ -81,8 +80,8 @@ impl Config {
     }
 
     fn accepts(&self, device: &DeviceInfo) -> bool {
-        device.usage_page() == USAGE_PAGE
-            && device.usage() == USAGE
+        device.usage_page() == RAW_HID_USAGE_PAGE
+            && device.usage() == RAW_HID_USAGE
             && (device.vendor_id() == DEFAULT_VENDOR
                 || self.devices.iter().any(|extra| {
                     extra.vid == device.vendor_id() && extra.pid == device.product_id()

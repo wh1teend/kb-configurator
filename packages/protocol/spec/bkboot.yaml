@@ -1,0 +1,123 @@
+constants:
+  BKBOOT_FLASH_BASE: {value: 0x10000000, boot: BK_XIP_BASE, js: true}
+  BKBOOT_STATE_A: {value: 0xE000, boot: BK_STATE_A, js: true}
+  BKBOOT_STATE_B: {value: 0xF000, boot: BK_STATE_B, ts: false}
+  BKBOOT_APP_OFFSET: {value: 0x10000, boot: BK_APP_OFFSET, ts: false}
+  BKBOOT_LOAD_ADDRESS: {value: 0x10010000, boot: BK_APP_ADDRESS, js: true}
+  BKBOOT_HEADER_OFFSET: {value: 0x40000, boot: BK_HEADER_OFFSET, ts: false}
+  BKBOOT_FLASH_USED: {value: 0x41000, boot: BK_FLASH_USED, ts: false}
+  BKBOOT_SECTOR_BYTES: {value: 4096, boot: BK_SECTOR_SIZE, ts: false}
+  BKBOOT_PAGE_BYTES: {value: 256, boot: BK_PAGE_SIZE, ts: false, js: true}
+  BKBOOT_SCRATCH_MAGIC: {value: 0x424B4254, boot: BK_SCRATCH_MAGIC, c: WH1TEEND_BKBOOT_SCRATCH_MAGIC, ts: false}
+  BKBOOT_VIA_VALUE: {value: 0x80, c: WH1TEEND_BKBOOT_VIA_VALUE}
+  BKBOOT_VIA_CAPABILITY: {value: [0x42, 0x4B, 0x42, 1], c: WH1TEEND_BKBOOT_VIA_CAPABILITY}
+  BKBOOT_VIA_ENTER: {value: 1, c: WH1TEEND_BKBOOT_VIA_ENTER}
+  BKBOOT_VIA_DELAY_MS: {value: 100, c: WH1TEEND_BKBOOT_VIA_DELAY_MS, ts: false}
+  BKBOOT_USB_VID: {value: 0xA8F8, boot: BK_USB_VID, ts: false}
+  BKBOOT_USB_PID: {value: 0xB001, boot: BK_USB_PID}
+  BKBOOT_USAGE_PAGE: {value: 0xFF60, boot: BK_USAGE_PAGE, ts: false}
+  BKBOOT_USAGE: {value: 0x61, boot: BK_USAGE, ts: false}
+  BKBOOT_REPORT_BYTES: {value: 64, boot: BK_REPORT_SIZE}
+  BKBOOT_CHUNK_BYTES: {value: 57, boot: BK_CHUNK_SIZE}
+  BKBOOT_MAX_IMAGE: {value: 196608, boot: BK_MAX_IMAGE, js: true}
+  BKBOOT_MIN_IMAGE: {value: 8, boot: BK_MIN_IMAGE, js: true}
+  BKBOOT_BOARD_BYTES: {value: 60, boot: BK_BOARD_MAX, js: true}
+  BKBOOT_PROTOCOL_VERSION: {value: 1, boot: BK_PROTOCOL_VERSION}
+  BKBOOT_INFO_SUMMARY: {value: 0, boot: BK_INFO_SUMMARY}
+  BKBOOT_INFO_BOARD: {value: 1, boot: BK_INFO_BOARD}
+  BKFW_MANIFEST_BYTES: {value: 112, boot: BK_MANIFEST_SIZE, js: true}
+  BKFW_SIGNATURE_BYTES: {value: 64, boot: BK_SIGNATURE_SIZE, ts: false}
+  BKFW_HEADER_BYTES: {value: 176, boot: BK_HEADER_SIZE, js: true}
+  BKFW_DIGEST_BYTES: {value: 32, boot: BK_DIGEST_SIZE}
+  BKFW_MAGIC: {value: BKFW, boot: BK_MANIFEST_MAGIC, js: true, ts: false}
+  BKFW_MAGIC_BE: {value: 0x424B4657}
+  BKFW_FORMAT: {value: 1, boot: BK_MANIFEST_FORMAT, js: true}
+  BKFW_HALVES: {value: [any, left, right], js: true}
+  BKFW_FORMAT_OFFSET: {value: 4, boot: BK_MANIFEST_FORMAT_OFFSET, js: true}
+  BKFW_HALF_OFFSET: {value: 5, boot: BK_MANIFEST_HALF_OFFSET, js: true}
+  BKFW_BOARD_LENGTH_OFFSET: {value: 6, boot: BK_MANIFEST_BOARD_LENGTH_OFFSET, js: true}
+  BKFW_RESERVED_OFFSET: {value: 7, boot: BK_MANIFEST_RESERVED_OFFSET}
+  BKFW_VERSION_OFFSET: {value: 8, boot: BK_MANIFEST_VERSION_OFFSET, js: true}
+  BKFW_IMAGE_SIZE_OFFSET: {value: 12, boot: BK_MANIFEST_IMAGE_SIZE_OFFSET, js: true}
+  BKFW_LOAD_ADDRESS_OFFSET: {value: 16, boot: BK_MANIFEST_LOAD_ADDRESS_OFFSET, js: true}
+  BKFW_DIGEST_OFFSET: {value: 20, boot: BK_MANIFEST_DIGEST_OFFSET, js: true}
+  BKFW_BOARD_OFFSET: {value: 52, boot: BK_MANIFEST_BOARD_OFFSET, js: true}
+  BKBOOT_OPCODE_OFFSET: {value: 0, boot: BK_OPCODE_OFFSET}
+  BKBOOT_TAG_OFFSET: {value: 1, boot: BK_TAG_OFFSET}
+  BKBOOT_STATUS_OFFSET: {value: 2, boot: BK_STATUS_OFFSET}
+  BKBOOT_INFO_PAGE_OFFSET: {value: 2, boot: BK_INFO_PAGE_OFFSET}
+  BKBOOT_INFO_PROTOCOL_OFFSET: {value: 3, boot: BK_INFO_PROTOCOL_OFFSET}
+  BKBOOT_INFO_HALF_OFFSET: {value: 4, boot: BK_INFO_HALF_OFFSET}
+  BKBOOT_INFO_VALID_OFFSET: {value: 5, boot: BK_INFO_VALID_OFFSET}
+  BKBOOT_INFO_VERSION_OFFSET: {value: 6, boot: BK_INFO_VERSION_OFFSET}
+  BKBOOT_INFO_FLOOR_OFFSET: {value: 10, boot: BK_INFO_FLOOR_OFFSET}
+  BKBOOT_INFO_MAX_IMAGE_OFFSET: {value: 14, boot: BK_INFO_MAX_IMAGE_OFFSET}
+  BKBOOT_INFO_DIGEST_OFFSET: {value: 18, boot: BK_INFO_DIGEST_OFFSET}
+  BKBOOT_INFO_BOARD_LENGTH_OFFSET: {value: 50, boot: BK_INFO_BOARD_LENGTH_OFFSET}
+  BKBOOT_INFO_BOARD_OFFSET: {value: 3, boot: BK_INFO_BOARD_OFFSET}
+  BKBOOT_CHUNK_OFFSET_OFFSET: {value: 2, boot: BK_CHUNK_OFFSET_OFFSET}
+  BKBOOT_CHUNK_LENGTH_OFFSET: {value: 6, boot: BK_CHUNK_LENGTH_OFFSET}
+  BKBOOT_CHUNK_DATA_OFFSET: {value: 7, boot: BK_CHUNK_DATA_OFFSET}
+  BKBOOT_CMD_INFO: {value: 1}
+  BKBOOT_CMD_BEGIN: {value: 2}
+  BKBOOT_CMD_DATA: {value: 3}
+  BKBOOT_CMD_FINISH: {value: 4}
+  BKBOOT_CMD_REBOOT: {value: 5}
+  BKBOOT_OK: {value: 0}
+  BKBOOT_BAD_COMMAND: {value: 1}
+  BKBOOT_BAD_ARGUMENT: {value: 2}
+  BKBOOT_BAD_SEQUENCE: {value: 3}
+  BKBOOT_BAD_MANIFEST: {value: 4}
+  BKBOOT_BAD_SIGNATURE: {value: 5}
+  BKBOOT_WRONG_BOARD: {value: 6}
+  BKBOOT_ROLLBACK: {value: 7}
+  BKBOOT_BAD_DIGEST: {value: 8}
+  BKBOOT_BAD_IMAGE: {value: 9}
+  BKBOOT_FLASH_ERROR: {value: 10}
+  BKBOOT_STATE_FULL: {value: 11}
+
+groups:
+  BkbootCommand:
+    bootEnum: bk_command
+    members:
+      Info: {constant: BKBOOT_CMD_INFO, boot: BK_INFO}
+      Begin: {constant: BKBOOT_CMD_BEGIN, boot: BK_BEGIN}
+      Data: {constant: BKBOOT_CMD_DATA, boot: BK_DATA}
+      Finish: {constant: BKBOOT_CMD_FINISH, boot: BK_FINISH}
+      Reboot: {constant: BKBOOT_CMD_REBOOT, boot: BK_REBOOT}
+  BkbootStatus:
+    bootEnum: bk_status
+    members:
+      Ok: {constant: BKBOOT_OK, boot: BK_OK}
+      BadCommand: {constant: BKBOOT_BAD_COMMAND, boot: BK_BAD_COMMAND}
+      BadArgument: {constant: BKBOOT_BAD_ARGUMENT, boot: BK_BAD_ARGUMENT}
+      BadSequence: {constant: BKBOOT_BAD_SEQUENCE, boot: BK_BAD_SEQUENCE}
+      BadManifest: {constant: BKBOOT_BAD_MANIFEST, boot: BK_BAD_MANIFEST}
+      BadSignature: {constant: BKBOOT_BAD_SIGNATURE, boot: BK_BAD_SIGNATURE}
+      WrongBoard: {constant: BKBOOT_WRONG_BOARD, boot: BK_WRONG_BOARD}
+      Rollback: {constant: BKBOOT_ROLLBACK, boot: BK_ROLLBACK}
+      BadDigest: {constant: BKBOOT_BAD_DIGEST, boot: BK_BAD_DIGEST}
+      BadImage: {constant: BKBOOT_BAD_IMAGE, boot: BK_BAD_IMAGE}
+      FlashError: {constant: BKBOOT_FLASH_ERROR, boot: BK_FLASH_ERROR}
+      StateFull: {constant: BKBOOT_STATE_FULL, boot: BK_STATE_FULL}
+
+layouts:
+  bkbootVia:
+    valueId: BKBOOT_VIA_VALUE
+    get: [VIA_GET_CUSTOM, VIA_CUSTOM_CHANNEL, BKBOOT_VIA_VALUE]
+    getReply: [VIA_GET_CUSTOM, VIA_CUSTOM_CHANNEL, BKBOOT_VIA_VALUE, BKBOOT_VIA_CAPABILITY]
+    enter: [VIA_SET_CUSTOM, VIA_CUSTOM_CHANNEL, BKBOOT_VIA_VALUE, BKBOOT_VIA_ENTER]
+    enterReply: echo
+  bkbootUsb:
+    reportId: 0
+    request: [opcode, tag]
+    reply: [opcode, tag, status]
+    infoRequest: [opcode, tag, page]
+    infoSummary: [opcode, tag, status, protocol, half, valid, 'version:u32le', 'floor:u32le', 'maxImage:u32le', 'keyHash:bytes[32]', boardLength]
+    infoBoard: [opcode, tag, status, 'board:bytes[60]']
+    chunk: [opcode, tag, 'offset:u32le', length, 'payload:bytes[57]']
+    finish: [opcode, tag]
+    reboot: [opcode, tag]
+  bkfw:
+    manifest: ['magic:ascii[4]', format, half, boardLength, reservedZero, 'version:u32le', 'imageSize:u32le', 'loadAddress:u32le', 'digest:sha256[32]', 'board:ascii[60]']
+    package: ['manifest:bytes[112]', 'signature:ed25519[64]', 'image:bytes[imageSize]']

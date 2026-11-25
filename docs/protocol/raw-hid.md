@@ -1,5 +1,7 @@
 # BastardKB Raw HID protocol
 
+The canonical machine-readable wire declarations are in [the protocol spec](../../packages/protocol/spec/).
+
 This describes the local QMK and community-module sources used for BastardKB Charybdis and Dilemma builds, not a generic VIA/Argos specification. References beginning `quantum/` or `tmk_core/` are relative to `bastardkb-qmk`; `argos/` and `bk_pointing_device/` are relative to `qmk_userspace/modules/bastardkb`; `ec11/` refers to the corresponding 3x5 or 3x6 keymap under `qmk_userspace/keyboards/bastardkb/charybdis`.
 
 ## Framing and matching

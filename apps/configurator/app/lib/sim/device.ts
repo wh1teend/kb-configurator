@@ -1,11 +1,16 @@
-import { REPORT_SIZE, type HidDeviceLike, type HidInputReport } from '../hid/types'
+import {
+  BKBOOT_VIA_CAPABILITY, BKBOOT_VIA_ENTER, BKBOOT_VIA_VALUE,
+  EXPANDED_MACRO_BYTES, EXPANDED_MACRO_COUNT, EXPANDED_TAP_DANCE_COUNT, LAYER_META_EVENTS_VERSION,
+  LAYER_META_HOST_VERSION, LAYER_META_LONG_NAME_VERSION, LAYER_STATE_BITS, LAYER_STATE_MASK_MAX,
+  RAW_HID_REPORT_ID, REPORT_SIZE, TAP_HOLD_FLOW, TEXT_SLOT_COUNT, TEXT_SLOT_KEYCODE_BASE, TEXT_SLOT_V1_COUNT,
+  TEXT_SLOT_V1_VERSION, TEXT_SLOT_VERSION, VIA_CUSTOM_CHANNEL, VIA_GET_CUSTOM, VIA_SET_CUSTOM, VIA_UNHANDLED,
+} from '../../generated/protocol'
+import type { HidDeviceLike, HidInputReport } from '../hid/types'
 import { BASTARDKB_VENDOR_ID } from '../hid/webhid'
 import { KEYBOARD_VARIANTS, MODELS, normalizeHardware, type HardwareConfig, type ModelId } from '../keyboards'
 import { charybdisProfile, type BastardKbProductId } from '../protocol/profiles'
 import { uint } from '../protocol/bytes'
 import { HostOs } from '../protocol/osProfile'
-import { TEXT_SLOT_COUNT, TEXT_SLOT_KEYCODE_BASE } from '../protocol/textSlots'
-import { BKBOOT_VIA_CAPABILITY, BKBOOT_VIA_VALUE } from '../protocol/via'
 import { createSimulatedBkboot, type SimulatedBkboot } from './bkboot'
 import miniKeymap from './defaults/charybdis_3x6.json'
 import nanoKeymap from './defaults/charybdis_3x5.json'
@@ -119,9 +124,9 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const encoderStride = encoderCount * 2
   const expanded = options.expanded ?? Boolean(options.model && argos)
   const latest = Boolean(options.model && expanded && argos)
-  const layers = expanded ? 32 : argos || productId === 0x1836 || productId === 0x1837 ? 8 : Math.max(4, compiled.keymap.length)
-  const rgbLayers = expanded ? 32 : 10
-  const macroCount = expanded ? 128 : 16
+  const layers = expanded ? LAYER_STATE_BITS : argos || productId === 0x1836 || productId === 0x1837 ? 8 : Math.max(4, compiled.keymap.length)
+  const rgbLayers = expanded ? LAYER_STATE_BITS : 10
+  const macroCount = expanded ? EXPANDED_MACRO_COUNT : 16
   let secureUnlocked = options.secureUnlocked ?? false
   const matrix = new Uint8Array(rows) // All built-in targets fit one byte per row.
   const layerSize = rows * cols
@@ -130,7 +135,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const keys = new DataView(keyBytes.buffer)
   const encoders = new Uint16Array(layers * encoderStride)
   // Non-Argos RP2040 defaults: 4096 bytes minus core/VIA, keys, and optional encoder map.
-  const macros = new Uint8Array(expanded ? 16384 : argos ? 8192 : 4096 - 41 - keys.byteLength - encoders.byteLength)
+  const macros = new Uint8Array(expanded ? EXPANDED_MACRO_BYTES : argos ? 8192 : 4096 - 41 - keys.byteLength - encoders.byteLength)
 
   const resetKeymap = () => {
     for (let layer = 0; layer < layers; layer++) {
@@ -155,8 +160,9 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
     if (opened) for (const listener of listeners) listener({ data })
   }
   const heapSize = expanded ? uint(options.textSlotHeapSize ?? 24576, 0xffff, 'Text slot heap size') : 0
-  const textSlots = hasTextSlots ? simulateTextSlots(emit, expanded ? 2 : 1, heapSize) : null
-  const layerMeta = hasLayerMeta ? simulateLayerMeta(layers, (options.layerEvents ?? latest) ? 4 : expanded ? 3 : 2, emit) : null
+  const textSlots = hasTextSlots ? simulateTextSlots(emit, expanded ? TEXT_SLOT_VERSION : TEXT_SLOT_V1_VERSION, heapSize) : null
+  const layerMeta = hasLayerMeta ? simulateLayerMeta(layers,
+    (options.layerEvents ?? latest) ? LAYER_META_EVENTS_VERSION : expanded ? LAYER_META_LONG_NAME_VERSION : LAYER_META_HOST_VERSION, emit) : null
   const osProfiles = (options.osProfile ?? latest) ? simulateOsProfiles(layers,
     uint(options.detectedOs ?? HostOs.MacOS, HostOs.IOS, 'Detected host OS'), layer => layerMeta?.applyDefaultLayer(layer)) : null
 
@@ -165,7 +171,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   const rgbEeprom = { ...rgb }
   const comboCount = 24
   const comboKeys = 4
-  const tapDanceCount = expanded ? 255 : 50
+  const tapDanceCount = expanded ? EXPANDED_TAP_DANCE_COUNT : 50
   const combos = Array.from({ length: comboCount }, () => new Uint16Array(1 + comboKeys))
   const taps = Array.from({ length: tapDanceCount }, () => new Uint16Array(5))
   const leds = new Uint8Array(rgbLayers * ledCount * 6)
@@ -181,7 +187,7 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
   let flowTerm = 150
   let quickTerm = 200
   const tapHold = (options.tapHold ?? latest) ? simulateTapHold(rows, cols, () => ({
-    flags: flowTerm ? 8 : 0, quick: quickTerm, flow: flowTerm,
+    flags: flowTerm ? TAP_HOLD_FLOW : 0, quick: quickTerm, flow: flowTerm,
   })) : null
   let autoMouse = 0
   let autoPrecision = 0
@@ -217,13 +223,13 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
         break
       }
       case 0x06: resetKeymap(); break
-      case 0x07:
-      case 0x08:
+      case VIA_SET_CUSTOM:
+      case VIA_GET_CUSTOM:
       case 0x09:
-        if (data[1] === 0) {
+        if (data[1] === VIA_CUSTOM_CHANNEL) {
           if (updater && data[2] === BKBOOT_VIA_VALUE) {
-            if (cmd === 0x08) data.set(BKBOOT_VIA_CAPABILITY, 3)
-            else if (cmd === 0x07 && data[3] === 1) updater.enter()
+            if (cmd === VIA_GET_CUSTOM) data.set(BKBOOT_VIA_CAPABILITY, 3)
+            else if (cmd === VIA_SET_CUSTOM && data[3] === BKBOOT_VIA_ENTER) updater.enter()
             else return false
             return true
           }
@@ -233,22 +239,22 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
         if (cmd === 0x09) { Object.assign(rgbEeprom, rgb); break }
         switch (data[2]) {
           case 1:
-            if (cmd === 0x08) data[3] = Math.floor(rgb.brightness * 255 / rgbMax)
+            if (cmd === VIA_GET_CUSTOM) data[3] = Math.floor(rgb.brightness * 255 / rgbMax)
             else if (rgb.enabled) rgb.brightness = Math.floor(data[3]! * (rgbMax + 1) / 256)
             break
           case 2:
-            if (cmd === 0x08) data[3] = rgb.enabled ? rgb.effect : 0
+            if (cmd === VIA_GET_CUSTOM) data[3] = rgb.enabled ? rgb.effect : 0
             else {
               rgb.enabled = data[3] !== 0
               if (rgb.enabled) rgb.effect = Math.min(44, data[3]!)
             }
             break
           case 3:
-            if (cmd === 0x08) data[3] = rgb.speed
+            if (cmd === VIA_GET_CUSTOM) data[3] = rgb.speed
             else rgb.speed = data[3]!
             break
           case 4:
-            if (cmd === 0x08) { data[3] = rgb.hue; data[4] = rgb.sat }
+            if (cmd === VIA_GET_CUSTOM) { data[3] = rgb.hue; data[4] = rgb.sat }
             else if (rgb.enabled) { rgb.hue = data[3]!; rgb.sat = data[4]! }
             break
         }
@@ -452,14 +458,14 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
       matrix[row] = down ? matrix[row]! | mask : matrix[row]! & ~mask
       if (down && !wasDown && textSlots) {
         const slot = keys.getUint16(keyAddress(0, row, col)) - TEXT_SLOT_KEYCODE_BASE
-        if (slot >= 0 && slot < (expanded ? TEXT_SLOT_COUNT : 32)) textSlots.press(slot)
+        if (slot >= 0 && slot < (expanded ? TEXT_SLOT_COUNT : TEXT_SLOT_V1_COUNT)) textSlots.press(slot)
       }
     },
     setSecureUnlocked(unlocked) { secureUnlocked = unlocked },
     pressTextSlot(slot) { textSlots?.press(slot) },
     setLayerState(active, fallback) {
-      layerMeta?.setLayerState(uint(active, 0xffffffff, 'Active layer mask'),
-        fallback === undefined ? undefined : uint(fallback, 0xffffffff, 'Default layer mask'))
+      layerMeta?.setLayerState(uint(active, LAYER_STATE_MASK_MAX, 'Active layer mask'),
+        fallback === undefined ? undefined : uint(fallback, LAYER_STATE_MASK_MAX, 'Default layer mask'))
     },
     addEventListener(_type, listener) { listeners.add(listener) },
     removeEventListener(_type, listener) { listeners.delete(listener) },
@@ -476,14 +482,14 @@ export function createSimulatedDevice(options: SimulatedDeviceOptions): Simulate
     async sendReport(reportId, source) {
       if (!opened) throw new Error('Simulated HID device is closed')
       if (updater?.active) throw new Error('Simulated keyboard is in updater mode')
-      if (reportId !== 0 || source.byteLength !== REPORT_SIZE) throw new RangeError('Expected a 32-byte Raw HID report with ID 0')
+      if (reportId !== RAW_HID_REPORT_ID || source.byteLength !== REPORT_SIZE) throw new RangeError('Expected a 32-byte Raw HID report with ID 0')
       const report = ArrayBuffer.isView(source)
         ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength).slice()
         : new Uint8Array(source).slice()
       const view = new DataView(report.buffer)
       const reply = argos && report[0] === 0x90 ? argosCommand(report, view) : viaCommand(report, view) || undefined
       if (reply === false) return
-      if (reply === undefined) report[0] = 0xff
+      if (reply === undefined) report[0] = VIA_UNHANDLED
       const fault = nextReply
       nextReply = undefined
       if (fault === 'drop') return

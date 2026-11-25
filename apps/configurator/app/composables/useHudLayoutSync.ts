@@ -1,5 +1,6 @@
 import { useDebounceFn } from '@vueuse/core'
-import { buildHudLayout, HUD_LAYER_COUNT } from '~/lib/hudLayout'
+import { HUD_LAYER_COUNT } from '~/generated/protocol'
+import { buildHudLayout } from '~/lib/hudLayout'
 
 function readLayerColors() {
   // Canvas converts the Workbench's OKLCH tokens to the sRGB bytes used by the agent.
