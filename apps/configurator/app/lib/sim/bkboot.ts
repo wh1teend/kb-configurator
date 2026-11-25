@@ -1,4 +1,12 @@
 import {
+  BKBOOT_CHUNK_DATA_OFFSET, BKBOOT_CHUNK_LENGTH_OFFSET, BKBOOT_CHUNK_OFFSET_OFFSET, BKBOOT_INFO_BOARD,
+  BKBOOT_INFO_BOARD_LENGTH_OFFSET, BKBOOT_INFO_BOARD_OFFSET, BKBOOT_INFO_DIGEST_OFFSET, BKBOOT_INFO_FLOOR_OFFSET,
+  BKBOOT_INFO_MAX_IMAGE_OFFSET, BKBOOT_INFO_PAGE_OFFSET, BKBOOT_INFO_PROTOCOL_OFFSET, BKBOOT_INFO_SUMMARY,
+  BKBOOT_OPCODE_OFFSET, BKBOOT_PROTOCOL_VERSION, BKBOOT_STATUS_OFFSET, BKFW_BOARD_OFFSET, BKFW_DIGEST_OFFSET,
+  BKFW_FORMAT, BKFW_FORMAT_OFFSET, BKFW_HALVES, BKFW_IMAGE_SIZE_OFFSET, BKFW_LOAD_ADDRESS_OFFSET,
+  BKFW_MAGIC_BE, BKFW_VERSION_OFFSET,
+} from '~/generated/protocol'
+import {
   BKBOOT_CHUNK_BYTES, BKBOOT_LOAD_ADDRESS, BKBOOT_MAX_IMAGE, BKBOOT_REPORT_BYTES, BKFW_HEADER_BYTES,
   BKFW_MANIFEST_BYTES, BkbootCommand, BkbootStatus, matchesBkfwDigest, parseBkfwManifest, type BkfwManifest,
 } from '../flash/bkboot'
@@ -15,7 +23,6 @@ export interface SimulatedBkboot {
 /** A separate USB identity, using a non-exportable in-memory key for this demo device only. */
 export function createSimulatedBkboot(boardId: string, half: BkfwManifest['half'] = 'any'): SimulatedBkboot {
   const board = new TextEncoder().encode(boardId)
-  const halves = ['any', 'left', 'right'] as const
   let key: Promise<CryptoKeyPair> | undefined
   let active = false
   let opened = false
@@ -31,24 +38,24 @@ export function createSimulatedBkboot(boardId: string, half: BkfwManifest['half'
   async function dispatch(report: Uint8Array<ArrayBuffer>, reply: Uint8Array<ArrayBuffer>): Promise<number> {
     const input = new DataView(report.buffer)
     const output = new DataView(reply.buffer)
-    switch (report[0]) {
+    switch (report[BKBOOT_OPCODE_OFFSET]) {
       case BkbootCommand.Info:
-        if (report[2] === 0) {
-          reply.set([1, halves.indexOf(half), Number(installedVersion > 0)], 3)
-          output.setUint32(6, installedVersion, true)
-          output.setUint32(10, minVersion, true)
-          output.setUint32(14, BKBOOT_MAX_IMAGE, true)
+        if (report[BKBOOT_INFO_PAGE_OFFSET] === BKBOOT_INFO_SUMMARY) {
+          reply.set([BKBOOT_PROTOCOL_VERSION, BKFW_HALVES.indexOf(half), Number(installedVersion > 0)], BKBOOT_INFO_PROTOCOL_OFFSET)
+          output.setUint32(BKBOOT_INFO_VERSION_OFFSET, installedVersion, true)
+          output.setUint32(BKBOOT_INFO_FLOOR_OFFSET, minVersion, true)
+          output.setUint32(BKBOOT_INFO_MAX_IMAGE_OFFSET, BKBOOT_MAX_IMAGE, true)
           const { publicKey } = await (key ??= crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']))
-          reply.set(new Uint8Array(await crypto.subtle.digest('SHA-256', await crypto.subtle.exportKey('raw', publicKey))), 18)
-          reply[50] = board.length
-        } else if (report[2] === 1) reply.set(board, 3)
+          reply.set(new Uint8Array(await crypto.subtle.digest('SHA-256', await crypto.subtle.exportKey('raw', publicKey))), BKBOOT_INFO_DIGEST_OFFSET)
+          reply[BKBOOT_INFO_BOARD_LENGTH_OFFSET] = board.length
+        } else if (report[BKBOOT_INFO_PAGE_OFFSET] === BKBOOT_INFO_BOARD) reply.set(board, BKBOOT_INFO_BOARD_OFFSET)
         else return BkbootStatus.BadArgument
         break
       case BkbootCommand.Begin:
       case BkbootCommand.Data: {
-        const offset = input.getUint32(2, true)
-        const length = report[6]!
-        const begin = report[0] === BkbootCommand.Begin
+        const offset = input.getUint32(BKBOOT_CHUNK_OFFSET_OFFSET, true)
+        const length = report[BKBOOT_CHUNK_LENGTH_OFFSET]!
+        const begin = report[BKBOOT_OPCODE_OFFSET] === BkbootCommand.Begin
         if (begin && offset === 0) {
           headerLength = 0
           manifest = undefined
@@ -61,7 +68,7 @@ export function createSimulatedBkboot(boardId: string, half: BkfwManifest['half'
         if (begin && invalidLength) return BkbootStatus.BadArgument
         if (!buffer || offset !== received) return BkbootStatus.BadSequence
         if (invalidLength) return BkbootStatus.BadArgument
-        buffer.set(report.subarray(7, 7 + length), offset)
+        buffer.set(report.subarray(BKBOOT_CHUNK_DATA_OFFSET, BKBOOT_CHUNK_DATA_OFFSET + length), offset)
         if (!begin) {
           imageLength += length
           break
@@ -123,11 +130,11 @@ export function createSimulatedBkboot(boardId: string, half: BkfwManifest['half'
         ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength).slice()
         : new Uint8Array(source).slice()
       const reply = new Uint8Array(BKBOOT_REPORT_BYTES)
-      reply.set(bytes.subarray(0, 2))
-      const status = reply[2] = await dispatch(bytes, reply)
-      if (status !== BkbootStatus.Ok) reply.fill(0, 3)
+      reply.set(bytes.subarray(0, BKBOOT_STATUS_OFFSET))
+      const status = reply[BKBOOT_STATUS_OFFSET] = await dispatch(bytes, reply)
+      if (status !== BkbootStatus.Ok) reply.fill(0, BKBOOT_STATUS_OFFSET + 1)
       if (opened) for (const listener of listeners) listener({ data: new DataView(reply.buffer) })
-      if (status === BkbootStatus.Ok && bytes[0] === BkbootCommand.Reboot) {
+      if (status === BkbootStatus.Ok && bytes[BKBOOT_OPCODE_OFFSET] === BkbootCommand.Reboot) {
         active = opened = false
         headerLength = imageLength = 0
         image = manifest = undefined
@@ -144,14 +151,15 @@ export function createSimulatedBkboot(boardId: string, half: BkfwManifest['half'
       const buffer = new ArrayBuffer(BKFW_HEADER_BYTES + size)
       const bytes = new Uint8Array(buffer)
       const view = new DataView(buffer)
-      bytes.set([0x42, 0x4b, 0x46, 0x57, 1, halves.indexOf(targetHalf), board.length])
-      view.setUint32(8, version, true)
-      view.setUint32(12, size, true)
-      view.setUint32(16, BKBOOT_LOAD_ADDRESS, true)
-      bytes.set(board, 52)
+      view.setUint32(0, BKFW_MAGIC_BE)
+      bytes.set([BKFW_FORMAT, BKFW_HALVES.indexOf(targetHalf), board.length], BKFW_FORMAT_OFFSET)
+      view.setUint32(BKFW_VERSION_OFFSET, version, true)
+      view.setUint32(BKFW_IMAGE_SIZE_OFFSET, size, true)
+      view.setUint32(BKFW_LOAD_ADDRESS_OFFSET, BKBOOT_LOAD_ADDRESS, true)
+      bytes.set(board, BKFW_BOARD_OFFSET)
       view.setUint32(BKFW_HEADER_BYTES, 0x20040000, true)
       view.setUint32(BKFW_HEADER_BYTES + 4, BKBOOT_LOAD_ADDRESS + 9, true)
-      bytes.set(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.subarray(BKFW_HEADER_BYTES))), 20)
+      bytes.set(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes.subarray(BKFW_HEADER_BYTES))), BKFW_DIGEST_OFFSET)
       const { privateKey } = await (key ??= crypto.subtle.generateKey('Ed25519', false, ['sign', 'verify']))
       bytes.set(new Uint8Array(await crypto.subtle.sign('Ed25519', privateKey, bytes.subarray(0, BKFW_MANIFEST_BYTES))), BKFW_MANIFEST_BYTES)
       return buffer

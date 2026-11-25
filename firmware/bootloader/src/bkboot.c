@@ -123,13 +123,14 @@ static bool board_char(uint8_t c) {
 
 static enum bk_status verify_header(const struct bkboot *boot, const uint8_t *h,
                                     uint32_t *version, uint32_t *size) {
-    const uint8_t half = h[5], board_len = h[6];
-    const uint8_t *board = h + 52;
-    *version = bk_get_u32(h + 8);
-    *size = bk_get_u32(h + 12);
-    if (memcmp(h, "BKFW", 4) || h[4] != 1 || half > 2 || !board_len || board_len > BK_BOARD_MAX ||
-        h[7] || !*version || *size < 8 || *size > BK_MAX_IMAGE ||
-        bk_get_u32(h + 16) != BK_APP_ADDRESS) return BK_BAD_MANIFEST;
+    const uint8_t half = h[BK_MANIFEST_HALF_OFFSET], board_len = h[BK_MANIFEST_BOARD_LENGTH_OFFSET];
+    const uint8_t *board = h + BK_MANIFEST_BOARD_OFFSET;
+    *version = bk_get_u32(h + BK_MANIFEST_VERSION_OFFSET);
+    *size = bk_get_u32(h + BK_MANIFEST_IMAGE_SIZE_OFFSET);
+    if (memcmp(h, BK_MANIFEST_MAGIC, BK_MANIFEST_FORMAT_OFFSET) ||
+        h[BK_MANIFEST_FORMAT_OFFSET] != BK_MANIFEST_FORMAT || half > 2 || !board_len || board_len > BK_BOARD_MAX ||
+        h[BK_MANIFEST_RESERVED_OFFSET] || !*version || *size < BK_MIN_IMAGE || *size > BK_MAX_IMAGE ||
+        bk_get_u32(h + BK_MANIFEST_LOAD_ADDRESS_OFFSET) != BK_APP_ADDRESS) return BK_BAD_MANIFEST;
     for (unsigned i = 0; i < BK_BOARD_MAX; ++i) {
         if (i < board_len ? !board_char(board[i]) : board[i] != 0) return BK_BAD_MANIFEST;
     }
@@ -145,7 +146,7 @@ static enum bk_status verify_header(const struct bkboot *boot, const uint8_t *h,
 static enum bk_status verify_image(const uint8_t *h, const uint8_t *data, uint32_t size) {
     uint8_t digest[BK_DIGEST_SIZE];
     bk_sha256(digest, data, size);
-    if (memcmp(digest, h + 20, sizeof digest)) return BK_BAD_DIGEST;
+    if (memcmp(digest, h + BK_MANIFEST_DIGEST_OFFSET, sizeof digest)) return BK_BAD_DIGEST;
 
     uint32_t sp = bk_get_u32(data), reset = bk_get_u32(data + 4);
     uint32_t pc = reset & ~1u;
@@ -163,7 +164,7 @@ bool bk_verify_installed(struct bkboot *boot) {
     if (verify_header(boot, h, &version, &size) != BK_OK) return false;
     if (boot->state.pending_version &&
         (version != boot->state.pending_version ||
-         memcmp(h + 20, boot->state.pending_digest, BK_DIGEST_SIZE))) return false;
+         memcmp(h + BK_MANIFEST_DIGEST_OFFSET, boot->state.pending_digest, BK_DIGEST_SIZE))) return false;
     if (verify_image(h, data, size) != BK_OK) return false;
 
     // A combined BOOTSEL UF2 has no journal record. Seal its floor before running it.
@@ -219,17 +220,17 @@ static enum bk_status install(struct bkboot *boot) {
 }
 
 static enum bk_status info(const struct bkboot *boot, uint8_t page, uint8_t *r) {
-    if (page == 0) {
-        r[3] = 1;
-        r[4] = boot->half;
-        r[5] = boot->app_valid;
-        bk_put_u32(r + 6, boot->installed_version);
-        bk_put_u32(r + 10, boot->state.floor);
-        bk_put_u32(r + 14, BK_MAX_IMAGE);
-        memcpy(r + 18, boot->key_hash, BK_DIGEST_SIZE);
-        r[50] = boot->board_len;
-    } else if (page == 1) {
-        memcpy(r + 3, boot->board, boot->board_len);
+    if (page == BK_INFO_SUMMARY) {
+        r[BK_INFO_PROTOCOL_OFFSET] = BK_PROTOCOL_VERSION;
+        r[BK_INFO_HALF_OFFSET] = boot->half;
+        r[BK_INFO_VALID_OFFSET] = boot->app_valid;
+        bk_put_u32(r + BK_INFO_VERSION_OFFSET, boot->installed_version);
+        bk_put_u32(r + BK_INFO_FLOOR_OFFSET, boot->state.floor);
+        bk_put_u32(r + BK_INFO_MAX_IMAGE_OFFSET, BK_MAX_IMAGE);
+        memcpy(r + BK_INFO_DIGEST_OFFSET, boot->key_hash, BK_DIGEST_SIZE);
+        r[BK_INFO_BOARD_LENGTH_OFFSET] = boot->board_len;
+    } else if (page == BK_INFO_BOARD) {
+        memcpy(r + BK_INFO_BOARD_OFFSET, boot->board, boot->board_len);
     } else {
         return BK_BAD_ARGUMENT;
     }
@@ -237,15 +238,15 @@ static enum bk_status info(const struct bkboot *boot, uint8_t page, uint8_t *r) 
 }
 
 static enum bk_status update(struct bkboot *boot, const uint8_t *r) {
-    const uint32_t off = bk_get_u32(r + 2), len = r[6];
-    switch (r[0]) {
+    const uint32_t off = bk_get_u32(r + BK_CHUNK_OFFSET_OFFSET), len = r[BK_CHUNK_LENGTH_OFFSET];
+    switch (r[BK_OPCODE_OFFSET]) {
     case BK_BEGIN:
         if (!off) boot->header_received = boot->image_received = 0;
-        if (!len || len > BK_REPORT_SIZE - 7 || len > BK_HEADER_SIZE - boot->header_received) {
+        if (!len || len > BK_CHUNK_SIZE || len > BK_HEADER_SIZE - boot->header_received) {
             return BK_BAD_ARGUMENT;
         }
         if (off != boot->header_received) return BK_BAD_SEQUENCE;
-        memcpy(boot->header + off, r + 7, len);
+        memcpy(boot->header + off, r + BK_CHUNK_DATA_OFFSET, len);
         boot->header_received += len;
         if (boot->header_received == BK_HEADER_SIZE) {
             enum bk_status status = verify_header(boot, boot->header, &boot->version, &boot->image_size);
@@ -257,10 +258,10 @@ static enum bk_status update(struct bkboot *boot, const uint8_t *r) {
         if (boot->header_received != BK_HEADER_SIZE || off != boot->image_received) {
             return BK_BAD_SEQUENCE;
         }
-        if (!len || len > BK_REPORT_SIZE - 7 || len > boot->image_size - boot->image_received) {
+        if (!len || len > BK_CHUNK_SIZE || len > boot->image_size - boot->image_received) {
             return BK_BAD_ARGUMENT;
         }
-        memcpy(boot->image + off, r + 7, len);
+        memcpy(boot->image + off, r + BK_CHUNK_DATA_OFFSET, len);
         boot->image_received += len;
         return BK_OK;
     case BK_FINISH:
@@ -278,7 +279,8 @@ static enum bk_status update(struct bkboot *boot, const uint8_t *r) {
 
 void bk_report(struct bkboot *boot, const uint8_t req[BK_REPORT_SIZE], uint8_t reply[BK_REPORT_SIZE]) {
     memset(reply, 0, BK_REPORT_SIZE);
-    reply[0] = req[0];
-    reply[1] = req[1];
-    reply[2] = req[0] == BK_INFO ? info(boot, req[2], reply) : update(boot, req);
+    reply[BK_OPCODE_OFFSET] = req[BK_OPCODE_OFFSET];
+    reply[BK_TAG_OFFSET] = req[BK_TAG_OFFSET];
+    reply[BK_STATUS_OFFSET] = req[BK_OPCODE_OFFSET] == BK_INFO ?
+        info(boot, req[BK_INFO_PAGE_OFFSET], reply) : update(boot, req);
 }

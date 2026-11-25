@@ -1,3 +1,4 @@
+import { BKBOOT_USB_PID } from '~/generated/protocol'
 import type { HidDeviceLike } from './types'
 import { CHARYBDIS_PROFILES } from '../protocol/profiles'
 
@@ -6,7 +7,7 @@ export const BASTARDKB_VENDOR_ID = 0xa8f8
 
 const usagePage = 0xff60
 const usage = 0x61
-export const BKBOOT_FILTER = { vendorId: BASTARDKB_VENDOR_ID, productId: 0xb001, usagePage, usage }
+export const BKBOOT_FILTER = { vendorId: BASTARDKB_VENDOR_ID, productId: BKBOOT_USB_PID, usagePage, usage }
 const supportedProducts = Object.keys(CHARYBDIS_PROFILES).map(Number)
 const filters = [
   ...supportedProducts.map(productId => ({ vendorId: BASTARDKB_VENDOR_ID, productId, usagePage, usage })),

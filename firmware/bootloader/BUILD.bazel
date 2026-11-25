@@ -11,7 +11,7 @@ cc_library(
         "@bkboot_monocypher//:src/monocypher.c",
         "@bkboot_monocypher//:src/optional/monocypher-ed25519.c",
     ],
-    hdrs = ["src/bkboot.h"],
+    hdrs = ["src/bkboot.h", "src/protocol_generated.h"],
     copts = ["-std=gnu11", "-ffunction-sections", "-fdata-sections"],
     includes = ["src"],
     linkstatic = True,
@@ -24,6 +24,7 @@ cc_library(
 
 cc_test(
     name = "bkboot-test",
+    size = "small",
     srcs = ["tests/test.c"],
     copts = ["-std=gnu11", "-UNDEBUG", "-Wall", "-Wextra", "-Werror"],
     linkstatic = True,

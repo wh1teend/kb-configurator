@@ -17,8 +17,8 @@ static const tusb_desc_device_t device = {
 };
 
 static const uint8_t report[] = {
-    0x06, 0x60, 0xff, // Usage Page 0xFF60
-    0x09, 0x61,       // Usage 0x61
+    0x06, (uint8_t)BK_USAGE_PAGE, BK_USAGE_PAGE >> 8,
+    0x09, BK_USAGE,
     0xa1, 0x01,       // Application Collection
     0x15, 0x00,       // Logical Minimum 0
     0x26, 0xff, 0x00, // Logical Maximum 255

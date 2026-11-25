@@ -22,7 +22,6 @@ tasks:
     command: ['bazelisk', 'test', '//firmware/bootloader:bkboot-test']
     inputs:
       - '**/*'
-      - '/.bazelrc'
       - '/.bazelversion'
       - '/MODULE.bazel'
       - '/MODULE.bazel.lock'

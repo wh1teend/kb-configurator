@@ -1,23 +1,25 @@
+import {
+  BKBOOT_BOARD_BYTES, BKBOOT_CHUNK_BYTES, BKBOOT_CHUNK_DATA_OFFSET, BKBOOT_CHUNK_LENGTH_OFFSET, BKBOOT_CHUNK_OFFSET_OFFSET,
+  BKBOOT_INFO_BOARD, BKBOOT_INFO_BOARD_LENGTH_OFFSET, BKBOOT_INFO_BOARD_OFFSET, BKBOOT_INFO_DIGEST_OFFSET,
+  BKBOOT_INFO_FLOOR_OFFSET, BKBOOT_INFO_HALF_OFFSET, BKBOOT_INFO_MAX_IMAGE_OFFSET, BKBOOT_INFO_PROTOCOL_OFFSET,
+  BKBOOT_INFO_SUMMARY, BKBOOT_INFO_VALID_OFFSET, BKBOOT_INFO_VERSION_OFFSET, BKBOOT_LOAD_ADDRESS, BKBOOT_MAX_IMAGE,
+  BKBOOT_MIN_IMAGE, BKBOOT_OPCODE_OFFSET, BKBOOT_PROTOCOL_VERSION, BKBOOT_REPORT_BYTES, BKBOOT_STATUS_OFFSET,
+  BKBOOT_TAG_OFFSET, BKFW_BOARD_LENGTH_OFFSET, BKFW_BOARD_OFFSET, BKFW_DIGEST_BYTES, BKFW_DIGEST_OFFSET, BKFW_FORMAT,
+  BKFW_FORMAT_OFFSET, BKFW_HALF_OFFSET, BKFW_HALVES, BKFW_HEADER_BYTES, BKFW_IMAGE_SIZE_OFFSET, BKFW_LOAD_ADDRESS_OFFSET,
+  BKFW_MAGIC_BE, BKFW_MANIFEST_BYTES, BKFW_RESERVED_OFFSET, BKFW_VERSION_OFFSET, BkbootCommand, BkbootStatus,
+} from '~/generated/protocol'
 import { HidTimeoutError, HidTransport } from '../hid/transport'
 import type { HidDeviceLike } from '../hid/types'
 import { BKBOOT_FILTER } from '../hid/webhid'
 
-export const BKBOOT_REPORT_BYTES = 64
-export const BKBOOT_LOAD_ADDRESS = 0x10010000
-export const BKBOOT_MAX_IMAGE = 192 * 1024
-export const BKFW_MANIFEST_BYTES = 112
-export const BKFW_HEADER_BYTES = BKFW_MANIFEST_BYTES + 64
-export const MAX_BKFW_BYTES = BKFW_HEADER_BYTES + BKBOOT_MAX_IMAGE
-export const BKBOOT_CHUNK_BYTES = BKBOOT_REPORT_BYTES - 7
-export const BkbootCommand = { Info: 1, Begin: 2, Data: 3, Finish: 4, Reboot: 5 } as const
-export const BkbootStatus = {
-  Ok: 0, BadCommand: 1, BadArgument: 2, BadSequence: 3, BadManifest: 4, BadSignature: 5,
-  WrongBoard: 6, Rollback: 7, BadDigest: 8, BadImage: 9, FlashError: 10, StateFull: 11,
-} as const
+export {
+  BKBOOT_CHUNK_BYTES, BKBOOT_LOAD_ADDRESS, BKBOOT_MAX_IMAGE, BKBOOT_REPORT_BYTES, BKFW_HEADER_BYTES, BKFW_MANIFEST_BYTES,
+  BkbootCommand, BkbootStatus,
+} from '~/generated/protocol'
 
-const halfNames = ['any', 'left', 'right'] as const
-type Half = typeof halfNames[number]
-const magic = 0x424b4657
+export const MAX_BKFW_BYTES = BKFW_HEADER_BYTES + BKBOOT_MAX_IMAGE
+
+type Half = typeof BKFW_HALVES[number]
 
 export class BkbootError extends Error {
   constructor(readonly reason: 'format' | 'size' | 'digest' | 'board' | 'half' | 'rollback' | 'device' | 'protocol' | 'timeout' | 'rejected', readonly status?: number) {
@@ -40,7 +42,7 @@ export interface BkfwFirmware extends BkfwManifest {
 }
 
 export interface BkbootInfo {
-  protocol: 1
+  protocol: typeof BKBOOT_PROTOCOL_VERSION
   boardId: string
   half: Half
   installedVersion: number | null
@@ -54,7 +56,7 @@ export type BkbootProgress =
   | { phase: 'verify' }
 
 function boardId(field: Uint8Array, length: number): string | undefined {
-  if (length < 1 || length > 60 || field.subarray(length).some(byte => byte !== 0)) return
+  if (length < 1 || length > BKBOOT_BOARD_BYTES || field.subarray(length).some(byte => byte !== 0)) return
   const value = String.fromCharCode(...field.subarray(0, length))
   return /[^A-Za-z0-9._:/-]/.test(value) ? undefined : value
 }
@@ -63,18 +65,19 @@ function boardId(field: Uint8Array, length: number): string | undefined {
 export function parseBkfwManifest(header: Uint8Array<ArrayBuffer>): BkfwManifest {
   if (header.length !== BKFW_HEADER_BYTES) throw new BkbootError('size')
   const view = new DataView(header.buffer, header.byteOffset, header.byteLength)
-  const board = boardId(header.subarray(52, BKFW_MANIFEST_BYTES), header[6]!)
-  const half = halfNames[header[5]!]
-  const version = view.getUint32(8, true)
-  if (view.getUint32(0) !== magic || header[4] !== 1 || header[7] !== 0 || !board || !half || !version ||
-    view.getUint32(16, true) !== BKBOOT_LOAD_ADDRESS) throw new BkbootError('format')
-  const imageSize = view.getUint32(12, true)
-  if (imageSize < 8 || imageSize > BKBOOT_MAX_IMAGE) throw new BkbootError('size')
-  return { boardId: board, half, version, imageSize, digest: header.subarray(20, 52) }
+  const board = boardId(header.subarray(BKFW_BOARD_OFFSET, BKFW_MANIFEST_BYTES), header[BKFW_BOARD_LENGTH_OFFSET]!)
+  const half = BKFW_HALVES[header[BKFW_HALF_OFFSET]!]
+  const version = view.getUint32(BKFW_VERSION_OFFSET, true)
+  if (view.getUint32(0) !== BKFW_MAGIC_BE || header[BKFW_FORMAT_OFFSET] !== BKFW_FORMAT ||
+    header[BKFW_RESERVED_OFFSET] !== 0 || !board || !half || !version ||
+    view.getUint32(BKFW_LOAD_ADDRESS_OFFSET, true) !== BKBOOT_LOAD_ADDRESS) throw new BkbootError('format')
+  const imageSize = view.getUint32(BKFW_IMAGE_SIZE_OFFSET, true)
+  if (imageSize < BKBOOT_MIN_IMAGE || imageSize > BKBOOT_MAX_IMAGE) throw new BkbootError('size')
+  return { boardId: board, half, version, imageSize, digest: header.subarray(BKFW_DIGEST_OFFSET, BKFW_BOARD_OFFSET) }
 }
 
 export function parseBkfw(buffer: ArrayBuffer): BkfwFirmware {
-  if (buffer.byteLength < BKFW_HEADER_BYTES + 8 || buffer.byteLength > MAX_BKFW_BYTES) throw new BkbootError('size')
+  if (buffer.byteLength < BKFW_HEADER_BYTES + BKBOOT_MIN_IMAGE || buffer.byteLength > MAX_BKFW_BYTES) throw new BkbootError('size')
   const header = new Uint8Array(buffer, 0, BKFW_HEADER_BYTES)
   const manifest = parseBkfwManifest(header)
   if (buffer.byteLength !== BKFW_HEADER_BYTES + manifest.imageSize) throw new BkbootError('size')
@@ -99,21 +102,23 @@ export class BkbootClient {
   }
 
   async info(): Promise<BkbootInfo> {
-    const info = await this.command(Uint8Array.of(BkbootCommand.Info, 0, 0))
-    const half = halfNames[info.getUint8(4)]
-    const installed = info.getUint8(5)
-    const version = info.getUint32(6, true)
-    const minVersion = info.getUint32(10, true)
-    const maxImageSize = info.getUint32(14, true)
-    if (info.getUint8(3) !== 1 || !half || installed > 1 || Boolean(version) !== Boolean(installed) || maxImageSize < 8) {
+    const info = await this.command(Uint8Array.of(BkbootCommand.Info, 0, BKBOOT_INFO_SUMMARY))
+    const half = BKFW_HALVES[info.getUint8(BKBOOT_INFO_HALF_OFFSET)]
+    const installed = info.getUint8(BKBOOT_INFO_VALID_OFFSET)
+    const version = info.getUint32(BKBOOT_INFO_VERSION_OFFSET, true)
+    const minVersion = info.getUint32(BKBOOT_INFO_FLOOR_OFFSET, true)
+    const maxImageSize = info.getUint32(BKBOOT_INFO_MAX_IMAGE_OFFSET, true)
+    if (info.getUint8(BKBOOT_INFO_PROTOCOL_OFFSET) !== BKBOOT_PROTOCOL_VERSION || !half || installed > 1 ||
+      Boolean(version) !== Boolean(installed) || maxImageSize < BKBOOT_MIN_IMAGE) {
       throw new BkbootError('protocol')
     }
-    const board = await this.command(Uint8Array.of(BkbootCommand.Info, 0, 1))
-    const id = boardId(new Uint8Array(board.buffer, board.byteOffset + 3, BKBOOT_REPORT_BYTES - 3), info.getUint8(50))
+    const board = await this.command(Uint8Array.of(BkbootCommand.Info, 0, BKBOOT_INFO_BOARD))
+    const id = boardId(new Uint8Array(board.buffer, board.byteOffset + BKBOOT_INFO_BOARD_OFFSET,
+      BKBOOT_REPORT_BYTES - BKBOOT_INFO_BOARD_OFFSET), info.getUint8(BKBOOT_INFO_BOARD_LENGTH_OFFSET))
     if (!id) throw new BkbootError('protocol')
     return {
-      protocol: 1, boardId: id, half, installedVersion: installed ? version : null, minVersion, maxImageSize,
-      keyFingerprint: new Uint8Array(info.buffer, info.byteOffset + 18, 32).slice(),
+      protocol: BKBOOT_PROTOCOL_VERSION, boardId: id, half, installedVersion: installed ? version : null, minVersion, maxImageSize,
+      keyFingerprint: new Uint8Array(info.buffer, info.byteOffset + BKBOOT_INFO_DIGEST_OFFSET, BKFW_DIGEST_BYTES).slice(),
     }
   }
 
@@ -140,24 +145,24 @@ export class BkbootClient {
   private async upload(command: number, data: Uint8Array, onChunk?: (completed: number) => void) {
     const report = new Uint8Array(BKBOOT_REPORT_BYTES)
     const view = new DataView(report.buffer)
-    report[0] = command
+    report[BKBOOT_OPCODE_OFFSET] = command
     for (let offset = 0; offset < data.length; offset += BKBOOT_CHUNK_BYTES) {
       const chunk = data.subarray(offset, offset + BKBOOT_CHUNK_BYTES)
-      view.setUint32(2, offset, true)
-      report[6] = chunk.length
-      report.set(chunk, 7)
-      report.fill(0, 7 + chunk.length)
+      view.setUint32(BKBOOT_CHUNK_OFFSET_OFFSET, offset, true)
+      report[BKBOOT_CHUNK_LENGTH_OFFSET] = chunk.length
+      report.set(chunk, BKBOOT_CHUNK_DATA_OFFSET)
+      report.fill(0, BKBOOT_CHUNK_DATA_OFFSET + chunk.length)
       await this.command(report)
       onChunk?.(offset + chunk.length)
     }
   }
 
   private async command(report: Uint8Array, timeoutMs?: number): Promise<DataView> {
-    report[1] = this.tag++ & 0xff
+    report[BKBOOT_TAG_OFFSET] = this.tag++ & 0xff
     try {
-      const reply = await this.transport.request(report, { headerLength: 2, timeoutMs })
+      const reply = await this.transport.request(report, { headerLength: BKBOOT_STATUS_OFFSET, timeoutMs })
       if (reply.kind !== 'ok') throw new BkbootError('protocol')
-      const status = reply.data.getUint8(2)
+      const status = reply.data.getUint8(BKBOOT_STATUS_OFFSET)
       if (status !== BkbootStatus.Ok) throw new BkbootError('rejected', status)
       return reply.data
     } catch (error) {
