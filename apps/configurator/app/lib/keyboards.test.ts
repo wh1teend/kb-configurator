@@ -40,6 +40,11 @@ describe('keyboards', () => {
       .toEqual([`${rightThumbs[2]}:0`])
   })
 
+  it('keeps the unmeasured Charybdis 4x6 left encoder push on the middle thumb', () => {
+    const def = buildDefinition('charybdis-4x6', { left: { pointer: 'none', encoder: true }, right: { pointer: 'trackball', encoder: false } })
+    expect(parseLayout(def).keys.filter(k => k.encoder !== undefined).map(k => `${k.row},${k.col}:${k.encoder}`)).toEqual(['4,4:0'])
+  })
+
   it.each([
     { id: 'charybdis-4x6', cols: 6, thumbs: ['4,3', '4,4', '4,1', '9,1', '9,3', '4,5', '4,2', '9,5'], encoders: [] },
     { id: 'charybdis-4x6-left', cols: 6, thumbs: ['4,3', '4,1', '9,1', '9,4', '9,3', '4,5', '9,2', '9,5'], encoders: [] },
