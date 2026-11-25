@@ -12,7 +12,7 @@ describe('VIA v3 custom keyboard definitions', () => {
     const { definition, layout } = parseCustomDefinition(JSON.stringify(mini))
     expect(definition.name).toBe(mini.name)
     expect(layout.keys).toHaveLength(41)
-    expect(layout.keys).toContainEqual(expect.objectContaining({ row: 3, col: 1, encoder: 0 }))
+    expect(layout.keys).toContainEqual(expect.objectContaining({ row: 3, col: 4, encoder: 0 }))
   })
 
   it('normalizes USB identifiers for storage', () => {

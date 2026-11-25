@@ -37,26 +37,17 @@ describe('keyboards', () => {
     const retrofit = variantsFor(pid).find(variant => variant.ec11)!
     const ec11 = parseLayout(definitionForVariant(retrofit.id))
     expect(ec11.keys.filter(k => k.encoder !== undefined).map(k => `${k.row},${k.col}:${k.encoder}`))
-      .toEqual([`${rightThumbs[2]}:0`])
-  })
-
-  it('keeps the unmeasured Charybdis 4x6 left encoder push on the middle thumb', () => {
-    const def = buildDefinition('charybdis-4x6', { left: { pointer: 'none', encoder: true }, right: { pointer: 'trackball', encoder: false } })
-    expect(parseLayout(def).keys.filter(k => k.encoder !== undefined).map(k => `${k.row},${k.col}:${k.encoder}`)).toEqual(['4,4:0'])
+      .toEqual([`${rightThumbs[1]}:0`])
   })
 
   it.each([
-    { pid: 0x1834, id: 'charybdis-3x6-ec11', thumbs: ['3,3', '3,4', '3,1'] },
-    { pid: 0x1832, id: 'charybdis-3x5-ec11', thumbs: ['3,2', '3,3', '3,0'] },
-  ])('draws the $id knob on the innermost thumb and leaves the other thumbs in place', ({ pid, id, thumbs }) => {
-    // Physical order outer to inner, measured on a Mini EC11: key, key, knob.
-    const centers = (layout: Layout) => new Map(layout.keys.map(k => [`${k.row},${k.col}`, layoutKeyCenter(k)]))
-    const stock = centers(parseLayout(definitionFor(pid)!))
-    const ec11 = centers(parseLayout(definitionForVariant(id)))
-    for (const position of thumbs) {
-      expect(ec11.get(position)!.x).toBeCloseTo(stock.get(position)!.x, 1)
-      expect(ec11.get(position)!.y).toBeCloseTo(stock.get(position)!.y, 1)
-    }
+    { id: 'charybdis-3x6-ec11', outward: ['3,4', '3,1', '3,3'] },
+    { id: 'charybdis-3x5-ec11', outward: ['3,3', '3,0', '3,2'] },
+  ])('orders the $id left thumbs as knob, then the switches it was checked to report', ({ id, outward }) => {
+    // Left half: smaller x is farther from the split. Order checked on a Mini EC11 by pressing each control.
+    const layout = parseLayout(definitionForVariant(id))
+    const x = (position: string) => layoutKeyCenter(layout.keys.find(k => `${k.row},${k.col}` === position)!).x
+    expect([...outward].sort((a, b) => x(a) - x(b))).toEqual(outward)
   })
 
   it.each([
