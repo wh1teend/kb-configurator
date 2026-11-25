@@ -1,3 +1,4 @@
+import { RAW_HID_REPORT_ID, VIA_UNHANDLED } from '../../generated/protocol'
 import { REPORT_SIZE, type HidDeviceLike, type HidInputReport } from './types'
 
 /** State of this connection, which cannot recover from desync in place. */
@@ -114,13 +115,13 @@ export class HidTransport {
         accept: (data) => {
           if (!headerLength || data.byteLength !== REPORT_SIZE) return false
           const id = data.getUint8(0)
-          if (id !== report[0] && id !== 0xff) return false
+          if (id !== report[0] && id !== VIA_UNHANDLED) return false
           for (let i = 1; i < headerLength; i++) {
             const byte = data.getUint8(i)
-            if (byte !== report[i] && !(id === 0xff && i === unsupportedHeaderByte?.index && byte === unsupportedHeaderByte.value)) return false
+            if (byte !== report[i] && !(id === VIA_UNHANDLED && i === unsupportedHeaderByte?.index && byte === unsupportedHeaderByte.value)) return false
           }
           finish()
-          resolve({ kind: id === 0xff ? 'unsupported' : 'ok', data })
+          resolve({ kind: id === VIA_UNHANDLED ? 'unsupported' : 'ok', data })
           return true
         },
         fail: error => fail(error, false),
@@ -128,7 +129,7 @@ export class HidTransport {
       const timer = setTimeout(() => fail(new HidTimeoutError()), timeoutMs)
       this.pending = pending
       try {
-        void this.device.sendReport(0, report).then(() => {
+        void this.device.sendReport(RAW_HID_REPORT_ID, report).then(() => {
           if (!headerLength && this.pending === pending) {
             finish()
             resolve(undefined)

@@ -2,6 +2,8 @@
 
 The WebHID configurator and desktop agent live in `apps/`. QMK userspace lives in a private submodule at `firmware/qmk`, pinned per branch. The `signed-bootloader` branch also includes the RP2040 bootloader in `firmware/bootloader`.
 
+See the [architecture](docs/architecture.md) and [wire protocol notes](docs/protocol/raw-hid.md).
+
 ## Bootstrap
 
 With GitHub access to both private repositories and [mise](https://mise.jdx.dev/) installed:
@@ -25,6 +27,7 @@ Run the commands below from the repository root using `mise exec --`, or activat
 | `moon run qmk:build` | EC11 RP2040 builds for Charybdis 3x6 and 3x5 |
 | `moon run :test` | All tests for projects present on this branch |
 | `moon run bootloader:build` | Build bkboot on `signed-bootloader` only |
+| `moon run protocol:generate` / `moon run protocol:check` | Regenerate or check the shared protocol declarations |
 
 ## Firmware tooling
 
@@ -37,5 +40,7 @@ Moon orchestrates Nuxt, Cargo, QMK and CMake. Bazel only builds and runs the QMK
 ## CI access
 
 For CI to check firmware, create a GitHub fine-grained personal access token with only `Contents: Read-only` on `wh1teend/qmk_userspace`. In `wh1teend/bastardkb-monorepo`, add it under **Settings → Secrets and variables → Actions → New repository secret**, named `QMK_USERSPACE_TOKEN`. CI uses the ordinary repository token for the monorepo checkout and the separate read-only token for the recursive firmware checkout. Without the secret it reports that firmware tests were skipped and still checks the apps. Cross-compiling firmware remains a local task.
+
+App and bootloader protocol outputs are checked even without the QMK credential. The QMK outputs are checked only when its checkout is available.
 
 Push changes from `firmware/qmk` to its dedicated `monorepo` or `monorepo-signed-bootloader` branch before publishing the parent gitlink. Never generate a link to an unpublished QMK commit.

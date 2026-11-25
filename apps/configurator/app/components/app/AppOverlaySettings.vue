@@ -10,8 +10,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Skeleton } from '~/components/ui/skeleton'
 import { Spinner } from '~/components/ui/spinner'
 import { Switch } from '~/components/ui/switch'
-import { HUD_MAX_DELAY, hudPositions, type HudSettings } from '~/composables/useHelper'
-import { HUD_LAYER_COUNT } from '~/lib/hudLayout'
+import { HUD_LAYER_COUNT, HUD_MAX_DELAY, hudPositions, type HudPosition, type HudSettingsPatch } from '~/generated/protocol'
 
 const props = defineProps<{ layerNames: readonly string[] }>()
 const { t } = useI18n()
@@ -19,7 +18,7 @@ const { hud, hudError, hudLayoutError, putHudSettings, formatError } = useHelper
 const { notify } = useNotify()
 const settings = computed(() => hud.value?.settings)
 const enabled = ref<boolean>()
-const position = ref<HudSettings['position']>()
+const position = ref<HudPosition>()
 const delay = ref<string | number>()
 const excluded = ref<number[]>()
 const saving = ref(false)
@@ -31,10 +30,10 @@ const layerIndices = computed(() => Array.from(new Set([
   ...Array.from({ length: Math.min(props.layerNames.length || HUD_LAYER_COUNT, HUD_LAYER_COUNT) }, (_, index) => index),
   ...exclusions.value,
 ])).sort((a, b) => a - b))
-const changes = computed((): Partial<HudSettings> => {
+const changes = computed((): HudSettingsPatch => {
   const current = settings.value
   if (!current) return {}
-  const patch: Partial<HudSettings> = {}
+  const patch: HudSettingsPatch = {}
   if (enabled.value !== undefined && enabled.value !== current.enabled) patch.enabled = enabled.value
   if (position.value !== undefined && position.value !== current.position) patch.position = position.value
   if (validDelay.value && delayMs.value !== current.delayMs) patch.delayMs = delayMs.value

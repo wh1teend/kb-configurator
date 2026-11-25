@@ -1,8 +1,12 @@
 import { createInjectionState } from '@vueuse/core'
+import {
+  HELPER_API_PORT, HUD_LAYER_COUNT, HUD_LAYOUT_PATH, HUD_MAX_DELAY, HUD_MAX_OPACITY, HUD_MAX_SIZE,
+  HUD_MIN_OPACITY, HUD_MIN_SIZE, HUD_SETTINGS_PATH, HUD_STATUS_PATH, hudPositions,
+  type HudSettings, type HudSettingsPatch, type HudSnapshot,
+} from '~/generated/protocol'
 import type { AppLayerRule, RuleSnapshot } from '~/lib/appRules'
-import { HUD_LAYER_COUNT, type HudIdentity } from '~/lib/hudLayout'
 
-const HELPER_URL = 'http://127.0.0.1:47613'
+const HELPER_URL = `http://127.0.0.1:${HELPER_API_PORT}`
 const STATUS_INTERVAL = 2000
 const REQUEST_TIMEOUT = 3000
 
@@ -16,32 +20,16 @@ interface HelperAppsSnapshot {
   refreshedAt: string
 }
 
-export const hudPositions = ['bottom', 'top', 'center'] as const
-export const HUD_MAX_DELAY = 2000
-
-export interface HudSettings {
-  enabled: boolean
-  position: typeof hudPositions[number]
-  size: number
-  opacity: number
-  delayMs: number
-  excludedLayers: number[]
-}
-
-interface HudSnapshot {
-  settings: HudSettings
-  layouts: HudIdentity[]
-}
-
-type Endpoint = 'status' | 'apps' | 'apps/refresh' | 'rules' | 'hud' | 'hud/settings' | 'hud/layout'
+type Endpoint = '/v1/status' | '/v1/apps' | '/v1/apps/refresh' | '/v1/rules'
+  | typeof HUD_STATUS_PATH | typeof HUD_SETTINGS_PATH | typeof HUD_LAYOUT_PATH
 
 function readHudSettings(raw: unknown): HudSettings | undefined {
   if (typeof raw !== 'object' || raw === null) return
   const value = raw as Record<string, unknown>
   const { enabled, position, size, opacity, delayMs, excludedLayers } = value
   if (typeof enabled !== 'boolean' || !hudPositions.some(option => option === position)
-    || typeof size !== 'number' || !Number.isFinite(size) || size < 0.5 || size > 2
-    || typeof opacity !== 'number' || !Number.isFinite(opacity) || opacity < 0.2 || opacity > 1
+    || typeof size !== 'number' || !Number.isFinite(size) || size < HUD_MIN_SIZE || size > HUD_MAX_SIZE
+    || typeof opacity !== 'number' || !Number.isFinite(opacity) || opacity < HUD_MIN_OPACITY || opacity > HUD_MAX_OPACITY
     || typeof delayMs !== 'number' || !Number.isInteger(delayMs) || delayMs < 0 || delayMs > HUD_MAX_DELAY
     || !Array.isArray(excludedLayers) || !excludedLayers.every(layer => Number.isInteger(layer) && layer >= 0 && layer < HUD_LAYER_COUNT)) return
   return value as unknown as HudSettings
@@ -99,10 +87,10 @@ const [provideHelper, injectHelper] = createInjectionState((active: () => boolea
 
   async function request<T>(endpoint: Endpoint, options?: RequestInit): Promise<T> {
     const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(REQUEST_TIMEOUT), ...(options?.signal ? [options.signal] : [])])
-    const response = await fetch(`${HELPER_URL}/v1/${endpoint}`, {
+    const response = await fetch(`${HELPER_URL}${endpoint}`, {
       cache: 'no-store', credentials: 'omit', redirect: 'error', ...options, signal,
     })
-    if (response.status === 404 && endpoint === 'hud') return null as T
+    if (response.status === 404 && endpoint === HUD_STATUS_PATH) return null as T
     if (response.status === 204) return undefined as T
     if (!response.ok) {
       const body: unknown = await response.json().catch(() => null)
@@ -111,7 +99,7 @@ const [provideHelper, injectHelper] = createInjectionState((active: () => boolea
         const state = typeof body === 'object' && body !== null && 'pairing' in body && body.pairing === true ? 'pairing' : 'needs-pairing'
         throw new HelperPermissionError(state, t('apps.errors.permission'))
       }
-      if (response.status === 409 && endpoint === 'rules' && options?.method === 'PUT') {
+      if (response.status === 409 && endpoint === '/v1/rules' && options?.method === 'PUT') {
         throw new HelperRuleConflict(readRules(body), t('apps.conflictTitle'))
       }
       if (message === 'app tracker unavailable') throw new Error(t('apps.errors.trackerUnavailable'))
@@ -126,7 +114,7 @@ const [provideHelper, injectHelper] = createInjectionState((active: () => boolea
   async function poll(signal: AbortSignal) {
     let result: HelperStatus
     try {
-      result = await request<HelperStatus>('status', { signal })
+      result = await request<HelperStatus>('/v1/status', { signal })
       if (signal.aborted) return
       if (!Number.isSafeInteger(result?.rulesRevision) || result.rulesRevision < 0) throw new Error(t('apps.errors.update'))
       if (result.version !== status.value?.version) hud.value = undefined
@@ -149,7 +137,7 @@ const [provideHelper, injectHelper] = createInjectionState((active: () => boolea
     if (savingHudSettings || hud.value === null || (hud.value && !appsOpen())) return
     const revision = settingsRevision
     try {
-      const snapshot = await request<HudSnapshot | null>('hud', { signal })
+      const snapshot = await request<HudSnapshot | null>(HUD_STATUS_PATH, { signal })
       if (signal.aborted || revision !== settingsRevision) return
       if (snapshot && (!readHudSettings(snapshot.settings) || !Array.isArray(snapshot.layouts))) {
         throw new Error(t('apps.overlay.invalidSettings'))
@@ -188,11 +176,11 @@ const [provideHelper, injectHelper] = createInjectionState((active: () => boolea
   }, { immediate: true })
   onScopeDispose(() => lifetime.abort())
 
-  async function putHudSettings(settings: Partial<HudSettings>) {
+  async function putHudSettings(settings: HudSettingsPatch) {
     savingHudSettings = true
     settingsRevision++
     try {
-      const result = readHudSettings(await request('hud/settings', {
+      const result = readHudSettings(await request(HUD_SETTINGS_PATH, {
         method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings),
       }))
       if (!result) throw new Error(t('apps.overlay.invalidSettings'))
@@ -205,7 +193,7 @@ const [provideHelper, injectHelper] = createInjectionState((active: () => boolea
 
   const hudLayoutError = useHudLayoutSync(
     () => !!hud.value,
-    body => request<void>('hud/layout', {
+    body => request<void>(HUD_LAYOUT_PATH, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body,
     }),
     formatError,
@@ -214,10 +202,10 @@ const [provideHelper, injectHelper] = createInjectionState((active: () => boolea
   return {
     status: readonly(status), checking: readonly(checking), statusError: readonly(statusError), permission: readonly(permission),
     hud: readonly(hud), hudError: readonly(hudError), hudLayoutError, putHudSettings, formatError,
-    getApps: () => request<HelperAppsSnapshot>('apps'),
-    refreshApps: () => request<HelperAppsSnapshot>('apps/refresh', { method: 'POST' }),
-    getRules: async () => readRules(await request('rules')),
-    putRules: async (revision: number, rules: readonly AppLayerRule[]) => readRules(await request('rules', {
+    getApps: () => request<HelperAppsSnapshot>('/v1/apps'),
+    refreshApps: () => request<HelperAppsSnapshot>('/v1/apps/refresh', { method: 'POST' }),
+    getRules: async () => readRules(await request('/v1/rules')),
+    putRules: async (revision: number, rules: readonly AppLayerRule[]) => readRules(await request('/v1/rules', {
       method: 'PUT', headers: { 'Content-Type': 'application/json', 'If-Match': `"${revision}"` }, body: JSON.stringify(rules),
     })),
   }

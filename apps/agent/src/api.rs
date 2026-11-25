@@ -20,8 +20,10 @@ use tokio::sync::oneshot;
 use tracing::{info, warn};
 
 use crate::{Event, Notify, hud, layers::{self, Layers, Rule, RulesSnapshot}, sites::{self, Access, Sites}};
+use crate::protocol_generated::{
+    HUD_LAYOUT_MAX_BYTES, HUD_LAYOUT_PATH, HUD_SETTINGS_MAX_BYTES, HUD_SETTINGS_PATH, HUD_STATUS_PATH,
+};
 
-pub const DEFAULT_PORT: u16 = 47613;
 // 4096 rules fit even when both 255-byte strings use six-byte JSON escapes.
 const MAX_BODY: usize = 16 * 1024 * 1024;
 const ORIGINS: [&str; 2] = ["http://localhost:3017", "http://127.0.0.1:3017"];
@@ -145,10 +147,10 @@ fn response_headers(response: &mut Response, origin: Option<HeaderValue>, prefli
 async fn route(state: &Api, request: Request, has_origin: bool) -> Response {
     let path = request.uri().path();
     let allowed_methods = match path {
-        "/v1/status" | "/v1/apps" | "/v1/hud" => "GET",
+        "/v1/status" | "/v1/apps" | HUD_STATUS_PATH => "GET",
         "/v1/apps/refresh" => "POST",
         "/v1/rules" => "GET, PUT",
-        "/v1/hud/layout" | "/v1/hud/settings" => "PUT",
+        HUD_LAYOUT_PATH | HUD_SETTINGS_PATH => "PUT",
         _ => return failure(StatusCode::NOT_FOUND, "unknown API endpoint"),
     };
     match (request.method().as_str(), path) {
@@ -164,9 +166,9 @@ async fn route(state: &Api, request: Request, has_origin: bool) -> Response {
         }
         ("GET", "/v1/rules") => rules_response(StatusCode::OK, state.layers.rules()),
         ("PUT", "/v1/rules") => put(state, request).await,
-        ("GET", "/v1/hud") => serialized(state.hud.status_json()),
-        ("PUT", "/v1/hud/layout") => put_hud_layout(state, request).await,
-        ("PUT", "/v1/hud/settings") => put_hud_settings(state, request).await,
+        ("GET", HUD_STATUS_PATH) => serialized(state.hud.status_json()),
+        ("PUT", HUD_LAYOUT_PATH) => put_hud_layout(state, request).await,
+        ("PUT", HUD_SETTINGS_PATH) => put_hud_settings(state, request).await,
         ("OPTIONS", _) if has_origin => preflight(request.headers(), allowed_methods),
         _ => failure(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
     }
@@ -259,7 +261,7 @@ async fn hud_body<T: serde::de::DeserializeOwned>(request: Request, max: usize) 
 }
 
 async fn put_hud_layout(state: &Api, request: Request) -> Response {
-    let (value, bytes) = match hud_body::<hud::Layout>(request, hud::LAYOUT_MAX_BYTES).await {
+    let (value, bytes) = match hud_body::<hud::Layout>(request, HUD_LAYOUT_MAX_BYTES).await {
         Ok(parsed) => parsed,
         Err((code, message)) => return failure(code, &message),
     };
@@ -277,7 +279,7 @@ async fn put_hud_layout(state: &Api, request: Request) -> Response {
 }
 
 async fn put_hud_settings(state: &Api, request: Request) -> Response {
-    let value = match hud_body::<hud::SettingsPatch>(request, 4096).await {
+    let value = match hud_body::<hud::SettingsPatch>(request, HUD_SETTINGS_MAX_BYTES).await {
         Ok((value, _)) => value,
         Err((code, message)) => return failure(code, &message),
     };

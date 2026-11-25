@@ -1,11 +1,19 @@
-import { REPORT_SIZE } from '../hid/types'
-import { LAYER_NAME_MAX_BYTES } from '../protocol/layerMeta'
+import {
+  EVENT_MAGIC, LAYER_EVENT, LAYER_EVENT_MIN_MS, LAYER_EVENTS_ENABLE, LAYER_META_EVENTS_VERSION,
+  LAYER_META_HOST_VERSION, LAYER_META_LONG_NAME_VERSION, LAYER_NAME_MAX_BYTES, LAYER_NAME_V1_V2_MAX_BYTES,
+  LAYER_STATE_BITS, NO_LAYER, REPORT_SIZE, VIA_GET_CUSTOM, VIA_LAYER_META_COUNT, VIA_LAYER_META_EVENTS,
+  VIA_LAYER_META_HOST, VIA_LAYER_META_INFO, VIA_LAYER_META_NAME, VIA_SET_CUSTOM,
+} from '../../generated/protocol'
 
 /** Model legacy names, the RAM-only host layer, and optional v4 subscriptions. */
-export function simulateLayerMeta(maxLayers: number, version: 2 | 3 | 4, emit: (report: DataView) => void) {
-  const nameMax = version >= 3 ? LAYER_NAME_MAX_BYTES : 16
+export function simulateLayerMeta(
+  maxLayers: number,
+  version: typeof LAYER_META_HOST_VERSION | typeof LAYER_META_LONG_NAME_VERSION | typeof LAYER_META_EVENTS_VERSION,
+  emit: (report: DataView) => void,
+) {
+  const nameMax = version >= LAYER_META_LONG_NAME_VERSION ? LAYER_NAME_MAX_BYTES : LAYER_NAME_V1_V2_MAX_BYTES
   let visibleCount = maxLayers
-  let hostLayer = 0xFF
+  let hostLayer: number = NO_LAYER
   const names = Array.from({ length: maxLayers }, () => new Uint8Array(0))
   let events = false
   let sequence = 0
@@ -28,14 +36,14 @@ export function simulateLayerMeta(maxLayers: number, version: 2 | 3 | 4, emit: (
       lastDefaultLayers = defaultLayerState
       lastEvent = Date.now()
       const view = new DataView(new ArrayBuffer(REPORT_SIZE))
-      view.setUint8(0, 0xa7)
-      view.setUint8(1, 0x4c)
+      view.setUint8(0, EVENT_MAGIC)
+      view.setUint8(1, LAYER_EVENT)
       view.setUint8(2, sequence++)
       view.setUint32(3, layerState, true)
       view.setUint32(7, defaultLayerState, true)
-      view.setUint8(11, Math.max(0, 31 - Math.clz32(layerState | defaultLayerState)))
+      view.setUint8(11, Math.max(0, LAYER_STATE_BITS - 1 - Math.clz32(layerState | defaultLayerState)))
       emit(view)
-    }, Math.max(0, lastEvent + 20 - Date.now()))
+    }, Math.max(0, lastEvent + LAYER_EVENT_MIN_MS - Date.now()))
   }
 
   function setEvents(enabled: boolean) {
@@ -52,32 +60,32 @@ export function simulateLayerMeta(maxLayers: number, version: 2 | 3 | 4, emit: (
   function command(report: Uint8Array<ArrayBuffer>) {
     const [command, , value, index = 0, length = 0] = report
     switch (value) {
-      case 0x73:
-        if (version < 4 || command !== 0x07 || index > 1) return false
-        setEvents(index === 1)
+      case VIA_LAYER_META_EVENTS:
+        if (version < LAYER_META_EVENTS_VERSION || command !== VIA_SET_CUSTOM || index > LAYER_EVENTS_ENABLE) return false
+        setEvents(index === LAYER_EVENTS_ENABLE)
         return true
-      case 0x74:
-        if (command !== 0x08) return false
+      case VIA_LAYER_META_INFO:
+        if (command !== VIA_GET_CUSTOM) return false
         report.set([version, maxLayers, visibleCount, nameMax], 3)
         return true
-      case 0x75:
+      case VIA_LAYER_META_NAME:
         if (index >= maxLayers) return false
-        if (command === 0x08) {
+        if (command === VIA_GET_CUSTOM) {
           const name = names[index]!
           report[4] = name.length
           report.fill(0, 5, 5 + nameMax)
           report.set(name, 5)
-        } else if (command === 0x07 && length <= nameMax) {
+        } else if (command === VIA_SET_CUSTOM && length <= nameMax) {
           names[index] = report.slice(5, 5 + length)
         } else return false
         return true
-      case 0x76:
-        if (command !== 0x07 || index < 1 || index > maxLayers) return false
+      case VIA_LAYER_META_COUNT:
+        if (command !== VIA_SET_CUSTOM || index < 1 || index > maxLayers) return false
         visibleCount = index
         return true
-      case 0x77:
-        if (command === 0x08) report[3] = hostLayer
-        else if (command === 0x07 && (index === 0xFF || index < visibleCount)) hostLayer = index
+      case VIA_LAYER_META_HOST:
+        if (command === VIA_GET_CUSTOM) report[3] = hostLayer
+        else if (command === VIA_SET_CUSTOM && (index === NO_LAYER || index < visibleCount)) hostLayer = index
         else return false
         return true
       default:

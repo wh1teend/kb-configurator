@@ -1,3 +1,4 @@
+import { VIA_GET_CUSTOM, VIA_SET_CUSTOM } from '../../generated/protocol'
 import type { HidTransport } from '../hid/transport'
 import { exchange, uint, word } from './bytes'
 
@@ -113,19 +114,19 @@ export class ViaClient {
     })
   }
 
-  async getRgbBrightness(): Promise<number> { return (await this.call(3, 0x08, 3, 1)).getUint8(3) }
-  async setRgbBrightness(brightness: number): Promise<void> { await this.call(3, 0x07, 3, 1, brightness) }
-  async getRgbEffect(): Promise<number> { return (await this.call(3, 0x08, 3, 2)).getUint8(3) }
-  async setRgbEffect(effect: number): Promise<void> { await this.call(3, 0x07, 3, 2, effect) }
-  async getRgbSpeed(): Promise<number> { return (await this.call(3, 0x08, 3, 3)).getUint8(3) }
-  async setRgbSpeed(speed: number): Promise<void> { await this.call(3, 0x07, 3, 3, speed) }
+  async getRgbBrightness(): Promise<number> { return (await this.call(3, VIA_GET_CUSTOM, 3, 1)).getUint8(3) }
+  async setRgbBrightness(brightness: number): Promise<void> { await this.call(3, VIA_SET_CUSTOM, 3, 1, brightness) }
+  async getRgbEffect(): Promise<number> { return (await this.call(3, VIA_GET_CUSTOM, 3, 2)).getUint8(3) }
+  async setRgbEffect(effect: number): Promise<void> { await this.call(3, VIA_SET_CUSTOM, 3, 2, effect) }
+  async getRgbSpeed(): Promise<number> { return (await this.call(3, VIA_GET_CUSTOM, 3, 3)).getUint8(3) }
+  async setRgbSpeed(speed: number): Promise<void> { await this.call(3, VIA_SET_CUSTOM, 3, 3, speed) }
 
   async getRgbColor(): Promise<ViaRgbColor> {
-    const data = await this.call(3, 0x08, 3, 4)
+    const data = await this.call(3, VIA_GET_CUSTOM, 3, 4)
     return { hue: data.getUint8(3), saturation: data.getUint8(4) }
   }
 
-  async setRgbColor({ hue, saturation }: ViaRgbColor): Promise<void> { await this.call(3, 0x07, 3, 4, hue, saturation) }
+  async setRgbColor({ hue, saturation }: ViaRgbColor): Promise<void> { await this.call(3, VIA_SET_CUSTOM, 3, 4, hue, saturation) }
   async saveRgb(): Promise<void> { await this.call(2, 0x09, 3) }
   async resetEeprom(): Promise<void> { await this.call(1, 0x0a) }
 

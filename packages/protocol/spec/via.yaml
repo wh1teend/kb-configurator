@@ -1,0 +1,288 @@
+constants:
+  REPORT_SIZE: { value: 32, rust: usize, c: WH1TEEND_REPORT_SIZE }
+  RAW_HID_REPORT_ID: { value: 0, rust: u8 }
+  RAW_HID_USAGE_PAGE: { value: 0xFF60, rust: u16 }
+  RAW_HID_USAGE: { value: 0x61, rust: u16 }
+  VIA_SET_CUSTOM: { value: 0x07, rust: u8, c: WH1TEEND_VIA_SET_CUSTOM }
+  VIA_GET_CUSTOM: { value: 0x08, rust: u8, c: WH1TEEND_VIA_GET_CUSTOM }
+  VIA_CUSTOM_CHANNEL: { value: 0x00, rust: u8, c: WH1TEEND_VIA_CUSTOM_CHANNEL }
+  VIA_UNHANDLED: { value: 0xFF, rust: u8, c: WH1TEEND_VIA_UNHANDLED }
+  VIA_TEXT_SLOT_INFO: { value: 0x70, c: WH1TEEND_VIA_TEXT_SLOT_INFO }
+  VIA_TEXT_SLOT_READ: { value: 0x71, c: WH1TEEND_VIA_TEXT_SLOT_READ }
+  VIA_TEXT_SLOT_WRITE: { value: 0x72, c: WH1TEEND_VIA_TEXT_SLOT_WRITE }
+  VIA_LAYER_META_EVENTS: { value: 0x73, rust: u8, c: WH1TEEND_VIA_LAYER_META_EVENTS }
+  VIA_LAYER_META_INFO: { value: 0x74, rust: u8, c: WH1TEEND_VIA_LAYER_META_INFO }
+  VIA_LAYER_META_NAME: { value: 0x75, rust: u8, c: WH1TEEND_VIA_LAYER_META_NAME }
+  VIA_LAYER_META_COUNT: { value: 0x76, c: WH1TEEND_VIA_LAYER_META_COUNT }
+  VIA_LAYER_META_HOST: { value: 0x77, rust: u8, c: WH1TEEND_VIA_LAYER_META_HOST }
+  VIA_TAP_HOLD_INFO: { value: 0x78, c: WH1TEEND_VIA_TAP_HOLD_INFO }
+  VIA_TAP_HOLD_GLOBAL: { value: 0x79, c: WH1TEEND_VIA_TAP_HOLD_GLOBAL }
+  VIA_TAP_HOLD_KEY: { value: 0x7A, c: WH1TEEND_VIA_TAP_HOLD_KEY }
+  VIA_TAP_HOLD_RESET: { value: 0x7B, c: WH1TEEND_VIA_TAP_HOLD_RESET }
+  VIA_OS_PROFILE_INFO: { value: 0x7C, c: WH1TEEND_VIA_OS_PROFILE_INFO }
+  VIA_OS_PROFILE: { value: 0x7D, c: WH1TEEND_VIA_OS_PROFILE }
+  VIA_OS_PROFILE_REAPPLY: { value: 0x7E, c: WH1TEEND_VIA_OS_PROFILE_REAPPLY }
+
+  TEXT_SLOT_KEYCODE_BASE: { value: 0x7E40, c: WH1TEEND_TEXT_SLOT_KEYCODE_BASE }
+  TEXT_SLOT_V1_VERSION: { value: 1 }
+  TEXT_SLOT_V1_COUNT: { value: 32, rust: u8 }
+  TEXT_SLOT_V1_MAX_LEN: { value: 126, rust: usize }
+  TEXT_SLOT_V1_CHUNK_SIZE: { value: 26 }
+  TEXT_SLOT_V1_ADDRESS_SIZE: { value: 5 }
+  TEXT_SLOT_V1_PAYLOAD_AT: { value: 6 }
+  TEXT_SLOT_VERSION: { value: 2, c: WH1TEEND_TEXT_SLOT_VERSION }
+  TEXT_SLOT_COUNT: { value: 256, c: WH1TEEND_TEXT_SLOT_COUNT }
+  TEXT_SLOT_MAX_LEN: { value: 1024, rust: usize, c: WH1TEEND_TEXT_SLOT_MAX_LEN }
+  TEXT_SLOT_CHUNK_SIZE: { value: 24, rust: usize, c: WH1TEEND_TEXT_SLOT_CHUNK_SIZE }
+  TEXT_SLOT_ADDRESS_SIZE: { value: 6 }
+  TEXT_SLOT_PAYLOAD_AT: { value: 8, c: WH1TEEND_TEXT_SLOT_PAYLOAD_AT }
+  TEXT_SLOT_NO_SPACE: { value: 0xFE, c: WH1TEEND_TEXT_SLOT_NO_SPACE }
+
+  LAYER_META_MIN_VERSION: { value: 1 }
+  LAYER_META_HOST_VERSION: { value: 2, rust: u8 }
+  LAYER_META_LONG_NAME_VERSION: { value: 3, rust: u8 }
+  LAYER_META_EVENTS_VERSION: { value: 4, rust: u8, c: WH1TEEND_LAYER_META_EVENTS_VERSION }
+  LAYER_NAME_V1_V2_MAX_BYTES: { value: 16, rust: u8 }
+  LAYER_NAME_MAX_BYTES: { value: 24, rust: u8, c: WH1TEEND_LAYER_NAME_MAX }
+  LAYER_STATE_BITS: { value: 32, c: WH1TEEND_LAYER_STATE_BITS }
+  LAYER_STATE_MASK_MAX: { value: 0xFFFFFFFF }
+  NO_LAYER: { value: 0xFF, rust: u8, c: WH1TEEND_NO_LAYER }
+  LAYER_EVENTS_ENABLE: { value: 1, c: WH1TEEND_LAYER_EVENTS_ENABLE }
+  LAYER_EVENT_MIN_MS: { value: 20, c: WH1TEEND_LAYER_EVENT_MIN_MS }
+
+  EVENT_MAGIC: { value: 0xA7, rust: u8, c: WH1TEEND_EVENT_MAGIC }
+  TEXT_EVENT_V1: { value: 0x54, rust: u8 }
+  TEXT_EVENT_V2: { value: 0x55, rust: u8, c: WH1TEEND_TEXT_EVENT_V2 }
+  LAYER_EVENT: { value: 0x4C, rust: u8, c: WH1TEEND_LAYER_EVENT }
+
+  TAP_HOLD_VERSION: { value: 1, c: WH1TEEND_TAP_HOLD_VERSION }
+  TAP_HOLD_CHORDAL: { value: 0x01, c: WH1TEEND_TAP_HOLD_CHORDAL }
+  TAP_HOLD_PERMISSIVE: { value: 0x02, c: WH1TEEND_TAP_HOLD_PERMISSIVE }
+  TAP_HOLD_HOLD_OTHER: { value: 0x04, c: WH1TEEND_TAP_HOLD_HOLD_OTHER }
+  TAP_HOLD_FLOW: { value: 0x08, c: WH1TEEND_TAP_HOLD_FLOW }
+  TAP_HOLD_TAPPING_TERM: { value: 0x10 }
+  TAP_HOLD_QUICK_TAP_TERM: { value: 0x20 }
+  TAP_HOLD_GLOBAL_PERMISSIVE_SHIFT: { value: 1 }
+  TAP_HOLD_GLOBAL_HOLD_OTHER_SHIFT: { value: 2 }
+  TAP_HOLD_GLOBAL_FLOW_SHIFT: { value: 3 }
+  TAP_HOLD_GLOBAL_MASK: { value: 0x0F, c: WH1TEEND_TAP_HOLD_GLOBAL_MASK }
+  TAP_HOLD_FEATURE_MASK: { value: 0x3F, c: WH1TEEND_TAP_HOLD_FEATURE_MASK }
+  TAP_HOLD_KEY_MASK: { value: 0x3F, c: WH1TEEND_TAP_HOLD_KEY_MASK }
+  TAP_HOLD_OVERRIDE_INHERIT: { value: 0, ts: false, c: WH1TEEND_TAP_HOLD_OVERRIDE_INHERIT }
+  TAP_HOLD_OVERRIDE_ON: { value: 1, ts: false, c: WH1TEEND_TAP_HOLD_OVERRIDE_ON }
+  TAP_HOLD_OVERRIDE_OFF: { value: 2 }
+  TAP_HOLD_OVERRIDE_MASK: { value: 3, c: WH1TEEND_TAP_HOLD_OVERRIDE_MASK }
+  TAP_HOLD_OVERRIDE_PERMISSIVE_SHIFT: { value: 0, c: WH1TEEND_TAP_HOLD_OVERRIDE_PERMISSIVE_SHIFT }
+  TAP_HOLD_OVERRIDE_HOLD_OTHER_SHIFT: { value: 2, c: WH1TEEND_TAP_HOLD_OVERRIDE_HOLD_OTHER_SHIFT }
+  TAP_HOLD_OVERRIDE_CHORDAL_SHIFT: { value: 4, c: WH1TEEND_TAP_HOLD_OVERRIDE_CHORDAL_SHIFT }
+  TAP_HOLD_GLOBAL_SIZE: { value: 8, c: WH1TEEND_TAP_HOLD_GLOBAL_SIZE }
+  TAP_HOLD_KEY_SIZE: { value: 3, c: WH1TEEND_TAP_HOLD_KEY_SIZE }
+
+  OS_PROFILE_VERSION: { value: 1, c: WH1TEEND_OS_PROFILE_VERSION }
+  OS_PROFILE_COUNT: { value: 5, c: WH1TEEND_OS_PROFILE_COUNT }
+  OS_PROFILE_SIZE: { value: 3, ts: false, c: WH1TEEND_OS_PROFILE_SIZE }
+  HOST_OS_UNSURE: { value: 0, c: WH1TEEND_HOST_OS_UNSURE }
+  HOST_OS_LINUX: { value: 1, c: WH1TEEND_HOST_OS_LINUX }
+  HOST_OS_WINDOWS: { value: 2, c: WH1TEEND_HOST_OS_WINDOWS }
+  HOST_OS_MACOS: { value: 3, c: WH1TEEND_HOST_OS_MACOS }
+  HOST_OS_IOS: { value: 4, c: WH1TEEND_HOST_OS_IOS }
+  OS_PROFILE_FLAG_ON: { value: 1, c: WH1TEEND_OS_PROFILE_FLAG_ON }
+  OS_PROFILE_KEEP_LAYER: { value: 0xFF, c: WH1TEEND_OS_PROFILE_KEEP_LAYER }
+
+  EXPANDED_TAP_DANCE_COUNT: { value: 255, c: WH1TEEND_EXPANDED_TAP_DANCE_COUNT }
+  EXPANDED_MACRO_COUNT: { value: 128, c: WH1TEEND_EXPANDED_MACRO_COUNT }
+  EXPANDED_MACRO_BYTES: { value: 16384, c: WH1TEEND_EXPANDED_MACRO_BYTES }
+
+# Fields use zero-based byte offsets within the 32 data bytes (no report ID).
+# Widths are in bytes. Custom commands inherit via_custom_header in both directions.
+# Get replies retain the echoed prefix and append fields; sets echo unless noted.
+layouts:
+  raw_hid:
+    report_id: RAW_HID_REPORT_ID
+    usage_page: RAW_HID_USAGE_PAGE
+    usage: RAW_HID_USAGE
+    payload_width: REPORT_SIZE
+  via_custom_header:
+    fields:
+      command: { offset: 0, width: 1, values: [VIA_GET_CUSTOM, VIA_SET_CUSTOM, VIA_UNHANDLED] }
+      channel: { offset: 1, width: 1, constant: VIA_CUSTOM_CHANNEL }
+      value_id: { offset: 2, width: 1 }
+  text_slot_info_v1:
+    command: VIA_GET_CUSTOM
+    value_id: VIA_TEXT_SLOT_INFO
+    echoed_bytes: 3
+    reply:
+      version: { offset: 3, width: 1, constant: TEXT_SLOT_V1_VERSION }
+      slot_count: { offset: 4, width: 1 }
+      max_length: { offset: 5, width: 1 }
+  text_slot_info_v2:
+    command: VIA_GET_CUSTOM
+    value_id: VIA_TEXT_SLOT_INFO
+    echoed_bytes: 3
+    reply:
+      version: { offset: 3, width: 1, constant: TEXT_SLOT_VERSION }
+      slot_count: { offset: 4, width: 1, zero_means: TEXT_SLOT_COUNT }
+      max_length: { offset: 5, width: 2, endian: little }
+      heap_free: { offset: 7, width: 2, endian: little }
+      heap_size: { offset: 9, width: 2, endian: little }
+  text_slot_transfer_v1:
+    commands: { VIA_GET_CUSTOM: VIA_TEXT_SLOT_READ, VIA_SET_CUSTOM: VIA_TEXT_SLOT_WRITE }
+    echoed_bytes: 5
+    address:
+      slot: { offset: 3, width: 1 }
+      offset: { offset: 4, width: 1 }
+    read_reply_and_write_request:
+      total_length: { offset: 5, width: 1 }
+      chunk: { offset: 6, width: 26, encoding: utf-8 }
+  text_slot_transfer_v2:
+    commands: { VIA_GET_CUSTOM: VIA_TEXT_SLOT_READ, VIA_SET_CUSTOM: VIA_TEXT_SLOT_WRITE }
+    echoed_bytes: 6
+    address:
+      slot: { offset: 3, width: 1 }
+      offset: { offset: 4, width: 2, endian: little }
+    read_reply_and_write_request:
+      total_length: { offset: 6, width: 2, endian: little }
+      chunk: { offset: 8, width: 24, encoding: utf-8 }
+    initial_write_out_of_space_reply:
+      command: { offset: 0, width: 1, constant: VIA_UNHANDLED }
+      slot: { offset: 3, width: 1, constant: TEXT_SLOT_NO_SPACE }
+  layer_meta_events:
+    command: VIA_SET_CUSTOM
+    value_id: VIA_LAYER_META_EVENTS
+    min_version: LAYER_META_EVENTS_VERSION
+    echoed_bytes: 4
+    request:
+      enabled: { offset: 3, width: 1, values: [0, 1] }
+  layer_meta_info:
+    command: VIA_GET_CUSTOM
+    value_id: VIA_LAYER_META_INFO
+    echoed_bytes: 3
+    reply:
+      version: { offset: 3, width: 1 }
+      max_layers: { offset: 4, width: 1 }
+      visible_count: { offset: 5, width: 1 }
+      name_max: { offset: 6, width: 1, max_by_version: { 1: 16, 2: 16, 3: 24, 4: 24 } }
+  layer_meta_name:
+    commands: [VIA_GET_CUSTOM, VIA_SET_CUSTOM]
+    value_id: VIA_LAYER_META_NAME
+    echoed_bytes: 4
+    address:
+      layer: { offset: 3, width: 1 }
+    read_reply_and_write_request:
+      length: { offset: 4, width: 1 }
+      name: { offset: 5, width_from: layer_meta_info.name_max, encoding: utf-8 }
+  layer_meta_count:
+    command: VIA_SET_CUSTOM
+    value_id: VIA_LAYER_META_COUNT
+    echoed_bytes: 4
+    request:
+      visible_count: { offset: 3, width: 1 }
+  layer_meta_host:
+    commands: [VIA_GET_CUSTOM, VIA_SET_CUSTOM]
+    value_id: VIA_LAYER_META_HOST
+    min_version: LAYER_META_HOST_VERSION
+    echoed_bytes: { VIA_GET_CUSTOM: 3, VIA_SET_CUSTOM: 4 }
+    read_reply_and_write_request:
+      layer: { offset: 3, width: 1, sentinel: NO_LAYER }
+  tap_hold_info:
+    command: VIA_GET_CUSTOM
+    value_id: VIA_TAP_HOLD_INFO
+    echoed_bytes: 3
+    reply:
+      version: { offset: 3, width: 1, constant: TAP_HOLD_VERSION }
+      rows: { offset: 4, width: 1 }
+      columns: { offset: 5, width: 1 }
+      features:
+        offset: 6
+        width: 1
+        mask: TAP_HOLD_FEATURE_MASK
+        flags: [TAP_HOLD_CHORDAL, TAP_HOLD_PERMISSIVE, TAP_HOLD_HOLD_OTHER, TAP_HOLD_FLOW, TAP_HOLD_TAPPING_TERM, TAP_HOLD_QUICK_TAP_TERM]
+  tap_hold_global:
+    commands: [VIA_GET_CUSTOM, VIA_SET_CUSTOM]
+    value_id: VIA_TAP_HOLD_GLOBAL
+    echoed_bytes: 3
+    read_reply_and_write_request:
+      version: { offset: 3, width: 1, constant: TAP_HOLD_VERSION }
+      flags:
+        offset: 4
+        width: 1
+        mask: TAP_HOLD_GLOBAL_MASK
+        flags: [TAP_HOLD_CHORDAL, TAP_HOLD_PERMISSIVE, TAP_HOLD_HOLD_OTHER, TAP_HOLD_FLOW]
+      tapping_term: { offset: 5, width: 2, endian: little }
+      quick_tap_term: { offset: 7, width: 2, endian: little }
+      flow_tap_term: { offset: 9, width: 2, endian: little }
+  tap_hold_key:
+    commands: [VIA_GET_CUSTOM, VIA_SET_CUSTOM]
+    value_id: VIA_TAP_HOLD_KEY
+    echoed_bytes: 5
+    address:
+      row: { offset: 3, width: 1 }
+      column: { offset: 4, width: 1 }
+    read_reply_and_write_request:
+      overrides:
+        offset: 5
+        width: 1
+        mask: TAP_HOLD_KEY_MASK
+        bit_fields:
+          permissive_hold: { shift: TAP_HOLD_OVERRIDE_PERMISSIVE_SHIFT, bits: 2 }
+          hold_on_other: { shift: TAP_HOLD_OVERRIDE_HOLD_OTHER_SHIFT, bits: 2 }
+          chordal_hold: { shift: TAP_HOLD_OVERRIDE_CHORDAL_SHIFT, bits: 2 }
+        values: { TAP_HOLD_OVERRIDE_INHERIT: inherit, TAP_HOLD_OVERRIDE_ON: enabled, TAP_HOLD_OVERRIDE_OFF: disabled, TAP_HOLD_OVERRIDE_MASK: invalid }
+      tapping_term: { offset: 6, width: 2, endian: little }
+  tap_hold_reset:
+    command: VIA_SET_CUSTOM
+    value_id: VIA_TAP_HOLD_RESET
+    echoed_bytes: 3
+  os_profile_info:
+    command: VIA_GET_CUSTOM
+    value_id: VIA_OS_PROFILE_INFO
+    echoed_bytes: 3
+    reply:
+      version: { offset: 3, width: 1, constant: OS_PROFILE_VERSION }
+      detected_os: { offset: 4, width: 1 }
+      applied: { offset: 5, width: 1, values: [0, 1] }
+  os_profile:
+    commands: [VIA_GET_CUSTOM, VIA_SET_CUSTOM]
+    value_id: VIA_OS_PROFILE
+    echoed_bytes: 4
+    address:
+      os: { offset: 3, width: 1 }
+    read_reply_and_write_request:
+      enabled: { offset: 4, width: 1, values: [0, 1] }
+      swap_ctrl_gui: { offset: 5, width: 1, values: [0, 1] }
+      default_layer: { offset: 6, width: 1, sentinel: OS_PROFILE_KEEP_LAYER }
+  os_profile_reapply:
+    command: VIA_SET_CUSTOM
+    value_id: VIA_OS_PROFILE_REAPPLY
+    echoed_bytes: 3
+  text_event_v1:
+    unsolicited: true
+    fields:
+      marker: { offset: 0, width: 1, constant: EVENT_MAGIC }
+      type: { offset: 1, width: 1, constant: TEXT_EVENT_V1 }
+      event_id: { offset: 2, width: 1 }
+      slot: { offset: 3, width: 1 }
+      total_length: { offset: 4, width: 1 }
+      offset: { offset: 5, width: 1 }
+      chunk: { offset: 6, width: 26, encoding: utf-8 }
+  text_event_v2:
+    unsolicited: true
+    fields:
+      marker: { offset: 0, width: 1, constant: EVENT_MAGIC }
+      type: { offset: 1, width: 1, constant: TEXT_EVENT_V2 }
+      event_id: { offset: 2, width: 1 }
+      slot: { offset: 3, width: 1 }
+      total_length: { offset: 4, width: 2, endian: little }
+      offset: { offset: 6, width: 2, endian: little }
+      chunk: { offset: 8, width: 24, encoding: utf-8 }
+  layer_event:
+    unsolicited: true
+    min_version: LAYER_META_EVENTS_VERSION
+    fields:
+      marker: { offset: 0, width: 1, constant: EVENT_MAGIC }
+      type: { offset: 1, width: 1, constant: LAYER_EVENT }
+      sequence: { offset: 2, width: 1 }
+      layer_state: { offset: 3, width: 4, endian: little, encoding: bitmask }
+      default_layer_state: { offset: 7, width: 4, endian: little, encoding: bitmask }
+      highest_layer_in_union: { offset: 11, width: 1, empty_union: 0 }
+      reserved: { offset: 12, width: 20, value: 0 }

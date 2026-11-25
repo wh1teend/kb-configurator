@@ -1,0 +1,13 @@
+{
+  "name": "@bastardkb/protocol",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "node generate.mjs",
+    "check": "node generate.mjs --check",
+    "test": "node --test generate.test.mjs"
+  },
+  "dependencies": {
+    "yaml": "2.9.1"
+  }
+}

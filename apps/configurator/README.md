@@ -2,7 +2,7 @@
 
 Local WebHID configurator for BastardKB Charybdis and Dilemma keyboards running
 VIA-compatible QMK firmware. Use Chrome or Edge to connect. Some features
-require Argos-enabled firmware. The Charybdis `ec11` keymaps in `../qmk_userspace`
+require Argos-enabled firmware. The Charybdis `ec11` keymaps in `../../firmware/qmk`
 include Argos support.
 
 The interface uses shadcn-vue, Tailwind CSS, and Lucide icons with a fixed
@@ -52,4 +52,4 @@ pnpm generate       # static build in .output/public
   echoed header. If a reply times out it stops talking to the keyboard until you
   press **Reconnect**, instead of guessing which reply belongs to which request.
 - [UI conventions and translations](docs/ui.md)
-- [Byte-level protocol notes and firmware references](docs/protocol.md)
+- [Byte-level protocol notes and firmware references](../../docs/protocol/raw-hid.md)

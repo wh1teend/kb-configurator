@@ -1,16 +1,22 @@
-import { REPORT_SIZE } from '../hid/types'
+import {
+  EVENT_MAGIC, REPORT_SIZE, TEXT_EVENT_V1, TEXT_EVENT_V2, TEXT_SLOT_ADDRESS_SIZE, TEXT_SLOT_CHUNK_SIZE,
+  TEXT_SLOT_COUNT, TEXT_SLOT_MAX_LEN, TEXT_SLOT_NO_SPACE, TEXT_SLOT_PAYLOAD_AT, TEXT_SLOT_V1_ADDRESS_SIZE,
+  TEXT_SLOT_V1_CHUNK_SIZE, TEXT_SLOT_V1_COUNT, TEXT_SLOT_V1_MAX_LEN, TEXT_SLOT_V1_PAYLOAD_AT,
+  TEXT_SLOT_V1_VERSION, TEXT_SLOT_VERSION, VIA_GET_CUSTOM, VIA_SET_CUSTOM, VIA_TEXT_SLOT_INFO,
+  VIA_TEXT_SLOT_READ, VIA_TEXT_SLOT_WRITE,
+} from '../../generated/protocol'
 import { uint } from '../protocol/bytes'
-import { TEXT_SLOT_CHUNK_SIZE, TEXT_SLOT_COUNT, TEXT_SLOT_MAX_LEN } from '../protocol/textSlots'
 
 /** Model firmware staging, compaction and activation packets for both text slot versions. */
-export function simulateTextSlots(emit: (data: DataView) => void, version: 1 | 2, heapSize: number) {
-  const slotCount = version === 2 ? TEXT_SLOT_COUNT : 32
-  const maxLen = version === 2 ? TEXT_SLOT_MAX_LEN : 126
-  const chunkSize = version === 2 ? TEXT_SLOT_CHUNK_SIZE : 26
-  const payload = version === 2 ? 8 : 6
+export function simulateTextSlots(emit: (data: DataView) => void, version: typeof TEXT_SLOT_V1_VERSION | typeof TEXT_SLOT_VERSION, heapSize: number) {
+  const v2 = version === TEXT_SLOT_VERSION
+  const slotCount = v2 ? TEXT_SLOT_COUNT : TEXT_SLOT_V1_COUNT
+  const maxLen = v2 ? TEXT_SLOT_MAX_LEN : TEXT_SLOT_V1_MAX_LEN
+  const chunkSize = v2 ? TEXT_SLOT_CHUNK_SIZE : TEXT_SLOT_V1_CHUNK_SIZE
+  const payload = v2 ? TEXT_SLOT_PAYLOAD_AT : TEXT_SLOT_V1_PAYLOAD_AT
   const records: { start: number; length: number }[] = Array.from({ length: slotCount }, () => ({ start: 0, length: 0 }))
-  const heap = new Uint8Array(version === 2 ? heapSize : slotCount * maxLen)
-  const legacyStage = version === 1 ? new Uint8Array(maxLen) : undefined
+  const heap = new Uint8Array(v2 ? heapSize : slotCount * maxLen)
+  const legacyStage = version === TEXT_SLOT_V1_VERSION ? new Uint8Array(maxLen) : undefined
   let used = 0
   let stage: { slot: number; start: number; total: number; next: number } | undefined
   let eventId = 0
@@ -37,9 +43,9 @@ export function simulateTextSlots(emit: (data: DataView) => void, version: 1 | 2
     command(report: Uint8Array): boolean {
       const [cmd, , value, slot = 0] = report
       const view = new DataView(report.buffer, report.byteOffset, report.byteLength)
-      if (cmd === 0x08 && value === 0x70) {
+      if (cmd === VIA_GET_CUSTOM && value === VIA_TEXT_SLOT_INFO) {
         report.set([version, slotCount & 0xff], 3)
-        if (version === 2) {
+        if (v2) {
           view.setUint16(5, maxLen, true)
           view.setUint16(7, heap.length - used, true)
           view.setUint16(9, heap.length, true)
@@ -48,24 +54,24 @@ export function simulateTextSlots(emit: (data: DataView) => void, version: 1 | 2
       }
       const record = records[slot]
       if (!record) return false
-      const offset = version === 2 ? view.getUint16(4, true) : view.getUint8(4)
-      if (cmd === 0x08 && value === 0x71) {
+      const offset = v2 ? view.getUint16(4, true) : view.getUint8(4)
+      if (cmd === VIA_GET_CUSTOM && value === VIA_TEXT_SLOT_READ) {
         if (offset > record.length) return false
-        if (version === 2) view.setUint16(6, record.length, true)
-        else report[5] = record.length
+        if (v2) view.setUint16(TEXT_SLOT_ADDRESS_SIZE, record.length, true)
+        else report[TEXT_SLOT_V1_ADDRESS_SIZE] = record.length
         report.fill(0, payload)
         report.set(heap.subarray(record.start + offset, record.start + Math.min(record.length, offset + chunkSize)), payload)
         return true
       }
-      const total = version === 2 ? view.getUint16(6, true) : view.getUint8(5)
-      if (cmd !== 0x07 || value !== 0x72 || total > maxLen || (offset !== 0 && offset >= total)) return false
+      const total = v2 ? view.getUint16(TEXT_SLOT_ADDRESS_SIZE, true) : view.getUint8(TEXT_SLOT_V1_ADDRESS_SIZE)
+      if (cmd !== VIA_SET_CUSTOM || value !== VIA_TEXT_SLOT_WRITE || total > maxLen || (offset !== 0 && offset >= total)) return false
       if (offset === 0) {
         stage = undefined
-        if (version === 2 && total > heap.length - used) {
-          report[3] = 0xfe
+        if (v2 && total > heap.length - used) {
+          report[3] = TEXT_SLOT_NO_SPACE
           return false
         }
-        stage = { slot, start: version === 2 ? reserve(total) : slot * maxLen, total, next: 0 }
+        stage = { slot, start: v2 ? reserve(total) : slot * maxLen, total, next: 0 }
       }
       if (!stage || stage.slot !== slot || stage.total !== total || stage.next !== offset) return false
       const contents = report.subarray(payload, payload + Math.min(chunkSize, total - offset))
@@ -84,13 +90,13 @@ export function simulateTextSlots(emit: (data: DataView) => void, version: 1 | 2
 
     press(slot: number): void {
       const { start, length } = records[uint(slot, slotCount - 1, 'Text slot')]!
-      if (!length && version === 1) return
+      if (!length && version === TEXT_SLOT_V1_VERSION) return
       const id = eventId
       eventId = (eventId + 1) & 0xff
       for (let offset = 0; offset < length; offset += chunkSize) {
         const report = new Uint8Array(REPORT_SIZE)
-        report.set([0xa7, version === 2 ? 0x55 : 0x54, id, slot])
-        if (version === 2) {
+        report.set([EVENT_MAGIC, v2 ? TEXT_EVENT_V2 : TEXT_EVENT_V1, id, slot])
+        if (v2) {
           const view = new DataView(report.buffer)
           view.setUint16(4, length, true)
           view.setUint16(6, offset, true)

@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, value};
 
-pub const NO_LAYER: u8 = 0xFF;
+use crate::protocol_generated::NO_LAYER;
+
 pub const MAX_RULES: usize = 4096;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

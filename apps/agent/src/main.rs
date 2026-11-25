@@ -9,6 +9,7 @@ mod hud;
 mod input;
 mod layers;
 mod login;
+mod protocol_generated;
 mod sites;
 mod report;
 mod tray;

@@ -15,4 +15,4 @@ export interface HidDeviceLike {
 }
 
 /** Fixed data payload size for QMK Raw HID. */
-export const REPORT_SIZE = 32
+export { REPORT_SIZE } from '../../generated/protocol'

@@ -9,6 +9,8 @@ use x11rb::{
 };
 use xkeysym::Keysym;
 
+use crate::protocol_generated::TEXT_SLOT_MAX_LEN;
+
 pub struct X11Input {
     display: RustConnection,
     root: u32,
@@ -23,8 +25,8 @@ impl X11Input {
     }
 
     pub fn type_text(&self, text: &str) -> Result<()> {
-        ensure!(text.len() <= crate::report::MAX_TEXT, "slot text exceeds the protocol limit");
-        let mut symbols = [0; crate::report::MAX_TEXT];
+        ensure!(text.len() <= TEXT_SLOT_MAX_LEN, "slot text exceeds the protocol limit");
+        let mut symbols = [0; TEXT_SLOT_MAX_LEN];
         let mut len = 0;
         for (ch, symbol) in text.chars().zip(&mut symbols) {
             *symbol = Keysym::from_char(ch).raw();
