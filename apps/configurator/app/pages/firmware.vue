@@ -28,6 +28,8 @@ const canReboot = ref(false)
 const rebooting = ref(false)
 const rebooted = ref(false)
 const rebootError = shallowRef<unknown>()
+// Model of the half switched from this page: the ROM bootloader cannot report it, so flashing checks against it.
+const bootselModel = ref<string>()
 const matchingBuild = computed(() => manifest.find(build => build.modelId === model.value?.id))
 const available = !!webUsb()
 const hasBackup = computed(() => !!session.value && status.value === 'connected')
@@ -76,6 +78,7 @@ function chooseFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
+  if (rebooting.value) return
   if (!file) return
   return loadImage(file.name, () => {
     if (file.size > MAX_UF2_BYTES) throw new Uf2Error('size')
@@ -84,6 +87,10 @@ function chooseFile(event: Event) {
 }
 
 function chooseBundled(build: typeof manifest[number]) {
+  if (!rebooting.value) return loadBundled(build)
+}
+
+function loadBundled(build: typeof manifest[number]) {
   return loadImage(build.label, async () => {
     const response = await fetch(`${appBase}firmware/${build.file}`)
     if (!response.ok) throw new Error(t('firmware.errors.download'))
@@ -105,27 +112,32 @@ async function connectKeyboard() {
   }
 }
 
+function wrongBuild(modelId: string | undefined) {
+  const name = manifest.find(build => build.modelId === modelId)?.model ?? modelName.value ?? ''
+  return new Error(t('firmware.errors.wrongBuild', { model: name }))
+}
+
 async function rebootToBootsel() {
   const current = session.value
   if (!current || !canReboot.value || busy.value || loadingFile.value || rebooting.value) return
+  const modelId = model.value?.id
   rebootError.value = undefined
   rebooted.value = false
-  // The ROM bootloader cannot identify the board, so pick the build while the keyboard still can.
-  if (!firmware.value) {
-    if (!matchingBuild.value) {
-      rebootError.value = new Error(t('firmware.errors.noBuild'))
-      return
-    }
-    await chooseBundled(matchingBuild.value)
-    if (!firmware.value) return
-  } else if (firmware.value.modelId && firmware.value.modelId !== model.value?.id) {
-    rebootError.value = new Error(t('firmware.errors.wrongBuild', { model: modelName.value ?? '' }))
-    return
-  }
+  bootselModel.value = undefined
+  // Locks file choice and flashing until the keyboard has left, so the checked build cannot change mid-switch.
   rebooting.value = true
   try {
+    // The ROM bootloader cannot identify the board, so pick the build while the keyboard still can.
+    if (!firmware.value) {
+      if (!matchingBuild.value) throw new Error(t('firmware.errors.noBuild'))
+      await loadBundled(matchingBuild.value)
+      if (!firmware.value) return
+    }
+    if (firmware.value.modelId && firmware.value.modelId !== modelId) throw wrongBuild(modelId)
+    if (session.value !== current) throw new Error(t('firmware.errors.connectionChanged'))
     await current.via.rebootToBootsel()
-    await disconnect()
+    if (session.value === current) await disconnect()
+    bootselModel.value = modelId
     done.value = false
     rebooted.value = true
     await nextTick()
@@ -140,7 +152,11 @@ async function rebootToBootsel() {
 async function flash() {
   const usb = webUsb()
   const selected = firmware.value
-  if (!usb || !selected || busy.value || loadingFile.value || done.value) return
+  if (!usb || !selected || busy.value || loadingFile.value || rebooting.value || done.value) return
+  if (bootselModel.value && selected.modelId && selected.modelId !== bootselModel.value) {
+    flashError.value = wrongBuild(bootselModel.value)
+    return
+  }
   flashError.value = undefined
   rebooted.value = false
   busy.value = true
@@ -166,6 +182,7 @@ async function flashOtherHalf() {
   done.value = false
   flashError.value = undefined
   rebootError.value = undefined
+  bootselModel.value = undefined
   otherHalf.value = true
   await nextTick()
   rebootStep.value?.focus()
@@ -209,11 +226,11 @@ onBeforeRouteLeave(() => !progress.value)
             <section aria-labelledby="firmware-choose" class="flex min-w-0 flex-col gap-3 pt-0.5">
               <h2 id="firmware-choose" class="font-semibold">{{ t('firmware.choose') }}</h2>
               <div class="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" size="sm" :disabled="busy || loadingFile" @click="fileInput?.click()">
+                <Button type="button" variant="outline" size="sm" :disabled="busy || loadingFile || rebooting" @click="fileInput?.click()">
                   {{ t('firmware.chooseFile') }}
                 </Button>
                 <input ref="fileInput" type="file" hidden accept=".uf2" @change="chooseFile">
-                <Button v-for="build in manifest" :key="build.file" type="button" variant="secondary" size="sm" :disabled="busy || loadingFile" @click="chooseBundled(build)">
+                <Button v-for="build in manifest" :key="build.file" type="button" variant="secondary" size="sm" :disabled="busy || loadingFile || rebooting" @click="chooseBundled(build)">
                   {{ build.model }} EC11
                 </Button>
               </div>
@@ -268,7 +285,7 @@ onBeforeRouteLeave(() => !progress.value)
               <template v-else>
                 <p class="text-sm text-pretty text-muted-foreground">{{ t('firmware.flashHint') }}</p>
                 <div class="flex flex-wrap gap-2">
-                  <Button type="button" :disabled="!firmware || !available || busy || loadingFile" @click="flash">{{ t('firmware.connect') }}</Button>
+                  <Button type="button" :disabled="!firmware || !available || busy || loadingFile || rebooting" @click="flash">{{ t('firmware.connect') }}</Button>
                   <Button v-if="progress && progress.phase !== 'reboot'" type="button" variant="outline" @click="controller?.abort()">{{ t('common.cancel') }}</Button>
                 </div>
                 <p v-if="busy" class="text-sm text-muted-foreground" role="status">{{ progressLabel }}</p>

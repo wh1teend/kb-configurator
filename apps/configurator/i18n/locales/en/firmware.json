@@ -61,6 +61,7 @@
       "checksum": "The bundled firmware did not match its published checksum.",
       "noBuild": "There is no bundled build for this keyboard. Choose a firmware file first.",
       "wrongBuild": "The selected build is for a different keyboard. Choose the build for {model}.",
+      "connectionChanged": "The keyboard connection changed. Connect the half you want to flash and try again.",
       "unexpected": "{detail}"
     }
   }
