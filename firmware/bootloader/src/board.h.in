@@ -1,0 +1,7 @@
+#ifndef BKBOOT_BOARD_H
+#define BKBOOT_BOARD_H
+#define BK_BOARD_ID "@BKBOOT_BOARD_ID@"
+#define BK_DEVICE_HALF @BKBOOT_HALF@
+#define BK_APP_REGION_END @BKBOOT_APP_REGION_END@u
+static const uint8_t board_public_key[32] = { @PUBKEY_BYTES@ };
+#endif
