@@ -1,0 +1,3 @@
+[submodule "qmk"]
+	path = firmware/qmk
+	url = https://github.com/wh1teend/qmk_userspace.git
