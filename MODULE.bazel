@@ -1,0 +1,11 @@
+module(name = "bastardkb_monorepo")
+
+bazel_dep(name = "rules_cc", version = "0.2.28")
+
+http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
+http_file(
+    name = "qmk_keycodes",
+    downloaded_file_path = "keycodes.h",
+    sha256 = "baec2a05fb56ad0195350127846b23e42799593635186c464c1a46ddaf631891",
+    urls = ["https://raw.githubusercontent.com/bastardkb/bastardkb-qmk/70912524452a217d056f22658713e3932a1f016b/quantum/keycodes.h"],
+)

@@ -1,0 +1,7 @@
+{
+  "name": "bastardkb-monorepo",
+  "private": true,
+  "scripts": {
+    "generate": "pnpm --filter configurator generate"
+  }
+}

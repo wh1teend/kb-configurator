@@ -1,0 +1,14 @@
+language: rust
+layer: application
+
+tasks:
+  dev:
+    command: cargo run --locked
+    preset: server
+  build:
+    command: cargo build --release --locked
+    outputs: ['target/release/bastard-agent*']
+  test:
+    command: cargo test --locked
+  clippy:
+    command: cargo clippy --locked --all-targets

@@ -1,0 +1,6 @@
+projects:
+  - 'apps/*/moon.yml'
+  - 'firmware/*/moon.yml'
+  - 'packages/*/moon.yml'
+vcs:
+  defaultBranch: main

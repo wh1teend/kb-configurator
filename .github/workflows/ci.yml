@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main, signed-bootloader]
+  pull_request:
+    branches: [main, signed-bootloader]
+
+permissions:
+  contents: read
+
+jobs:
+  affected:
+    runs-on: macos-15
+    env:
+      MOON_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      MOON_HEAD: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Locate private firmware pin
+        id: qmk
+        env:
+          QMK_USERSPACE_TOKEN: ${{ secrets.QMK_USERSPACE_TOKEN }}
+        run: |
+          if [[ -z "$QMK_USERSPACE_TOKEN" ]]; then
+            echo '::notice::Skipping firmware tests because QMK_USERSPACE_TOKEN is not configured.'
+          else
+            echo "ref=$(git rev-parse HEAD:firmware/qmk)" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: steps.qmk.outputs.ref != ''
+        with:
+          repository: wh1teend/qmk_userspace
+          ref: ${{ steps.qmk.outputs.ref }}
+          path: firmware/qmk
+          submodules: recursive
+          token: ${{ secrets.QMK_USERSPACE_TOKEN }}
+          persist-credentials: false
+      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+      - run: mise exec -- pnpm install --frozen-lockfile
+      - name: Test affected projects
+        env:
+          QMK_REF: ${{ steps.qmk.outputs.ref }}
+        run: |
+          tasks=(configurator:test configurator:typecheck configurator:generate agent:build agent:test agent:clippy)
+          if [[ -n "$QMK_REF" ]]; then
+            tasks+=(qmk:test)
+            if [[ -f firmware/bootloader/moon.yml ]]; then tasks+=(bootloader:test); fi
+          fi
+          flags=()
+          if [[ ! "$MOON_BASE" || "$MOON_BASE" =~ ^0+$ ]]; then flags+=(--force); fi
+          mise exec -- moon ci "${flags[@]}" "${tasks[@]}"

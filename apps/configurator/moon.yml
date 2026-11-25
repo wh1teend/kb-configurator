@@ -1,0 +1,19 @@
+language: typescript
+layer: application
+
+tasks:
+  dev:
+    command: pnpm dev
+    preset: server
+  build:
+    command: pnpm build
+    outputs: ['.output']
+    options:
+      runInCI: false
+  test:
+    command: pnpm test
+  typecheck:
+    command: pnpm typecheck
+  generate:
+    command: pnpm generate
+    outputs: ['.output']
