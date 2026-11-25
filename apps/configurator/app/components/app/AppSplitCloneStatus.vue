@@ -1,14 +1,11 @@
 <script setup lang="ts">
-import { useTimeoutPoll } from '@vueuse/core'
 import { Button } from '~/components/ui/button'
 import { Progress } from '~/components/ui/progress'
-import type { SplitCloneStatus } from '~/lib/protocol/via'
 
 // Signed firmware passes itself from the USB half to the other half over the cable (split clone).
 const props = defineProps<{ paused: boolean }>()
 const { t, n } = useI18n()
-const { session, status } = useKeyboard()
-const clone = shallowRef<SplitCloneStatus | null>(null)
+const { clone, restart } = useSplitCloneStatus(() => props.paused)
 const retrying = ref(false)
 const retryError = shallowRef<unknown>()
 const percent = computed(() => clone.value?.total ? Math.floor(clone.value.sent / clone.value.total * 100) : 0)
@@ -26,40 +23,16 @@ const message = computed(() => {
   return state.peerVersion ? t('firmware.splitClone.current', { version: n(state.peerVersion) }) : t('firmware.splitClone.absent')
 })
 
-async function refresh() {
-  const current = session.value
-  if (!current || status.value !== 'connected' || !current.info.bkboot) {
-    clone.value = null
-    pause()
-    return
-  }
-  // A signed update reboots the keyboard; reading then would only fail.
-  if (props.paused) return
-  try {
-    clone.value = await current.via.getSplitCloneStatus()
-  } catch {
-    return // transient; the next poll retries
-  }
-  // The result only changes again after a restart or a new connection.
-  if (clone.value?.result !== 'running') pause()
-}
-
-const { pause, resume } = useTimeoutPoll(refresh, 1000, { immediate: false })
-
-watch([session, status], () => {
-  clone.value = null
+watch(clone, () => {
   retryError.value = undefined
-  resume()
-}, { immediate: true })
+})
 
 async function retry() {
-  const current = session.value
-  if (!current || retrying.value) return
+  if (retrying.value) return
   retrying.value = true
   retryError.value = undefined
   try {
-    await current.via.restartSplitClone()
-    resume()
+    await restart()
   } catch (error) {
     retryError.value = error
   } finally {
