@@ -6,7 +6,9 @@ settings:
 
 importers:
 
-  .:
+  .: {}
+
+  apps/configurator:
     dependencies:
       '@fontsource-variable/jetbrains-mono':
         specifier: ^5.3.0

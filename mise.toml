@@ -1,0 +1,8 @@
+[tools]
+"github:moonrepo/moon" = "2.6.5"
+node = "26.13.0"
+pnpm = "12.16.1"
+rust = "1.99.1"
+bazelisk = "1.28.1"
+cmake = "3.31.12"
+make = "4.4.1"

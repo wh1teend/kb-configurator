@@ -1,0 +1,11 @@
+javascript:
+  packageManager: pnpm
+  installDependencies: false
+  inferTasksFromScripts: false
+node:
+  versionFromPrototools: false
+pnpm:
+  versionFromPrototools: false
+rust:
+  versionFromPrototools: false
+  installDependencies: false
