@@ -1,0 +1,11 @@
+.DS_Store
+node_modules/
+.nuxt/
+.output/
+.moon/cache/
+.direnv/
+target/
+build/
+dist-dev/
+.bazel-
+bazel-*
