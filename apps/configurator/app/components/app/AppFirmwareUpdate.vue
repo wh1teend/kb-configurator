@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { CircleCheckIcon, TriangleAlertIcon } from '@lucide/vue'
+import AppSplitCloneStatus from '~/components/app/AppSplitCloneStatus.vue'
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent } from '~/components/ui/card'
@@ -228,6 +229,7 @@ async function reconnectKeyboard() {
         <Button v-if="installedVersion !== undefined && !reconnected && webHidAvailable" type="button" variant="outline" class="self-start" :disabled="disabled" @click="reconnectKeyboard">
           {{ t('firmware.signed.reconnectKeyboard') }}
         </Button>
+        <AppSplitCloneStatus :paused="busy" />
         <Alert v-if="updateError" variant="destructive" role="alert">
           <TriangleAlertIcon aria-hidden="true" />
           <AlertTitle>{{ t('firmware.flashError') }}</AlertTitle>

@@ -3,6 +3,7 @@
 export const BKBOOT_FLASH_BASE = 268435456
 export const BKBOOT_STATE_A = 57344
 export const BKBOOT_LOAD_ADDRESS = 268500992
+export const SPLIT_CLONE_VIA_VALUE = 129
 export const BKBOOT_VIA_VALUE = 128
 export const BKBOOT_VIA_CAPABILITY = [66, 75, 66, 1] as const
 export const BKBOOT_VIA_ENTER = 1

@@ -1,9 +1,23 @@
-import { BKBOOT_VIA_CAPABILITY, BKBOOT_VIA_ENTER, BKBOOT_VIA_VALUE, ROM_BOOTSEL_VIA_CAPABILITY, VIA_CUSTOM_CHANNEL, VIA_GET_CUSTOM, VIA_SET_CUSTOM } from '../../generated/protocol'
+import { BKBOOT_VIA_CAPABILITY, BKBOOT_VIA_ENTER, BKBOOT_VIA_VALUE, ROM_BOOTSEL_VIA_CAPABILITY, SPLIT_CLONE_VIA_VALUE, VIA_CUSTOM_CHANNEL, VIA_GET_CUSTOM, VIA_SET_CUSTOM } from '../../generated/protocol'
 import type { HidTransport } from '../hid/transport'
 import { exchange, HidUnsupportedError, uint, word } from './bytes'
 
 /** RGB matrix color is a pair of QMK hue and saturation bytes. */
 export interface ViaRgbColor { hue: number; saturation: number }
+
+/** Sender side of split clone on the USB half (firmware users/ec11/split_clone.h, report page 0). */
+export interface SplitCloneStatus {
+  phase: 'start' | 'probe' | 'begin' | 'erase' | 'send' | 'commit' | 'verify' | 'end'
+  result: 'running' | 'notNeeded' | 'done' | 'failed'
+  ownVersion: number
+  /** Version the other half reported; 0 until it answered. */
+  peerVersion: number
+  sent: number
+  total: number
+}
+
+const SPLIT_CLONE_PHASES = ['start', 'probe', 'begin', 'erase', 'send', 'commit', 'verify', 'end'] as const
+const SPLIT_CLONE_RESULTS = ['running', 'notNeeded', 'done', 'failed'] as const
 
 /** VIA 0x000D keymap, encoder, macro, and RGB matrix commands. */
 export class ViaClient {
@@ -38,6 +52,33 @@ export class ViaClient {
   /** The keyboard echoes, then drops off USB about 100 ms later and reappears as its bootloader (bkboot or the ROM). */
   async rebootToBootloader(): Promise<void> {
     await this.call(4, VIA_SET_CUSTOM, VIA_CUSTOM_CHANNEL, BKBOOT_VIA_VALUE, BKBOOT_VIA_ENTER)
+  }
+
+  /** Whether and how the USB half is passing its firmware to the other half; null if the firmware lacks split clone. */
+  async getSplitCloneStatus(): Promise<SplitCloneStatus | null> {
+    let reply: DataView
+    try {
+      reply = await this.call(3, VIA_GET_CUSTOM, VIA_CUSTOM_CHANNEL, SPLIT_CLONE_VIA_VALUE, 0)
+    } catch (error) {
+      if (error instanceof HidUnsupportedError) return null
+      throw error
+    }
+    const phase = SPLIT_CLONE_PHASES[reply.getUint8(3)]
+    const result = SPLIT_CLONE_RESULTS[reply.getUint8(4)]
+    if (!phase || !result) return null
+    return {
+      phase,
+      result,
+      ownVersion: reply.getUint32(9, true),
+      peerVersion: reply.getUint32(13, true),
+      sent: reply.getUint32(17, true),
+      total: reply.getUint32(21, true),
+    }
+  }
+
+  /** Run split clone again from the version probe. */
+  async restartSplitClone(): Promise<void> {
+    await this.call(4, VIA_SET_CUSTOM, VIA_CUSTOM_CHANNEL, SPLIT_CLONE_VIA_VALUE, 1)
   }
 
   /** Read switch state by matrix position. An all-up matrix and a locked matrix look identical. */

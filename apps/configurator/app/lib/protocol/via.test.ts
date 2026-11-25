@@ -24,3 +24,17 @@ describe('ROM bootloader entry', () => {
     expect(Array.from(request.mock.calls[0]![0])).toEqual([0x07, 0x00, 0x80, 0x01])
   })
 })
+
+describe('split clone status', () => {
+  it('reads the sender report fields at their firmware offsets', async () => {
+    // Report page 0 from users/ec11/split_clone.h: phase send, running, own v10, peer v9, 2048 of 95392 bytes.
+    const report = [4, 0, 0, 0, 4, 1, 10, 0, 0, 0, 9, 0, 0, 0, 0, 8, 0, 0, 0xa0, 0x74, 0x01, 0]
+    const { via, request } = client(bytes => ok([...bytes.slice(0, 3), ...report]))
+    expect(await via.getSplitCloneStatus()).toEqual({ phase: 'send', result: 'running', ownVersion: 10, peerVersion: 9, sent: 2048, total: 95392 })
+    expect(Array.from(request.mock.calls[0]![0])).toEqual([0x08, 0x00, 0x81, 0x00])
+  })
+
+  it('treats firmware without split clone as no status', async () => {
+    expect(await client(bytes => ({ ...ok(bytes), kind: 'unsupported' })).via.getSplitCloneStatus()).toBeNull()
+  })
+})

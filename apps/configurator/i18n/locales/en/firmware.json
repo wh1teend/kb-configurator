@@ -59,6 +59,20 @@
         "unknown": "The updater returned an unknown error."
       }
     },
+    "splitClone": {
+      "title": "Other half",
+      "probe": "Looking for the other half…",
+      "prepare": "Preparing the other half for the update…",
+      "send": "Sending firmware to the other half: {percent}%",
+      "progressLabel": "Firmware transfer to the other half",
+      "install": "The other half is installing the firmware…",
+      "done": "The other half was updated to version {version}.",
+      "current": "The other half runs version {version}; no update needed.",
+      "absent": "The other half did not answer: it is not connected by cable, or its firmware cannot take updates over the cable. Update it over USB.",
+      "failed": "Could not update the other half. Retry, or connect it over USB and update it separately.",
+      "retry": "Retry",
+      "retryError": "Could not start the retry: {detail}"
+    },
     "webUsbTitle": "WebUSB is unavailable",
     "webUsb": "Open this page in desktop Chrome or Edge over HTTPS (or on localhost) to flash from the browser.",
     "choose": "Choose firmware",
