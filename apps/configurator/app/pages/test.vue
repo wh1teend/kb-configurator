@@ -10,6 +10,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Switch } from '~/components/ui/switch'
 import { basicKeycode } from '~/lib/keycodes'
 import { layoutEncoderIndices } from '~/lib/keyboards'
+import { parseLayerStateEvent } from '~/lib/protocol/layerMeta'
 
 type Highlight = 'primary' | 'secondary' | 'muted'
 
@@ -159,6 +160,20 @@ watch([visible, session, status], ([shown, current, connection], _, onCleanup) =
     }
   }
   void poll()
+}, { immediate: true })
+
+// Follow the keyboard's highest active layer (Layer Metadata v4 events), e.g. while MO is held.
+watch([visible, session, status], ([shown, current, connection], _, onCleanup) => {
+  if (!shown || !current?.layerMeta || connection !== 'connected') return
+  const stop = current.transport.onUnsolicited((data) => {
+    const event = parseLayerStateEvent(data)
+    if (event && event.highestLayer < layerNames.value.length) layer.value = event.highestLayer
+  })
+  onCleanup(stop)
+  // Firmware sends a snapshot only when events turn on, so re-arm them to learn the current layer.
+  // They stay on afterwards: bastard-agent may share the subscription (it gets the snapshot too).
+  const { layerMeta } = current
+  void layerMeta.setEvents(false).then(() => layerMeta.setEvents(true)).catch(() => {})
 }, { immediate: true })
 
 function browserUsage(event: KeyboardEvent) {

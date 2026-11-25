@@ -15,7 +15,9 @@
       "reading": "Reading text assignments…",
       "readError": "Could not read text assignments",
       "empty": "No keys type text yet",
-      "emptyHint": "In Keys, select a key and choose Text to give it something to type."
+      "emptyHint": "In Keys, select a key and choose Text to give it something to type.",
+      "palette": "Texts",
+      "assignHint": "Click a text to put it on the selected key, or drag it onto the board. Keys with the same text share one slot."
     },
     "tapHold": {
       "title": "Tap-hold",
