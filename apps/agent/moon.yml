@@ -8,6 +8,13 @@ tasks:
   build:
     command: cargo build --release --locked
     outputs: ['target/release/bastard-agent*']
+  bundle:
+    # macOS: target/release/BastardAgent.app (menu-bar app, ad-hoc signed).
+    command: sh macos/bundle.sh
+    outputs: ['target/release/BastardAgent.app']
+    options:
+      os: macos
+      cache: false
   test:
     command: cargo test --locked
   clippy:

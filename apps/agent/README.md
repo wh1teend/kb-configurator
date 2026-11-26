@@ -17,10 +17,10 @@ Keep the executable in a permanent location if you plan to enable **Start at log
 ### macOS
 
 1. Install the Xcode Command Line Tools (`xcode-select --install`) if building from source.
-2. Copy `target/release/bastard-agent` (or the downloaded executable) somewhere permanent, then launch it. If needed, use `chmod +x bastard-agent` before running `./bastard-agent`.
-3. On the first run, follow the Accessibility prompt. In **System Settings → Privacy & Security → Accessibility**, allow the helper. macOS may show your terminal as the requesting app for a command-line launch; grant the permission to the requester you trust. Launch the helper directly from its permanent path before enabling login startup. If it still cannot type, grant the executable itself access and restart it.
+2. Build the app with `sh macos/bundle.sh` (or `moon run agent:bundle` from the monorepo root). It creates `target/release/BastardAgent.app`: the release binary, its icon and `Info.plist`, ad-hoc signed. Move it to `/Applications` and open it. It lives in the menu bar only, with no Dock icon.
+3. On the first launch, follow the Accessibility prompt and allow **BastardAgent** in **System Settings → Privacy & Security → Accessibility**. Open the app from `/Applications` before enabling **Start at login**, so the login item points there.
 
-The tray-only app appears in the menu bar. A new build or a moved executable may need another Accessibility grant.
+Each build has a new ad-hoc signature, so after an update macOS may ask for Accessibility again; if typing stops, remove BastardAgent from the list, add it again and restart it. The bare `target/release/bastard-agent` binary still runs from a terminal, but then macOS attributes Accessibility to the terminal. `macos/make-icon.sh` regenerates `macos/AppIcon.icns` from the configurator logo.
 
 ### Windows
 
