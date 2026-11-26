@@ -2,12 +2,12 @@
   "firmware": {
     "title": "Firmware",
     "back": "Back to connect",
-    "description": "Connect the keyboard over USB and install a signed .bkfw package. The other half receives the update over the cable on its own. Back up your settings before updating.",
+    "description": "Connect the keyboard over USB and install a signed .bkfw package. If both halves already run firmware that updates over the cable, the other half receives it on its own. Back up your settings before updating.",
     "recovery": "Recovery via the RP2040 bootloader",
-    "recoveryHint": "Use this when the keyboard runs stock firmware, a signed install was interrupted, or you are installing for the first time. Each half is flashed separately over USB.",
+    "recoveryHint": "Use this for a first install, for a keyboard on stock firmware, or to return to unsigned firmware. Each half is flashed separately over USB. If a .bkfw update was interrupted, retry it above with “Already in updater mode: connect bkboot”.",
     "signed": {
       "title": "Update",
-      "description": "Choose a .bkfw package and select Update. Keep USB connected until the keyboard restarts.",
+      "description": "Choose a .bkfw package and select Update. Keep USB and the cable between the halves connected until the other half’s result appears below.",
       "unsupported": "The connected keyboard does not support signed updates. Use bootloader recovery below.",
       "chooseFile": "Choose .bkfw file",
       "demoFile": "Load demo .bkfw",
