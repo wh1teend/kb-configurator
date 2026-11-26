@@ -202,12 +202,6 @@ async function reconnectKeyboard() {
             <Button v-if="installedVersion === undefined" type="button" :disabled="disabled || !selected" @click="update()">
               {{ t(target && !demoUpdater ? 'firmware.signed.connectUpdater' : 'firmware.signed.update') }}
             </Button>
-            <Button
-              v-if="installedVersion === undefined && !capable && !target && !demoUpdater && webHidAvailable"
-              type="button" variant="ghost" :disabled="disabled || !selected" @click="update(true)"
-            >
-              {{ t('firmware.signed.alreadyUpdater') }}
-            </Button>
           </div>
           <p v-if="selected" class="text-sm wrap-anywhere tabular-nums" role="status">
             {{ t('firmware.signed.selected', { name: selected.name, version: n(selected.firmware.version), board: selected.firmware.boardId }) }}
@@ -215,6 +209,16 @@ async function reconnectKeyboard() {
           <p v-if="!busy && installedVersion === undefined && !demoUpdater && (!capable || target)" class="text-sm text-pretty text-muted-foreground" role="status">
             {{ t(target ? 'firmware.signed.permissionHint' : 'firmware.signed.chooserHint') }}
           </p>
+          <!-- Rare: a previous update stopped in bkboot. WebHID cannot see an ungranted bkboot, so offer it on request. -->
+          <details v-if="selected && installedVersion === undefined && !capable && !target && !demoUpdater && webHidAvailable" class="text-sm text-muted-foreground">
+            <summary class="w-fit cursor-pointer font-medium text-foreground">{{ t('firmware.signed.updaterQuestion') }}</summary>
+            <div class="mt-2 flex flex-col gap-2">
+              <p class="text-pretty">{{ t('firmware.signed.updaterAnswer') }}</p>
+              <Button type="button" variant="outline" size="sm" class="self-start" :disabled="disabled" @click="update(true)">
+                {{ t('firmware.signed.alreadyUpdater') }}
+              </Button>
+            </div>
+          </details>
         </template>
         <p v-if="phase" class="text-sm text-muted-foreground tabular-nums" :role="phase === 'upload' ? undefined : 'status'">{{ phaseLabel }}</p>
         <Progress v-if="phase === 'upload'" :model-value="percent" :aria-label="t('firmware.signed.uploadLabel')" />
