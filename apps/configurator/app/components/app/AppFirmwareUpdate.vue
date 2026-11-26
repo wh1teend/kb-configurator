@@ -13,7 +13,10 @@ import { getGrantedKeyboards, getGrantedUpdaters, requestBkboot } from '~/lib/hi
 const props = defineProps<{ disabled: boolean }>()
 const busy = defineModel<boolean>('busy', { required: true })
 const { t, n } = useI18n()
-const { session, status, simulator, webHidAvailable, updaterTarget, attachGranted, connect, disconnect } = useKeyboard()
+const { session, status, error: connectionError, simulator, webHidAvailable, updaterTarget, attachGranted, connect, disconnect } = useKeyboard()
+// Set when this card's Connect keyboard picked a device that then failed to open.
+const connectError = ref<string>()
+watch(status, (value) => { if (value === 'connected') connectError.value = undefined })
 const target = shallowRef<UpdaterTarget>()
 const capable = computed(() => status.value === 'connected' && !!session.value?.info.bkboot)
 const demoUpdater = computed(() => target.value?.simulated ?? simulator.value?.updater)
@@ -160,11 +163,18 @@ async function connectKeyboard() {
   if (disabled.value) return
   busy.value = true
   updateError.value = undefined
+  connectError.value = undefined
+  // attach() reports failures through useKeyboard's error, not by throwing; only a device that was
+  // actually picked starts connecting, so a closed picker or an older error is not shown.
+  let attempted = false
+  const stop = watch(status, (value) => { if (value === 'connecting') attempted = true }, { flush: 'sync' })
   try {
     await connect()
+    if (attempted && status.value === 'error') connectError.value = connectionError.value ?? undefined
   } catch (error) {
     if (!(error instanceof DOMException && error.name === 'NotFoundError')) updateError.value = error
   } finally {
+    stop()
     busy.value = false
   }
 }
@@ -238,6 +248,11 @@ async function reconnectKeyboard() {
           {{ t('firmware.signed.reconnectKeyboard') }}
         </Button>
         <AppSplitCloneStatus :paused="busy" />
+        <Alert v-if="connectError" variant="destructive" role="alert">
+          <TriangleAlertIcon aria-hidden="true" />
+          <AlertTitle>{{ t('connect.errorTitle') }}</AlertTitle>
+          <AlertDescription class="wrap-anywhere">{{ connectError }}</AlertDescription>
+        </Alert>
         <Alert v-if="updateError" variant="destructive" role="alert">
           <TriangleAlertIcon aria-hidden="true" />
           <AlertTitle>{{ t('firmware.flashError') }}</AlertTitle>
