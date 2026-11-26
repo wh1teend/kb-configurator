@@ -153,14 +153,13 @@ impl Tray {
             }
         }
         self.summary = Some(summary);
-        self.refresh_title();
     }
 
     fn refresh_title(&self) {
-        let current = self.layers_by_connection.values().max_by_key(|(_, since)| *since).map(|(layer, _)| *layer);
-        let title = current.filter(|_| self.show_layer).map(|layer| {
-            self.summary.as_ref().and_then(|summary| summary.names.get(usize::from(layer)).cloned())
-                .unwrap_or_else(|| format!("Layer {layer}"))
+        // Name from the catalog of the connection that reported the layer, not the merged one.
+        let current = self.layers_by_connection.iter().max_by_key(|(_, (_, since))| *since);
+        let title = current.filter(|_| self.show_layer).map(|(&connection, &(layer, _))| {
+            self.layers.layer_name(connection, layer).unwrap_or_else(|| format!("Layer {layer}"))
         });
         self.icon.set_title(title);
     }
@@ -222,7 +221,11 @@ impl event_loop::App for Tray {
     fn event(&mut self, event: Event) -> bool {
         match event {
             Event::Quit => return false,
-            Event::ForegroundChanged | Event::RulesChanged | Event::KeyboardLayersChanged => self.refresh_menu(),
+            Event::ForegroundChanged | Event::RulesChanged => self.refresh_menu(),
+            Event::KeyboardLayersChanged => {
+                self.refresh_menu();
+                self.refresh_title();
+            }
             Event::HudLayer(notice) => {
                 // None ends only that connection's report (it disconnected or stopped reporting).
                 let changed = match notice.event.map(|event| event.highest) {

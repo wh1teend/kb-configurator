@@ -261,7 +261,7 @@ fn start_reader(
             let mut event_source = None;
             let keyboard = app_layers.map(|registration| {
                 event_source = Some((registration.connection, hud::Keyboard(registration.keyboard.vid, registration.keyboard.pid)));
-                registration.layers.keyboard(registration.path.clone(), registration.keyboard);
+                registration.layers.keyboard(registration.path.clone(), registration.connection, registration.keyboard);
                 ConnectedKeyboard { layers: registration.layers, path: registration.path }
             });
             let mut read = |bytes: &mut [u8], timeout| {

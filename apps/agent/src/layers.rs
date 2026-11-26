@@ -68,6 +68,8 @@ pub struct Keyboard {
 
 struct KeyboardConnection {
     keyboard: Keyboard,
+    /// HID connection id from devices::watch, the one carried by hud::Notice.
+    connection: u64,
     changes: Option<Sender<LayerChange>>,
     layer_names: Vec<Option<String>>,
 }
@@ -217,9 +219,16 @@ impl Layers {
         self.state.lock().unwrap_or_else(|err| err.into_inner()).trace = Some(changes);
     }
 
-    pub fn keyboard(&self, path: CString, keyboard: Keyboard) {
+    pub fn keyboard(&self, path: CString, connection: u64, keyboard: Keyboard) {
         self.state.lock().unwrap_or_else(|err| err.into_inner()).keyboards
-            .insert(path, KeyboardConnection { keyboard, changes: None, layer_names: Vec::new() });
+            .insert(path, KeyboardConnection { keyboard, connection, changes: None, layer_names: Vec::new() });
+    }
+
+    /// The name this connection's keyboard gives a layer, if it reported one.
+    pub fn layer_name(&self, connection: u64, layer: u8) -> Option<String> {
+        let state = self.state.lock().unwrap_or_else(|err| err.into_inner());
+        let entry = state.keyboards.values().find(|entry| entry.connection == connection)?;
+        entry.layer_names.get(usize::from(layer))?.clone()
     }
 
     pub fn subscribe(&self, path: &CStr, changes: Sender<LayerChange>) {
@@ -426,9 +435,26 @@ mod tests {
     fn subscribe(layers: &Layers) -> std::sync::mpsc::Receiver<LayerChange> {
         let (tx, rx) = std::sync::mpsc::channel();
         let path = c"test keyboard";
-        layers.keyboard(path.into(), Keyboard { vid: 1, pid: 2, name: String::new(), host_layers: false });
+        layers.keyboard(path.into(), 1, Keyboard { vid: 1, pid: 2, name: String::new(), host_layers: false });
         layers.subscribe(path, tx);
         rx
+    }
+
+    #[test]
+    fn layer_names_belong_to_their_connection() {
+        let layers = Layers::new(PathBuf::new(), Vec::new(), 0);
+        let keyboard = || Keyboard { vid: 1, pid: 2, name: String::new(), host_layers: true };
+        layers.keyboard(c"left".into(), 7, keyboard());
+        layers.keyboard(c"right".into(), 8, keyboard());
+        layers.set_keyboard_layers(c"left", vec![Some("Base".into()), Some("Nav".into())]);
+        layers.set_keyboard_layers(c"right", vec![Some("Base".into()), Some("Symbols".into()), Some("Media".into())]);
+        assert_eq!(layers.layer_name(7, 1).as_deref(), Some("Nav"));
+        assert_eq!(layers.layer_name(8, 1).as_deref(), Some("Symbols"));
+        assert_eq!(layers.layer_name(8, 2).as_deref(), Some("Media"));
+        assert_eq!(layers.layer_name(7, 2), None);
+        assert_eq!(layers.layer_name(9, 0), None);
+        // The shared catalog for app assignment still merges and trims to the shortest keyboard.
+        assert_eq!(layers.tray_state().names, ["Base", "Nav"]);
     }
 
     #[test]
@@ -456,7 +482,7 @@ mod tests {
         let first = subscribe(&layers);
         let (tx, second) = std::sync::mpsc::channel();
         let path = c"second test keyboard";
-        layers.keyboard(path.into(), Keyboard { vid: 1, pid: 2, name: String::new(), host_layers: false });
+        layers.keyboard(path.into(), 2, Keyboard { vid: 1, pid: 2, name: String::new(), host_layers: false });
         layers.subscribe(path, tx);
         for id in ["a", "b", "a"] {
             assert!(layers.set_foreground(app(id), Instant::now(), "notification"));
