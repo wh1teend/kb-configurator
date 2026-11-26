@@ -35,7 +35,7 @@ const bootselModel = ref<string>()
 const matchingBuild = computed(() => manifest.find(build => build.modelId === model.value?.id))
 const available = !!webUsb()
 const hasBackup = computed(() => !!session.value && status.value === 'connected')
-// Recovery is folded away unless it is the way to update the connected firmware or is in use.
+// Regular UF2 flashing is folded away unless it is the way to update the connected firmware or is in use.
 const recoveryOpen = ref(false)
 watch(
   () => canReboot.value || busy.value || done.value || rebooted.value || !!firmware.value
