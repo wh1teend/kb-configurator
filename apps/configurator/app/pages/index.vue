@@ -105,7 +105,7 @@ async function run(action: () => Promise<void>, reopening = false) {
 
           <form @submit.prevent="run(() => connectDemo(modelId, hardware, { argos }))">
             <FieldSet :disabled="opening" class="gap-3">
-              <FieldLegend>{{ t('connect.tryExample') }}</FieldLegend>
+              <FieldLegend class="w-full text-center">{{ t('connect.tryExample') }}</FieldLegend>
               <FieldGroup class="gap-3">
                 <Field class="gap-1.5">
                   <FieldLabel for="example-model">{{ t('common.model') }}</FieldLabel>
