@@ -4,7 +4,7 @@
     "back": "Back to connect",
     "description": "Connect the keyboard over USB and install a signed .bkfw package. If both halves already run firmware that updates over the cable, the other half receives it on its own. Back up your settings before updating.",
     "recovery": "Regular firmware via UF2",
-    "recoveryHint": "The classic RP2040 way: the board in bootloader mode (RPI-RP2) and any .uf2 file. Each half is flashed separately over USB. Works for stock and any unsigned firmware, and for the first install of signed firmware.",
+    "recoveryHint": "The classic RP2040 way: the board in bootloader mode (RPI-RP2) and a .uf2 file built for your board. Each half is flashed separately over USB. Works for stock and other unsigned firmware, and for the first install of signed firmware.",
     "signed": {
       "title": "Update",
       "description": "Choose a .bkfw package and select Update. Keep USB and the cable between the halves connected until the other half’s result appears below.",
