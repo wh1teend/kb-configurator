@@ -47,7 +47,7 @@ Install `zenity` if you want to approve configurator websites from the graphical
 
 ## Tray and CLI
 
-The tray displays the connected keyboard count, foreground app and its matching layer rule, **Per-app layers**, **Pause / Resume**, **Start at login**, **Open log folder**, and **Quit**. Pausing discards slot presses and clears the keyboard's active app layer. Disabling **Per-app layers** also clears the app layer but leaves text typing enabled. The helper rescans about every two seconds and shares the raw HID device with VIA and the Configurator rather than claiming exclusive access.
+The tray menu shows the version and connected keyboard count, then **Layer for <app>** (the foreground app's layer rule) and **Per-app layers**, then **Layer overlay** (show/hide and position) and **Show layer in menu bar**, then **Pause / Resume**, a **Settings** submenu (**Start at login**, **Allow a new site…**, **Trusted sites**, **Refresh app list**, **Open log folder**), and **Quit BastardAgent**. Pausing discards slot presses and clears the keyboard's active app layer. Disabling **Per-app layers** also clears the app layer but leaves text typing enabled. The helper rescans about every two seconds and shares the raw HID device with VIA and the Configurator rather than claiming exclusive access.
 
 On macOS the menu bar shows the current layer name next to the logo (from the keyboard's layer metadata, or `Layer N`). Uncheck **Show layer in menu bar** to keep only the icon; the choice is saved as `tray_layer = false` in `config.toml`. `assets/make-tray-icon.sh` regenerates the icon mask `src/tray-icon.a8` from `assets/logo.svg`.
 
@@ -107,7 +107,7 @@ To measure the host-side dispatch path without a v2 keyboard, launch with `TEXT_
 
 ## Layer overlay
 
-Run the helper in the tray with layer metadata v4 firmware and connect the keyboard in the BastardKB Configurator once to send its layout. The configurator updates the saved layout when the keymap or layer names change. The overlay shows the top active non-default layer when you hold it for 150 ms by default, and immediately hides when you return to the default layer. It follows the display under the pointer, stays above normal windows, and does not take focus or block clicks. **Layer overlay** toggles it; **Layer overlay position** moves it. `--hud-demo` previews the overlay without a keyboard.
+Run the helper in the tray with layer metadata v4 firmware and connect the keyboard in the BastardKB Configurator once to send its layout. The configurator updates the saved layout when the keymap or layer names change. The overlay shows the top active non-default layer when you hold it for 150 ms by default, and immediately hides when you return to the default layer. It follows the display under the pointer, stays above normal windows, and does not take focus or block clicks. The **Layer overlay** submenu toggles it and moves it. `--hud-demo` previews the overlay without a keyboard.
 
 The overlay is available on macOS, Windows and composited X11 sessions; it is not available on Wayland (including XWayland). The loopback layout API still works on Wayland and in `--headless`, but those modes do not display an overlay.
 

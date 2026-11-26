@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use tracing::warn;
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder,
-    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, Submenu},
+    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
 };
 
 use crate::{
@@ -28,7 +28,6 @@ struct Tray {
     _watch: Watch,
     icon: TrayIcon,
     connected: MenuItem,
-    foreground: MenuItem,
     app_layers: CheckMenuItem,
     hud_enabled: CheckMenuItem,
     hud_positions: [(CheckMenuItem, Position); 3],
@@ -71,32 +70,42 @@ impl Tray {
     ) -> Result<Self> {
         let login = Login::new().and_then(|login| Ok((login.enabled()?, login)))
             .inspect_err(|err| warn!(%err, "login startup unavailable")).ok();
-        let title = MenuItem::new(APP_NAME, false, None);
-        let connected = MenuItem::new("0 keyboards connected", false, None);
-        let foreground = MenuItem::new("In front: No app", false, None);
+        // Status header, then what is used day to day, then rarely touched settings in a submenu.
+        let title = MenuItem::new(concat!("BastardAgent ", env!("CARGO_PKG_VERSION")), false, None);
+        let connected = MenuItem::new("No keyboard connected", false, None);
+        let assignment = Submenu::new("Layer for app", false);
         let app_layers = CheckMenuItem::new("Per-app layers", true, true, None);
         let hud_settings = hud_store.settings();
-        let hud_enabled = CheckMenuItem::new("Layer overlay", true, hud_settings.enabled, None);
-        let hud_position = Submenu::new("Layer overlay position", true);
+        let hud_menu = Submenu::new("Layer overlay", true);
+        let hud_enabled = CheckMenuItem::new("Show overlay", true, hud_settings.enabled, None);
         let hud_positions = [
             ("Bottom center", Position::Bottom), ("Top center", Position::Top), ("Center", Position::Center),
         ].map(|(label, position)| (CheckMenuItem::new(label, true, hud_settings.position == position, None), position));
-        for (item, _) in &hud_positions { hud_position.append(item)?; }
+        hud_menu.append_items(&[&hud_enabled, &PredefinedMenuItem::separator()])?;
+        for (item, _) in &hud_positions { hud_menu.append(item)?; }
         let show_layer = config.tray_layer;
         let layer_title = CheckMenuItem::new("Show layer in menu bar", true, show_layer, None);
-        let assignment = Submenu::new("Layer for app", false);
-        let trusted = Submenu::new("Trusted sites", false);
-        let allow_site = MenuItem::new("Allow a new site…", true, None);
-        let refresh_apps = MenuItem::new("Refresh app list", true, None);
         let pause = MenuItem::new("Pause", true, None);
+        let settings = Submenu::new("Settings", true);
         let login_item = CheckMenuItem::new(
             "Start at login", login.is_some(), login.as_ref().is_some_and(|(enabled, _)| *enabled), None,
         );
+        let trusted = Submenu::new("Trusted sites", false);
+        let allow_site = MenuItem::new("Allow a new site…", true, None);
+        let refresh_apps = MenuItem::new("Refresh app list", true, None);
         let open_log = MenuItem::new("Open log folder", true, None);
-        let quit = MenuItem::new("Quit", true, None);
+        settings.append_items(&[
+            &login_item, &PredefinedMenuItem::separator(),
+            &allow_site, &trusted, &PredefinedMenuItem::separator(),
+            &refresh_apps, &open_log,
+        ])?;
+        let quit = MenuItem::new("Quit BastardAgent", true, None);
         let menu = Menu::with_items(&[
-            &title, &connected, &foreground, &assignment, &app_layers, &hud_enabled, &hud_position,
-            &layer_title, &refresh_apps, &allow_site, &trusted, &pause, &login_item, &open_log, &quit,
+            &title, &connected, &PredefinedMenuItem::separator(),
+            &assignment, &app_layers, &PredefinedMenuItem::separator(),
+            &hud_menu, &layer_title, &PredefinedMenuItem::separator(),
+            &pause, &settings, &PredefinedMenuItem::separator(),
+            &quit,
         ])?;
         let builder = TrayIconBuilder::new()
             .with_id(APP_NAME)
@@ -117,7 +126,7 @@ impl Tray {
         let watch = Watch::start(config, Some(Arc::clone(&layers)), text_tx, move |event| notify(event))?;
         let mut tray = Self {
             _api: api, _watch: watch, icon,
-            connected, foreground, app_layers, refresh_apps, pause, login_item, open_log, quit,
+            connected, app_layers, refresh_apps, pause, login_item, open_log, quit,
             hud_enabled, hud_positions, layer_title, show_layer, layers_by_connection: BTreeMap::new(),
             hud: hud::Hud::new(Arc::clone(&hud_store)), hud_store,
             assignment, choices: Vec::new(), trusted, sites: Vec::new(),
@@ -134,7 +143,6 @@ impl Tray {
         let summary = self.layers.tray_state();
         if self.summary.as_ref() == Some(&summary) { return; }
         let name = summary.app.as_ref().map_or("No app", |app| app.name.as_str()).replace('&', "&&");
-        self.foreground.set_text(format!("In front: {name}"));
         self.app_layers.set_checked(summary.enabled);
         self.assignment.set_text(summary.app.as_ref().map_or_else(|| "Layer for app".into(), |_| format!("Layer for {name}")));
         self.assignment.set_enabled(summary.app.is_some());
@@ -259,10 +267,13 @@ impl event_loop::App for Tray {
                     self.layers_by_connection.clear();
                     self.refresh_title();
                 }
-                let noun = if count == 1 { "keyboard" } else { "keyboards" };
-                let status = format!("{count} {noun} connected");
+                let status = match count {
+                    0 => "No keyboard connected".to_owned(),
+                    1 => "1 keyboard connected".to_owned(),
+                    _ => format!("{count} keyboards connected"),
+                };
                 self.connected.set_text(&status);
-                if let Err(err) = self.icon.set_tooltip(Some(format!("{APP_NAME} — {status}"))) {
+                if let Err(err) = self.icon.set_tooltip(Some(format!("BastardAgent — {status}"))) {
                     warn!(%err, "updating tray tooltip failed");
                 }
             }
