@@ -9,7 +9,7 @@ tasks:
     command: cargo build --release --locked
     outputs: ['target/release/bastard-agent*']
   bundle:
-    # macOS: target/release/BastardAgent.app (menu-bar app, ad-hoc signed).
+    # macOS: target/release/BastardAgent.app (menu-bar app; see macos/bundle.sh for signing).
     command: sh macos/bundle.sh
     outputs: ['target/release/BastardAgent.app']
     options:
