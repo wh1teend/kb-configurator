@@ -192,9 +192,6 @@ async function reconnectKeyboard() {
           {{ t(webHidAvailable ? 'firmware.signed.unsupported' : 'connect.webHidMessage') }}
         </p>
         <template v-else>
-          <NuxtLink v-if="capable && !busy && installedVersion === undefined" to="/settings#backup-heading" class="self-start text-sm font-medium underline underline-offset-4">
-            {{ t('firmware.backupLink') }}
-          </NuxtLink>
           <p v-if="demoUpdater" class="text-sm text-pretty text-muted-foreground">{{ t('firmware.signed.demoHint') }}</p>
           <div class="flex flex-wrap gap-2">
             <Button type="button" variant="outline" :disabled="disabled" @click="fileInput?.click()">{{ t('firmware.signed.chooseFile') }}</Button>

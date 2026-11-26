@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeftIcon, CircleCheckIcon, TriangleAlertIcon } from '@lucide/vue'
+import { ArrowLeftIcon, ChevronRightIcon, CircleCheckIcon, TriangleAlertIcon } from '@lucide/vue'
 import AppFirmwareUpdate from '~/components/app/AppFirmwareUpdate.vue'
 import AppLanguageSwitch from '~/components/app/AppLanguageSwitch.vue'
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
@@ -35,6 +35,14 @@ const bootselModel = ref<string>()
 const matchingBuild = computed(() => manifest.find(build => build.modelId === model.value?.id))
 const available = !!webUsb()
 const hasBackup = computed(() => !!session.value && status.value === 'connected')
+// Recovery is folded away unless it is the way to update the connected firmware or is in use.
+const recoveryOpen = ref(false)
+watch(
+  () => canReboot.value || busy.value || done.value || rebooted.value || !!firmware.value
+    || (status.value === 'connected' && !!session.value && !session.value.info.bkboot),
+  (needed) => { if (needed) recoveryOpen.value = true },
+  { immediate: true },
+)
 const progressLabel = computed(() => {
   const current = progress.value
   return current ? t(`firmware.phase.${current.phase}`, { completed: current.completed, total: current.total }) : t('firmware.chooser')
@@ -214,15 +222,24 @@ onBeforeRouteLeave(() => !progress.value && !updateBusy.value)
     <header class="flex flex-col gap-2">
       <h1 class="text-2xl font-semibold text-balance">{{ t('firmware.title') }}</h1>
       <p class="max-w-prose text-sm text-pretty text-muted-foreground">{{ t('firmware.description') }}</p>
+      <NuxtLink v-if="hasBackup && !busy && !updateBusy" to="/settings#backup-heading" class="self-start text-sm font-medium underline underline-offset-4">
+        {{ t('firmware.backupLink') }}
+      </NuxtLink>
     </header>
     <AppFirmwareUpdate v-model:busy="updateBusy" :disabled="busy || loadingFile" />
-    <h2 id="firmware-recovery" class="text-lg font-semibold text-balance">{{ t('firmware.recovery') }}</h2>
-    <Alert v-if="!available">
+    <h2 id="firmware-recovery" class="text-lg font-semibold text-balance">
+      <button type="button" class="flex items-center gap-2 text-left" :aria-expanded="recoveryOpen" aria-controls="firmware-recovery-card" @click="recoveryOpen = !recoveryOpen">
+        <ChevronRightIcon class="size-4 shrink-0 transition-transform" :class="recoveryOpen && 'rotate-90'" aria-hidden="true" />
+        {{ t('firmware.recovery') }}
+      </button>
+    </h2>
+    <p v-show="recoveryOpen" class="max-w-prose text-sm text-pretty text-muted-foreground">{{ t('firmware.recoveryHint') }}</p>
+    <Alert v-if="!available" v-show="recoveryOpen">
       <TriangleAlertIcon aria-hidden="true" />
       <AlertTitle>{{ t('firmware.webUsbTitle') }}</AlertTitle>
       <AlertDescription>{{ t('firmware.webUsb') }}</AlertDescription>
     </Alert>
-    <Card class="py-0" aria-labelledby="firmware-recovery">
+    <Card v-show="recoveryOpen" id="firmware-recovery-card" class="py-0" aria-labelledby="firmware-recovery">
       <CardContent class="p-0">
         <ol class="divide-y divide-border">
           <li class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3 p-4 sm:p-5">
@@ -248,16 +265,6 @@ onBeforeRouteLeave(() => !progress.value && !updateBusy.value)
           </li>
           <li class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3 p-4 sm:p-5">
             <span aria-hidden="true" class="flex size-7 items-center justify-center rounded-full bg-muted text-xs font-semibold tabular-nums">2</span>
-            <section aria-labelledby="firmware-backup" class="flex flex-col gap-2 pt-0.5">
-              <h2 id="firmware-backup" class="font-semibold">{{ t('firmware.backup') }}</h2>
-              <p class="text-sm text-pretty text-muted-foreground">{{ t('firmware.backupHint') }}</p>
-              <NuxtLink v-if="hasBackup && !busy && !updateBusy" to="/settings#backup-heading" class="self-start text-sm font-medium underline underline-offset-4">
-                {{ t('firmware.backupLink') }}
-              </NuxtLink>
-            </section>
-          </li>
-          <li class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3 p-4 sm:p-5">
-            <span aria-hidden="true" class="flex size-7 items-center justify-center rounded-full bg-muted text-xs font-semibold tabular-nums">3</span>
             <section aria-labelledby="firmware-boot" class="flex flex-col gap-2 pt-0.5">
               <h2 id="firmware-boot" ref="rebootStep" tabindex="-1" class="font-semibold">{{ t('firmware.boot') }}</h2>
               <p v-if="otherHalf" class="text-sm font-medium" role="status">{{ t('firmware.otherHalfHint') }}</p>
@@ -275,7 +282,7 @@ onBeforeRouteLeave(() => !progress.value && !updateBusy.value)
             </section>
           </li>
           <li class="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3 p-4 sm:p-5">
-            <span aria-hidden="true" class="flex size-7 items-center justify-center rounded-full bg-muted text-xs font-semibold tabular-nums">4</span>
+            <span aria-hidden="true" class="flex size-7 items-center justify-center rounded-full bg-muted text-xs font-semibold tabular-nums">3</span>
             <section aria-labelledby="firmware-flash" class="flex min-w-0 flex-col gap-3 pt-0.5">
               <h2 id="firmware-flash" ref="flashStep" tabindex="-1" class="font-semibold">{{ t('firmware.flash') }}</h2>
               <template v-if="done">
@@ -305,7 +312,7 @@ onBeforeRouteLeave(() => !progress.value && !updateBusy.value)
         </ol>
       </CardContent>
     </Card>
-    <details class="text-sm text-muted-foreground">
+    <details v-show="recoveryOpen" class="text-sm text-muted-foreground">
       <summary class="w-fit cursor-pointer font-medium text-foreground">{{ t('firmware.troubleshooting') }}</summary>
       <ul class="mt-3 flex list-disc flex-col gap-2 pl-5">
         <li>{{ t('firmware.busyHint') }}</li>
