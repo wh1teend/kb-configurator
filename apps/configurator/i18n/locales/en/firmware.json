@@ -17,7 +17,7 @@
       "alreadyUpdater": "Connect bkboot",
       "updaterQuestion": "Keyboard already in updater mode?",
       "updaterAnswer": "This happens when a previous update was interrupted: the keyboard does not type and shows up as bkboot. Connect bkboot and pick it in the browser’s device picker to install the package again.",
-      "chooserHint": "Update connects the keyboard if needed: pick it in the browser’s device picker.",
+      "chooserHint": "Connect the keyboard normally: pick it in the browser’s device picker, then select Update.",
       "permissionHint": "The keyboard restarted into updater mode. Select Connect updater, then choose bkboot in the browser’s device picker.",
       "selected": "{name} · Version {version} · {board}",
       "uploadLabel": "Firmware upload progress",

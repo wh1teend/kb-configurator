@@ -104,15 +104,6 @@ async function update(fromUpdater = false) {
   let client: BkbootClient | undefined
   try {
     let updater: HidDeviceLike | null | undefined
-    // Nothing connected and no updater waiting: ask for the keyboard within this click's user gesture.
-    if (!fromUpdater && !session.value && !target.value && webHidAvailable && !(await getGrantedUpdaters()).length) {
-      phase.value = 'choose'
-      try { await connect() } catch (error) {
-        if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
-      }
-      if (!session.value) return
-      if (!capable.value) throw new BkbootError('device')
-    }
     if (!fromUpdater && capable.value && !target.value) {
       phase.value = 'enter'
       const current = updaterTarget()
@@ -165,6 +156,19 @@ async function update(fromUpdater = false) {
   }
 }
 
+async function connectKeyboard() {
+  if (disabled.value) return
+  busy.value = true
+  updateError.value = undefined
+  try {
+    await connect()
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'NotFoundError')) updateError.value = error
+  } finally {
+    busy.value = false
+  }
+}
+
 async function reconnectKeyboard() {
   if (disabled.value) return
   busy.value = true
@@ -199,7 +203,10 @@ async function reconnectKeyboard() {
             <Button v-if="demoUpdater" type="button" variant="outline" :disabled="disabled" @click="chooseDemoFile">
               {{ t('firmware.signed.demoFile') }}
             </Button>
-            <Button v-if="installedVersion === undefined" type="button" :disabled="disabled || !selected" @click="update()">
+            <Button v-if="installedVersion === undefined && !session && !target && !demoUpdater && webHidAvailable" type="button" :disabled="disabled" @click="connectKeyboard">
+              {{ t('firmware.signed.reconnectKeyboard') }}
+            </Button>
+            <Button v-else-if="installedVersion === undefined" type="button" :disabled="disabled || !selected" @click="update()">
               {{ t(target && !demoUpdater ? 'firmware.signed.connectUpdater' : 'firmware.signed.update') }}
             </Button>
           </div>
