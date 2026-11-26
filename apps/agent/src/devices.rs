@@ -38,6 +38,8 @@ pub struct Config {
     pub app_layers: Vec<Rule>,
     pub app_rules_revision: u64,
     pub hud: hud::Settings,
+    /// Show the current layer name next to the tray icon (macOS menu bar).
+    pub tray_layer: bool,
     #[cfg(target_os = "linux")]
     pub input_backend: crate::input::Backend,
 }
@@ -52,6 +54,7 @@ impl Default for Config {
             app_layers: Vec::new(),
             app_rules_revision: 0,
             hud: Default::default(),
+            tray_layer: true,
             #[cfg(target_os = "linux")]
             input_backend: Default::default(),
         }

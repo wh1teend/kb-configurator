@@ -301,6 +301,11 @@ impl Layers {
         })
     }
 
+    pub fn save_tray_layer(&self, show: bool) -> Result<()> {
+        let _save = self.save_guard.lock().unwrap_or_else(|err| err.into_inner());
+        self.persist(|document| { document["tray_layer"] = value(show); })
+    }
+
     pub fn save_hud(&self, settings: &crate::hud::Settings) -> Result<()> {
         let _save = self.save_guard.lock().unwrap_or_else(|err| err.into_inner());
         self.persist(|document| {

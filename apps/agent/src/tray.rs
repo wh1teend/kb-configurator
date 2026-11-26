@@ -31,6 +31,10 @@ struct Tray {
     app_layers: CheckMenuItem,
     hud_enabled: CheckMenuItem,
     hud_positions: [(CheckMenuItem, Position); 3],
+    layer_title: CheckMenuItem,
+    show_layer: bool,
+    /// Highest active layer of the keyboard that reported last; None until a report or after disconnect.
+    current_layer: Option<u8>,
     assignment: Submenu,
     choices: Vec<(CheckMenuItem, Option<u8>)>,
     trusted: Submenu,
@@ -77,6 +81,8 @@ impl Tray {
             ("Bottom center", Position::Bottom), ("Top center", Position::Top), ("Center", Position::Center),
         ].map(|(label, position)| (CheckMenuItem::new(label, true, hud_settings.position == position, None), position));
         for (item, _) in &hud_positions { hud_position.append(item)?; }
+        let show_layer = config.tray_layer;
+        let layer_title = CheckMenuItem::new("Show layer in menu bar", true, show_layer, None);
         let assignment = Submenu::new("Layer for app", false);
         let trusted = Submenu::new("Trusted sites", false);
         let allow_site = MenuItem::new("Allow a new site…", true, None);
@@ -89,11 +95,10 @@ impl Tray {
         let quit = MenuItem::new("Quit", true, None);
         let menu = Menu::with_items(&[
             &title, &connected, &foreground, &assignment, &app_layers, &hud_enabled, &hud_position,
-            &refresh_apps, &allow_site, &trusted, &pause, &login_item, &open_log, &quit,
+            &layer_title, &refresh_apps, &allow_site, &trusted, &pause, &login_item, &open_log, &quit,
         ])?;
         let builder = TrayIconBuilder::new()
             .with_id(APP_NAME)
-            .with_title(APP_NAME)
             .with_tooltip(APP_NAME)
             .with_menu(Box::new(menu));
         #[cfg(target_os = "macos")]
@@ -112,7 +117,8 @@ impl Tray {
         let mut tray = Self {
             _api: api, _watch: watch, icon,
             connected, foreground, app_layers, refresh_apps, pause, login_item, open_log, quit,
-            hud_enabled, hud_positions, hud: hud::Hud::new(Arc::clone(&hud_store)), hud_store,
+            hud_enabled, hud_positions, layer_title, show_layer, current_layer: None,
+            hud: hud::Hud::new(Arc::clone(&hud_store)), hud_store,
             assignment, choices: Vec::new(), trusted, sites: Vec::new(),
             allow_site, pairing: None,
             login: login.map(|(_, login)| login), log_dir, paused: false, texts, input,
@@ -146,6 +152,15 @@ impl Tray {
             }
         }
         self.summary = Some(summary);
+        self.refresh_title();
+    }
+
+    fn refresh_title(&self) {
+        let title = self.current_layer.filter(|_| self.show_layer).map(|layer| {
+            self.summary.as_ref().and_then(|summary| summary.names.get(usize::from(layer)).cloned())
+                .unwrap_or_else(|| format!("Layer {layer}"))
+        });
+        self.icon.set_title(title);
     }
 
     fn refresh_trusted(&mut self) {
@@ -206,7 +221,14 @@ impl event_loop::App for Tray {
         match event {
             Event::Quit => return false,
             Event::ForegroundChanged | Event::RulesChanged | Event::KeyboardLayersChanged => self.refresh_menu(),
-            Event::HudLayer(notice) => self.hud.record(notice),
+            Event::HudLayer(notice) => {
+                let layer = notice.event.map(|event| event.highest);
+                if layer != self.current_layer {
+                    self.current_layer = layer;
+                    self.refresh_title();
+                }
+                self.hud.record(notice);
+            }
             Event::HudChanged => self.refresh_hud(),
             Event::AppsChanged => self.apps.apps_changed(),
             Event::TrustChanged => {
@@ -226,6 +248,7 @@ impl event_loop::App for Tray {
                 }
             }
             Event::Connected(count) => {
+                if count == 0 && self.current_layer.take().is_some() { self.refresh_title(); }
                 let noun = if count == 1 { "keyboard" } else { "keyboards" };
                 let status = format!("{count} {noun} connected");
                 self.connected.set_text(&status);
@@ -248,6 +271,14 @@ impl event_loop::App for Tray {
             Event::Menu(menu) if menu.id == *self.app_layers.id() => {
                 self.layers.toggle();
                 self.refresh_menu();
+            }
+            Event::Menu(menu) if menu.id == *self.layer_title.id() => {
+                self.show_layer = !self.show_layer;
+                self.layer_title.set_checked(self.show_layer);
+                if let Err(err) = self.layers.save_tray_layer(self.show_layer) {
+                    warn!(%err, "saving the menu bar layer preference failed");
+                }
+                self.refresh_title();
             }
             Event::Menu(menu) if menu.id == *self.hud_enabled.id() => {
                 self.change_hud(SettingsPatch::enabled(!self.hud_store.settings().enabled));
@@ -299,23 +330,24 @@ impl event_loop::App for Tray {
     }
 }
 
+// The logo as a 64x64 alpha mask (assets/make-tray-icon.sh).
+const LOGO: &[u8; 64 * 64] = include_bytes!("tray-icon.a8");
+
 fn make_icon() -> Result<Icon> {
-    let mut rgba = Vec::with_capacity(16 * 16 * 4);
-    for y in 0..16 {
-        for x in 0..16 {
-            let ink = ((3..=5).contains(&y) && (3..=12).contains(&x))
-                || ((6..=12).contains(&y) && (7..=8).contains(&x));
-            if cfg!(target_os = "macos") {
-                rgba.extend_from_slice(&[0, 0, 0, if ink { 255 } else { 0 }]);
-            } else {
-                let color = if ink { [255, 255, 255, 255] }
-                    else if (1..=14).contains(&x) && (1..=14).contains(&y) { [31, 84, 133, 255] }
-                    else { [0, 0, 0, 0] };
-                rgba.extend_from_slice(&color);
-            }
+    let mut rgba = Vec::with_capacity(LOGO.len() * 4);
+    for (i, &ink) in LOGO.iter().enumerate() {
+        if cfg!(target_os = "macos") {
+            // Template image: macOS tints the alpha for light and dark menu bars.
+            rgba.extend_from_slice(&[0, 0, 0, ink]);
+        } else {
+            // White logo on a blue disc, readable on light and dark panels.
+            let (x, y) = ((i % 64) as f32 - 31.5, (i / 64) as f32 - 31.5);
+            let disc = if x * x + y * y <= 31.5 * 31.5 { 255 } else { 0 };
+            let blend = |base: u8| (u16::from(base) + (255 - u16::from(base)) * u16::from(ink) / 255) as u8;
+            rgba.extend_from_slice(&[blend(31), blend(84), blend(133), disc.max(ink)]);
         }
     }
-    Ok(Icon::from_rgba(rgba, 16, 16)?)
+    Ok(Icon::from_rgba(rgba, 64, 64)?)
 }
 
 pub fn run(config: Config, layers: Arc<Layers>, hud: Arc<hud::Store>, log_dir: PathBuf, text_tx: SyncSender<String>, texts: Receiver<String>) -> Result<()> {

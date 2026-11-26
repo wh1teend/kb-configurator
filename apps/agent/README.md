@@ -49,6 +49,8 @@ Install `zenity` if you want to approve configurator websites from the graphical
 
 The tray displays the connected keyboard count, foreground app and its matching layer rule, **Per-app layers**, **Pause / Resume**, **Start at login**, **Open log folder**, and **Quit**. Pausing discards slot presses and clears the keyboard's active app layer. Disabling **Per-app layers** also clears the app layer but leaves text typing enabled. The helper rescans about every two seconds and shares the raw HID device with VIA and the Configurator rather than claiming exclusive access.
 
+On macOS the menu bar shows the current layer name next to the logo (from the keyboard's layer metadata, or `Layer N`). Uncheck **Show layer in menu bar** to keep only the icon; the choice is saved as `tray_layer = false` in `config.toml`. `assets/make-tray-icon.sh` regenerates the icon mask `src/tray-icon.a8` from `assets/logo.svg`.
+
 ```sh
 bastard-agent --headless  # type and switch app layers without a tray; run in a desktop session
 bastard-agent --print     # print slot text; no typing, HID writes, app tracking, API, or tray
