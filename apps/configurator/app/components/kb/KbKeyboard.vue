@@ -534,12 +534,14 @@ function onDrop(event: DragEvent) {
 }
 .kb-cap[data-layer-key] .kb-badge { color: var(--background); font-family: var(--font-mono); }
 .kb-long { font-size: clamp(5px, calc(var(--unit) * .14), 9px); }
+/* On a round knob the bottom strip would hit the curve: center legend and pill as one group. */
+.kb-knob .kb-legends { justify-content: center; gap: calc(var(--unit) * .05); padding-bottom: 0; }
+.kb-knob .kb-legend { flex: none; }
 .kb-knob .kb-badge {
   align-self: center;
-  width: 78%;
-  margin-bottom: calc(var(--unit) * .17);
+  max-width: 72%;
   border-radius: 999px;
-  padding: calc(var(--unit) * .025) 1px;
+  padding: calc(var(--unit) * .025) calc(var(--unit) * .07);
   font-size: clamp(5px, calc(var(--unit) * .128), 8px);
 }
 .kb-knob .kb-badge.kb-long { font-size: clamp(5px, calc(var(--unit) * .11), 7px); }
