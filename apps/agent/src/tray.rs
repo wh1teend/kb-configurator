@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     path::PathBuf,
     sync::{Arc, mpsc::{Receiver, SyncSender}},
     time::Instant,
@@ -33,8 +34,8 @@ struct Tray {
     hud_positions: [(CheckMenuItem, Position); 3],
     layer_title: CheckMenuItem,
     show_layer: bool,
-    /// Highest active layer of the keyboard that reported last; None until a report or after disconnect.
-    current_layer: Option<u8>,
+    /// Highest active layer per HID connection, with when it last changed; the newest one is shown.
+    layers_by_connection: BTreeMap<u64, (u8, Instant)>,
     assignment: Submenu,
     choices: Vec<(CheckMenuItem, Option<u8>)>,
     trusted: Submenu,
@@ -117,7 +118,7 @@ impl Tray {
         let mut tray = Self {
             _api: api, _watch: watch, icon,
             connected, foreground, app_layers, refresh_apps, pause, login_item, open_log, quit,
-            hud_enabled, hud_positions, layer_title, show_layer, current_layer: None,
+            hud_enabled, hud_positions, layer_title, show_layer, layers_by_connection: BTreeMap::new(),
             hud: hud::Hud::new(Arc::clone(&hud_store)), hud_store,
             assignment, choices: Vec::new(), trusted, sites: Vec::new(),
             allow_site, pairing: None,
@@ -156,7 +157,8 @@ impl Tray {
     }
 
     fn refresh_title(&self) {
-        let title = self.current_layer.filter(|_| self.show_layer).map(|layer| {
+        let current = self.layers_by_connection.values().max_by_key(|(_, since)| *since).map(|(layer, _)| *layer);
+        let title = current.filter(|_| self.show_layer).map(|layer| {
             self.summary.as_ref().and_then(|summary| summary.names.get(usize::from(layer)).cloned())
                 .unwrap_or_else(|| format!("Layer {layer}"))
         });
@@ -222,11 +224,13 @@ impl event_loop::App for Tray {
             Event::Quit => return false,
             Event::ForegroundChanged | Event::RulesChanged | Event::KeyboardLayersChanged => self.refresh_menu(),
             Event::HudLayer(notice) => {
-                let layer = notice.event.map(|event| event.highest);
-                if layer != self.current_layer {
-                    self.current_layer = layer;
-                    self.refresh_title();
-                }
+                // None ends only that connection's report (it disconnected or stopped reporting).
+                let changed = match notice.event.map(|event| event.highest) {
+                    Some(layer) if self.layers_by_connection.get(&notice.connection).is_some_and(|(old, _)| *old == layer) => false,
+                    Some(layer) => { self.layers_by_connection.insert(notice.connection, (layer, notice.at)); true }
+                    None => self.layers_by_connection.remove(&notice.connection).is_some(),
+                };
+                if changed { self.refresh_title(); }
                 self.hud.record(notice);
             }
             Event::HudChanged => self.refresh_hud(),
@@ -248,7 +252,10 @@ impl event_loop::App for Tray {
                 }
             }
             Event::Connected(count) => {
-                if count == 0 && self.current_layer.take().is_some() { self.refresh_title(); }
+                if count == 0 && !self.layers_by_connection.is_empty() {
+                    self.layers_by_connection.clear();
+                    self.refresh_title();
+                }
                 let noun = if count == 1 { "keyboard" } else { "keyboards" };
                 let status = format!("{count} {noun} connected");
                 self.connected.set_text(&status);
