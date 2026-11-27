@@ -136,6 +136,7 @@
     "errorDetail": "{message}: {reason}",
     "readError": "Could not read the keymap",
     "writeError": "Could not write the keycode",
+    "keyCopied": "Key copied. Select another key and press Ctrl/⌘ V to paste it.",
     "keySwapError": "Could not swap the keys",
     "keyCopyError": "Could not copy the key assignment",
     "noKeyboard": "No keyboard connected.",

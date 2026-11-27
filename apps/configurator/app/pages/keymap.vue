@@ -18,6 +18,7 @@ import { Field, FieldGroup, FieldLabel } from '~/components/ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '~/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs'
 import type { WorkbenchCommand } from '~/composables/useCommands'
+import { nextLayoutKey } from '~/lib/keyboards'
 import { decodeKeycode } from '~/lib/keycodes'
 import type { AddLayerPlan } from '~/lib/layerOps'
 import { textSlotIndex } from '~/lib/legends'
@@ -62,6 +63,8 @@ const layer = ref(0)
 const selected = ref<string | null>(null)
 const copyTarget = ref<number | null>(null)
 const busy = ref(false)
+// Keycode taken with Ctrl/⌘ C from the selected key; Ctrl/⌘ V writes it to the selected key.
+const copiedCode = ref<number>()
 const layerOperation = ref<'checkingNext' | 'adding' | 'checkingAffected' | 'moving' | ''>('')
 const addPreview = shallowRef<AddLayerPlan>()
 const textRevision = ref(0)
@@ -150,8 +153,14 @@ function reportError(message: string, error: unknown) {
   notify.error(t('keymap.errorDetail', { message, reason: error instanceof Error ? error.message : String(error) }))
 }
 
-function pick(code: number) {
-  if (selected.value) return assignKey(selected.value, code, tab.value === 'keys')
+async function pick(code: number) {
+  const id = selected.value
+  if (!id) return
+  const advance = tab.value === 'keys'
+  // After assigning on the Keys tab, move on to the next key so a row can be filled in one go.
+  if (await assignKey(id, code, advance) && advance && selected.value === id && layout.value) {
+    selected.value = nextLayoutKey(layout.value, id) ?? id
+  }
 }
 
 function dropKeycode(id: string, code: number) {
@@ -179,17 +188,21 @@ async function dropBoardKey(from: string, to: string, copy: boolean) {
   }
 }
 
+/** False when nothing could be written (locked, unknown key, or a write error). */
 async function assignKey(id: string, code: number, recent: boolean) {
   const before = codeAt(id, layer.value)
-  if (locked.value || before === undefined || code === before) return
+  if (locked.value || before === undefined) return false
+  if (code === before) return true
 
   busy.value = true
   try {
     await assignWithHistory(layer.value, id, before, code)
     if (recent) rememberPickedKeycode(code)
     if (textSlotIndex(before) !== textSlotIndex(code)) textRevision.value++
+    return true
   } catch (error) {
     reportError(t('keymap.writeError'), error)
+    return false
   } finally {
     busy.value = false
   }
@@ -469,6 +482,21 @@ function onShortcut(event: KeyboardEvent) {
   const target = event.target
   if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
   const key = event.key.toLowerCase()
+  if ((key === 'c' || key === 'v') && !event.shiftKey && tab.value === 'keys' && selected.value && !locked.value) {
+    // Leave copying selected page text alone.
+    if (key === 'c' && window.getSelection()?.toString()) return
+    event.preventDefault()
+    if (event.repeat) return
+    if (key === 'c') {
+      const code = codeAt(selected.value, layer.value)
+      if (code === undefined) return
+      copiedCode.value = code
+      notify.info(t('keymap.keyCopied'))
+    } else if (copiedCode.value !== undefined) {
+      void pick(copiedCode.value)
+    }
+    return
+  }
   if (key !== 'z' && !(key === 'y' && event.ctrlKey && !event.shiftKey)) return
   event.preventDefault()
   if (!event.repeat) void replay(key === 'y' || event.shiftKey ? 'redo' : 'undo')

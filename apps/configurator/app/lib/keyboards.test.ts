@@ -1,12 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import {
   allowedPointers, buildDefinition, definitionFor, definitionForVariant, encoderSharesPointerSpot, halfOptions, hardwareKey,
-  KEYBOARD_VARIANTS, layoutKeyCenter, MODELS, parseHardwareKey, parseLayout, variantsFor, type Layout,
+  KEYBOARD_VARIANTS, layoutKeyCenter, MODELS, nextLayoutKey, parseHardwareKey, parseLayout, variantsFor, type Layout,
 } from './keyboards'
 
 const thumbKeys = (layout: Layout) => layout.keys.filter(k => k.row === 3 || k.row === 7)
 
 describe('keyboards', () => {
+  it('steps through a staggered split board in reading order', () => {
+    const layout = parseLayout(definitionFor(0x1834)!)
+    const walk = (from: string, steps: number) => {
+      const ids = [from]
+      for (let i = 0; i < steps; i++) ids.push(nextLayoutKey(layout, ids.at(-1)!)!)
+      return ids
+    }
+    // Across the left half, over the gap to the right half, then the start of the next row.
+    expect(walk('0,0', 12)).toEqual(['0,0', '0,1', '0,2', '0,3', '0,4', '0,5', '4,5', '4,4', '4,3', '4,2', '4,1', '4,0', '1,0'])
+    expect(nextLayoutKey(layout, '6,0')).toBe('3,3')
+    expect(nextLayoutKey(layout, '7,3')).toBeUndefined()
+    expect(nextLayoutKey(layout, '9,9')).toBeUndefined()
+  })
+
   it.each([
     {
       model: 'Mini', pid: 0x1834, cols: 6,

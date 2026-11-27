@@ -351,6 +351,26 @@ export function layoutKeyCenter(k: LayoutKey): { x: number; y: number } {
   }
 }
 
+/**
+ * Matrix id (`row,col`) of the key after `id` in reading order on the drawn board: the next key
+ * to the right in the same visual row, else the leftmost key of the row below. Rows tolerate
+ * column stagger; undefined after the last key or for an unknown id.
+ */
+export function nextLayoutKey(layout: Layout, id: string): string | undefined {
+  const keys = layout.keys.map(key => ({ id: `${key.row},${key.col}`, ...layoutKeyCenter(key) }))
+  const current = keys.find(key => key.id === id)
+  if (!current) return undefined
+  const leftmost = (candidates: typeof keys) => candidates.reduce<(typeof keys)[number] | undefined>(
+    (best, key) => !best || key.x < best.x ? key : best, undefined)
+  const sameRow = (key: (typeof keys)[number], y: number) => Math.abs(key.y - y) <= 0.6
+  const right = leftmost(keys.filter(key => key.x > current.x + 0.3 && sameRow(key, current.y)))
+  if (right) return right.id
+  const below = keys.filter(key => key.y > current.y + 0.6)
+  if (!below.length) return undefined
+  const top = Math.min(...below.map(key => key.y))
+  return leftmost(below.filter(key => sameRow(key, top)))?.id
+}
+
 export function parseLayout(def: KeyboardDefinition): Layout {
   const keys: LayoutKey[] = []
   // KLE cursor state; rotation origin resets x/y as KLE does.
