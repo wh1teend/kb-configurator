@@ -26,7 +26,7 @@ const macro = computed(() => decoded.value.kind === 'macro' || lookup(props.code
 const tapDanceData = shallowRef<ArgosTapDance>()
 const macroActions = shallowRef<MacroAction[]>()
 const readProblem = ref('')
-const removeMods = computed(() => decoded.value.kind === 'mods' ? basicKeycode(props.code) : undefined)
+const removeMods = computed(() => ['mods', 'mod-tap', 'layer-tap'].includes(decoded.value.kind) ? basicKeycode(props.code) : undefined)
 const canEditDance = computed(() => tapDance.value !== undefined && tapDance.value < (session.value?.info.argos?.tapDanceCount ?? 0))
 
 function keyName(code: number): string {
@@ -148,7 +148,7 @@ watch([session, status, tapDance, macro], async ([device, connection, danceIndex
         :key="slot" :slot="slot" :disabled="disabled"
       />
       <Button v-if="removeMods !== undefined" type="button" size="sm" variant="secondary" :disabled="disabled" @click="emit('pick', removeMods)">
-        {{ t('keymap.removeMods') }}
+        {{ t(decoded.kind === 'mods' ? 'keymap.removeMods' : 'keymap.removeHold') }}
       </Button>
       <Button type="button" size="sm" variant="secondary" :disabled="disabled || code === 1" @click="emit('pick', 1)">
         {{ t('keymap.makeTransparent') }}

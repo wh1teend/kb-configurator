@@ -125,6 +125,7 @@
     },
     "empty": "Пусто",
     "removeMods": "Убрать модификаторы",
+    "removeHold": "Убрать удержание",
     "makeTransparent": "Сделать прозрачной",
     "deleteKey": "Удалить назначение",
     "editTapDance": "Настроить Tap Dance",

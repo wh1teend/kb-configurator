@@ -19,7 +19,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs'
 import type { WorkbenchCommand } from '~/composables/useCommands'
 import { nextLayoutKey } from '~/lib/keyboards'
-import { decodeKeycode } from '~/lib/keycodes'
+import { decodeKeycode, withTapKey } from '~/lib/keycodes'
 import type { AddLayerPlan } from '~/lib/layerOps'
 import { textSlotIndex } from '~/lib/legends'
 import { TEXT_SLOT_KEYCODE_BASE } from '~/lib/protocol/textSlots'
@@ -166,7 +166,7 @@ async function pick(code: number) {
 function dropKeycode(id: string, code: number) {
   if (locked.value || (tab.value !== 'keys' && tab.value !== 'text') || codeAt(id, layer.value) === undefined) return
   selected.value = id
-  return assignKey(id, code, true)
+  return assignKey(id, withTapKey(codeAt(id, layer.value), code), true)
 }
 
 async function dropBoardKey(from: string, to: string, copy: boolean) {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import en from '../../i18n/locales/en/keycodes.json'
 import ru from '../../i18n/locales/ru/keycodes.json'
-import { decodeKeycode, keycodeDescription, parseKeycode, KeycodeParseError, MOD, withLayerTap, withModTap } from './keycodes'
+import { decodeKeycode, keycodeDescription, parseKeycode, KeycodeParseError, MOD, withLayerTap, withModTap, withTapKey } from './keycodes'
 
 describe('keycodes', () => {
   // Values checked against the QMK macros in quantum_keycodes.h.
@@ -42,6 +42,17 @@ describe('keycodes', () => {
     expect(withLayerTap(3, parseKeycode('S(KC_1)'))).toBe(0x431e)
     expect(withLayerTap(1, parseKeycode('TD(3)'))).toBe(0x4100)
     expect(withModTap(MOD.CTL)).toBe(0x2100)
+  })
+
+  it('keeps the hold of a Mod-Tap or Layer-Tap key when a plain key is picked', () => {
+    const tab = parseKeycode('KC_TAB')
+    expect(withTapKey(parseKeycode('LT(1, KC_A)'), tab)).toBe(parseKeycode('LT(1, KC_TAB)'))
+    expect(withTapKey(parseKeycode('MT(MOD_RSFT, KC_A)'), tab)).toBe(parseKeycode('MT(MOD_RSFT, KC_TAB)'))
+    // Whole-key choices and non-tap keys are replaced as is.
+    expect(withTapKey(parseKeycode('LT(1, KC_A)'), parseKeycode('MO(2)'))).toBe(parseKeycode('MO(2)'))
+    expect(withTapKey(parseKeycode('LT(1, KC_A)'), parseKeycode('KC_TRNS'))).toBe(parseKeycode('KC_TRNS'))
+    expect(withTapKey(parseKeycode('S(KC_A)'), tab)).toBe(tab)
+    expect(withTapKey(undefined, tab)).toBe(tab)
   })
 
   it('rejects malformed input instead of guessing', () => {

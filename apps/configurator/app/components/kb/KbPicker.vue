@@ -17,7 +17,7 @@ import { Skeleton } from '~/components/ui/skeleton'
 import { ToggleGroup, ToggleGroupItem } from '~/components/ui/toggle-group'
 import { TooltipProvider } from '~/components/ui/tooltip'
 import {
-  basicKeycode, decodeKeycode, formatMods, hex, KeycodeParseError, keycodeTable, lookup, MOD, parseKeycode, QK_KB, QK_MACRO, QK_MACRO_MAX, withLayerTap, withModTap,
+  basicKeycode, decodeKeycode, formatMods, hex, KeycodeParseError, keycodeTable, lookup, MOD, parseKeycode, QK_KB, QK_MACRO, QK_MACRO_MAX, withLayerTap, withModTap, withTapKey,
 } from '~/lib/keycodes'
 import { layerOfKeycode } from '~/lib/layerOps'
 import { keyboardLanguages, keyLegend, pickerLabel } from '~/lib/legends'
@@ -246,7 +246,8 @@ function submitCode() {
     return
   }
   advancedIssue.value = issueForCode(code)
-  if (!advancedIssue.value) pick(code)
+  // A typed code is meant whole, so it does not keep the current hold.
+  if (!advancedIssue.value) emitCode(code)
 }
 
 function issueForCode(code: number) {
@@ -261,6 +262,10 @@ function issueForCode(code: number) {
 }
 
 function pick(code: number) {
+  emitCode(withTapKey(props.current, code))
+}
+
+function emitCode(code: number) {
   if (props.disabled || issueForCode(code)) return
   emit('pick', code)
 }

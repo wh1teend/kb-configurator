@@ -125,6 +125,7 @@
     },
     "empty": "Empty",
     "removeMods": "Remove modifiers",
+    "removeHold": "Remove hold action",
     "makeTransparent": "Make transparent",
     "deleteKey": "Delete key",
     "editTapDance": "Edit Tap Dance",

@@ -161,6 +161,13 @@ export function withLayerTap(layer: number, current?: number): number {
   return QK_LAYER_TAP | (layer << 8) | (basicKeycode(current) ?? 0)
 }
 
+/** A plain key picked for a Mod-Tap or Layer-Tap key replaces only its tap key and keeps the hold. */
+export function withTapKey(current: number | undefined, code: number): number {
+  // KC_NO and KC_TRNS (0, 1) stay whole-key choices.
+  if (current === undefined || code < 0x04 || code > 0xff || current < QK_MOD_TAP || current >= QK_LAYER_MOD) return code
+  return (current & 0xff00) | code
+}
+
 export interface DecodedKeycode {
   code: number
   /** QMK source form, accepted back by `parseKeycode`. */
