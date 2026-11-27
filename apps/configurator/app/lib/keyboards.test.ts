@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   allowedPointers, buildDefinition, definitionFor, definitionForVariant, encoderSharesPointerSpot, halfOptions, hardwareKey,
-  KEYBOARD_VARIANTS, layoutKeyCenter, MODELS, nextLayoutKey, parseHardwareKey, parseLayout, variantsFor, type Layout,
+  KEYBOARD_VARIANTS, layoutKeyCenter, layoutReadingOrder, MODELS, nextLayoutKey, parseHardwareKey, parseLayout, variantsFor, type Layout,
 } from './keyboards'
 
 const thumbKeys = (layout: Layout) => layout.keys.filter(k => k.row === 3 || k.row === 7)
@@ -19,6 +19,20 @@ describe('keyboards', () => {
     expect(nextLayoutKey(layout, '6,0')).toBe('3,3')
     expect(nextLayoutKey(layout, '7,3')).toBeUndefined()
     expect(nextLayoutKey(layout, '9,9')).toBeUndefined()
+  })
+
+  it('keeps steeply staggered neighbours in their row', () => {
+    // Dilemma 3x5_2: 0,2 sits 0.67u above 0,1.
+    const layout = parseLayout(definitionForVariant('dilemma-3x5-2'))
+    expect(nextLayoutKey(layout, '0,1')).toBe('0,2')
+    expect(nextLayoutKey(layout, '0,4')).toBe('4,4')
+  })
+
+  it.each(KEYBOARD_VARIANTS.map(({ id }) => id))('orders every key of %s exactly once', id => {
+    const layout = parseLayout(definitionForVariant(id))
+    const order = layoutReadingOrder(layout)
+    expect(new Set(order).size).toBe(layout.keys.length)
+    expect(order).toHaveLength(layout.keys.length)
   })
 
   it.each([

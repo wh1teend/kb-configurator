@@ -352,23 +352,35 @@ export function layoutKeyCenter(k: LayoutKey): { x: number; y: number } {
 }
 
 /**
- * Matrix id (`row,col`) of the key after `id` in reading order on the drawn board: the next key
- * to the right in the same visual row, else the leftmost key of the row below. Rows tolerate
- * column stagger; undefined after the last key or for an unknown id.
+ * Matrix ids (`row,col`) in reading order on the drawn board. Each matrix row is one half's row
+ * segment; segments whose average height matches form one visual row (left half, then right),
+ * and keys within it run left to right. Grouping whole segments keeps staggered columns in their
+ * row whatever the stagger between neighbours.
  */
+export function layoutReadingOrder(layout: Layout): string[] {
+  const segments = new Map<number, { id: string; x: number; y: number }[]>()
+  for (const key of layout.keys) {
+    const segment = segments.get(key.row) ?? []
+    segment.push({ id: `${key.row},${key.col}`, ...layoutKeyCenter(key) })
+    segments.set(key.row, segment)
+  }
+  const rows: { y: number; keys: { id: string; x: number }[] }[] = []
+  const byHeight = [...segments.values()]
+    .map(keys => ({ keys, y: keys.reduce((sum, key) => sum + key.y, 0) / keys.length }))
+    .sort((a, b) => a.y - b.y)
+  for (const segment of byHeight) {
+    const row = rows.at(-1)
+    if (row && segment.y - row.y < 0.5) row.keys.push(...segment.keys)
+    else rows.push({ y: segment.y, keys: [...segment.keys] })
+  }
+  return rows.flatMap(row => row.keys.sort((a, b) => a.x - b.x).map(key => key.id))
+}
+
+/** The key after `id` in layoutReadingOrder; undefined after the last key or for an unknown id. */
 export function nextLayoutKey(layout: Layout, id: string): string | undefined {
-  const keys = layout.keys.map(key => ({ id: `${key.row},${key.col}`, ...layoutKeyCenter(key) }))
-  const current = keys.find(key => key.id === id)
-  if (!current) return undefined
-  const leftmost = (candidates: typeof keys) => candidates.reduce<(typeof keys)[number] | undefined>(
-    (best, key) => !best || key.x < best.x ? key : best, undefined)
-  const sameRow = (key: (typeof keys)[number], y: number) => Math.abs(key.y - y) <= 0.6
-  const right = leftmost(keys.filter(key => key.x > current.x + 0.3 && sameRow(key, current.y)))
-  if (right) return right.id
-  const below = keys.filter(key => key.y > current.y + 0.6)
-  if (!below.length) return undefined
-  const top = Math.min(...below.map(key => key.y))
-  return leftmost(below.filter(key => sameRow(key, top)))?.id
+  const order = layoutReadingOrder(layout)
+  const index = order.indexOf(id)
+  return index < 0 ? undefined : order[index + 1]
 }
 
 export function parseLayout(def: KeyboardDefinition): Layout {
