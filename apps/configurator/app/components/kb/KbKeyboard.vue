@@ -537,9 +537,11 @@ function onDrop(event: DragEvent) {
 /* On a round knob the bottom strip would hit the curve: center legend and pill as one group. */
 .kb-knob .kb-legends { justify-content: center; gap: calc(var(--unit) * .05); padding-bottom: 0; }
 .kb-knob .kb-legend { flex: none; }
+/* With a hold pill the tap icon would push the pill down to where the circle narrows; the label is enough. */
+.kb-knob .kb-legends:has(.kb-badge) .kb-legend > svg { display: none; }
 .kb-knob .kb-badge {
   align-self: center;
-  max-width: 72%;
+  max-width: 86%;
   border-radius: 999px;
   padding: calc(var(--unit) * .025) calc(var(--unit) * .07);
   font-size: clamp(5px, calc(var(--unit) * .128), 8px);
