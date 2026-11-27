@@ -153,12 +153,12 @@ function reportError(message: string, error: unknown) {
   notify.error(t('keymap.errorDetail', { message, reason: error instanceof Error ? error.message : String(error) }))
 }
 
-async function pick(code: number) {
+async function pick(code: number, picked = code) {
   const id = selected.value
   if (!id) return
   const advance = tab.value === 'keys'
   // After assigning on the Keys tab, move on to the next key so a row can be filled in one go.
-  if (await assignKey(id, code, advance) && advance && selected.value === id && layout.value) {
+  if (await assignKey(id, code, advance ? picked : undefined) && advance && selected.value === id && layout.value) {
     selected.value = nextLayoutKey(layout.value, id) ?? id
   }
 }
@@ -166,7 +166,7 @@ async function pick(code: number) {
 function dropKeycode(id: string, code: number) {
   if (locked.value || (tab.value !== 'keys' && tab.value !== 'text') || codeAt(id, layer.value) === undefined) return
   selected.value = id
-  return assignKey(id, withTapKey(codeAt(id, layer.value), code), true)
+  return assignKey(id, withTapKey(codeAt(id, layer.value), code), code)
 }
 
 async function dropBoardKey(from: string, to: string, copy: boolean) {
@@ -188,8 +188,11 @@ async function dropBoardKey(from: string, to: string, copy: boolean) {
   }
 }
 
-/** False when nothing could be written (locked, unknown key, or a write error). */
-async function assignKey(id: string, code: number, recent: boolean) {
+/**
+ * False when nothing could be written (locked, unknown key, or a write error). `remember` goes to
+ * the picker's recent list: the user's choice, not the code merged with a hold.
+ */
+async function assignKey(id: string, code: number, remember?: number) {
   const before = codeAt(id, layer.value)
   if (locked.value || before === undefined) return false
   if (code === before) return true
@@ -197,7 +200,7 @@ async function assignKey(id: string, code: number, recent: boolean) {
   busy.value = true
   try {
     await assignWithHistory(layer.value, id, before, code)
-    if (recent) rememberPickedKeycode(code)
+    if (remember !== undefined) rememberPickedKeycode(remember)
     if (textSlotIndex(before) !== textSlotIndex(code)) textRevision.value++
     return true
   } catch (error) {

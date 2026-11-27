@@ -31,7 +31,8 @@ const props = defineProps<{
   allowKeycodeDrag?: boolean
   registerCommands?: boolean
 }>()
-const emit = defineEmits<{ pick: [code: number] }>()
+// `picked` is the choice itself; `code` is what to write (a plain key keeps the current hold).
+const emit = defineEmits<{ pick: [code: number, picked: number] }>()
 const { languageId, language } = useKeyboardLanguage()
 const { session, status } = useKeyboard()
 const { t } = useI18n()
@@ -262,12 +263,12 @@ function issueForCode(code: number) {
 }
 
 function pick(code: number) {
-  emitCode(withTapKey(props.current, code))
+  emitCode(withTapKey(props.current, code), code)
 }
 
-function emitCode(code: number) {
+function emitCode(code: number, picked = code) {
   if (props.disabled || issueForCode(code)) return
-  emit('pick', code)
+  emit('pick', code, picked)
 }
 </script>
 
