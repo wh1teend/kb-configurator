@@ -3,7 +3,7 @@ import KbKeyboard from '~/components/kb/KbKeyboard.vue'
 import KbLayerList from '~/components/kb/KbLayerList.vue'
 import { Alert, AlertDescription } from '~/components/ui/alert'
 import { Skeleton } from '~/components/ui/skeleton'
-import { unreachedLayers } from '~/lib/layerOps'
+import { unreferencedLayers } from '~/lib/layerOps'
 
 const props = defineProps<{
   busy?: boolean
@@ -47,7 +47,7 @@ watch([session, layout, layer, status], async ([current, board, index, connectio
   }
 }, { immediate: true })
 
-// After the shown layer, read the rest one at a time so the layer list can mark layers no key reaches.
+// After the shown layer, read the rest one at a time so the layer list can mark layers no key refers to.
 watch([session, layout, status, () => layerNames.value.length, layerData], async ([current, board, connection, count, shown], _, onCleanup) => {
   let active = true
   onCleanup(() => { active = false })
@@ -62,14 +62,14 @@ watch([session, layout, status, () => layerNames.value.length, layerData], async
   }
 })
 
-const unreached = computed(() => {
+const unreferenced = computed(() => {
   const codes: number[][] = []
   for (let index = 0; index < layerNames.value.length; index++) {
     const data = layers.value.get(index)
     if (!data) return undefined
     codes.push([...data.keys.values(), ...[...data.encoders.values()].flatMap(({ ccw, cw }) => [ccw, cw])])
   }
-  return unreachedLayers(codes, autoMouseLayer.value === undefined ? [] : [autoMouseLayer.value])
+  return unreferencedLayers(codes)
 })
 
 watch([tapHold, layout, hasLayerData], async ([state, board, ready], _, onCleanup) => {
@@ -87,7 +87,7 @@ watch([tapHold, layout, hasLayerData], async ([state, board, ready], _, onCleanu
 <template>
   <div v-if="layout && session" class="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-2 sm:p-3">
     <KbLayerList
-      v-model="layer" :names="layerNames" :disabled="lock" :unreached="unreached"
+      v-model="layer" :names="layerNames" :disabled="lock" :unreferenced="unreferenced" :auto-layer="autoMouseLayer"
       manage :name-max="layerMetadata?.nameMax" :stored-names="layerMetadata?.names"
       :local-only="localNames" :can-add="canAdd" :can-delete="canDelete"
       @rename="(index, name) => emit('rename', index, name)" @add="emit('add')" @delete="emit('delete', $event)"

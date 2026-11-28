@@ -18,9 +18,16 @@ const props = defineProps<{
   localOnly?: boolean
   canAdd?: boolean
   canDelete?: boolean
-  /** Layers no key switches to; they render muted with a hollow dot. */
-  unreached?: ReadonlySet<number>
+  /** Layers no key on another layer refers to; they render muted with a hollow dot. */
+  unreferenced?: ReadonlySet<number>
+  /** The firmware's auto-mouse layer: noted separately when no key refers to it. */
+  autoLayer?: number
 }>()
+
+function referenceNote(index: number): 'keymap.layerUnreferenced' | 'keymap.layerAutoMouse' | undefined {
+  if (!props.unreferenced?.has(index)) return undefined
+  return index === props.autoLayer ? 'keymap.layerAutoMouse' : 'keymap.layerUnreferenced'
+}
 const emit = defineEmits<{ rename: [index: number, name: string]; add: []; delete: [index: number] }>()
 const layer = defineModel<number>({ required: true })
 const { t } = useI18n()
@@ -97,20 +104,20 @@ watch(layer, index => { if (index !== editing.value) editing.value = undefined }
             <ContextMenuTrigger as-child :disabled="disabled || !manage">
               <ToggleGroupItem
                 :value="index" :data-layer-index="index"
-                :data-unreached="unreached?.has(index) ? '' : undefined"
-                :title="[name || t('keymap.layerNumber', { index }), unreached?.has(index) ? t('keymap.layerUnreached') : ''].filter(Boolean).join(' — ')"
-                class="h-8 max-w-44 shrink-0 gap-1.5 rounded-full border border-border bg-background px-2.5 aria-pressed:border-(--layer-color) aria-pressed:bg-accent aria-pressed:text-accent-foreground data-unreached:border-dashed data-unreached:text-muted-foreground"
+                :data-unreferenced="referenceNote(index) === 'keymap.layerUnreferenced' ? '' : undefined"
+                :title="[name || t('keymap.layerNumber', { index }), referenceNote(index) && t(referenceNote(index)!)].filter(Boolean).join(' — ')"
+                class="h-8 max-w-44 shrink-0 gap-1.5 rounded-full border border-border bg-background px-2.5 aria-pressed:border-(--layer-color) aria-pressed:bg-accent aria-pressed:text-accent-foreground data-unreferenced:border-dashed data-unreferenced:text-muted-foreground"
                 :style="{ '--layer-color': `var(--layer-${index % 8})` }"
                 @dblclick="startRename(index)"
               >
                 <span
                   class="size-2 shrink-0 rounded-full"
-                  :class="unreached?.has(index) ? 'border border-(--layer-color)' : 'bg-(--layer-color)'" aria-hidden="true"
+                  :class="referenceNote(index) === 'keymap.layerUnreferenced' ? 'border border-(--layer-color)' : 'bg-(--layer-color)'" aria-hidden="true"
                 />
                 <span class="font-mono text-xs">{{ index }}</span>
                 <!-- Unnamed layers already show their number; skip the "Layer N" fallback text. -->
                 <span v-if="name && name !== t('keymap.layerNumber', { index })" class="truncate">{{ name }}</span>
-                <span v-if="unreached?.has(index)" class="sr-only">{{ t('keymap.layerUnreached') }}</span>
+                <span v-if="referenceNote(index)" class="sr-only">{{ t(referenceNote(index)!) }}</span>
               </ToggleGroupItem>
             </ContextMenuTrigger>
             <ContextMenuContent v-if="manage">

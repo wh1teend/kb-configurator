@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseKeycode } from './keycodes'
-import { effectiveLayerName, layerOfKeycode, planAddLayer, planDeleteLayer, planKeyDrop, remapLayerKeycode, unreachedLayers } from './layerOps'
+import { effectiveLayerName, layerOfKeycode, planAddLayer, planDeleteLayer, planKeyDrop, remapLayerKeycode, unreferencedLayers } from './layerOps'
 import type { LayerSnapshot } from './layerOps'
 
 const codes = (...values: string[]) => values.map(parseKeycode)
@@ -13,9 +13,9 @@ const defaults = ['Base', 'Lower', 'Raise', 'Pointer']
 const layerFunctions = ['MO', 'TG', 'TO', 'TT', 'OSL', 'DF', 'PDF']
 
 describe('layer management planning', () => {
-  it('marks layers no key on another layer switches to', () => {
+  it('lists layers no key on another layer refers to', () => {
     const codes = (...keys: string[]) => keys.map(parseKeycode)
-    expect(unreachedLayers([
+    expect(unreferencedLayers([
       codes('KC_A', 'MO(1)', 'LT(2, KC_SPC)'),
       codes('KC_TRNS', 'TG(4)'),
       codes('KC_B'),
@@ -23,8 +23,6 @@ describe('layer management planning', () => {
       codes('KC_C'),
       codes('KC_D'),
     ])).toEqual(new Set([3, 5]))
-    // The auto-mouse layer needs no key.
-    expect(unreachedLayers([codes('KC_A'), codes('KC_B')], [1])).toEqual(new Set())
   })
 
   it.each(layerFunctions)('remaps %s without changing below-target references or unrelated keycodes', fn => {
