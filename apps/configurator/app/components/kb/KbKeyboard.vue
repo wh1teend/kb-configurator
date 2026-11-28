@@ -151,37 +151,50 @@ const height = computed(() => Math.max(contentHeight.value, ...pointers.value.ma
 
 const boardElement = useTemplateRef<HTMLDivElement>('board')
 const inspectorElement = useTemplateRef<HTMLDivElement>('inspector')
-const inspectorLeft = ref<number>()
+const inspectorPlace = ref<{ left: number; width: number }>()
 
 watch([boardElement, inspectorElement, () => props.layout, hasEncoders, pointerEditable], ([board, inspector], _, onCleanup) => {
   if (!board || !inspector) return
   const place = () => {
     const boardBounds = board.getBoundingClientRect()
-    const { width, height: cardHeight } = inspector.getBoundingClientRect()
-    if (!cardHeight || cardHeight > boardBounds.height) {
-      inspectorLeft.value = undefined
-      return
-    }
     const gutter = 8
     const middle = boardBounds.width / 2
-    let left = gutter
-    let right = boardBounds.width - gutter
-    // Measure the whole top-aligned strip behind the card, including rotated caps and thumb hardware.
-    for (const element of board.querySelectorAll('.kb-cap, .kb-rotary, .kb-trackball, .kb-slot')) {
+    const parts = [...board.querySelectorAll('.kb-cap, .kb-rotary, .kb-trackball, .kb-slot')].map((element) => {
       const bounds = element.getBoundingClientRect()
-      if (bounds.top - boardBounds.top >= cardHeight + gutter) continue
-      const start = bounds.left - boardBounds.left
-      const end = bounds.right - boardBounds.left
-      if (end <= middle) left = Math.max(left, end + gutter)
-      else if (start >= middle) right = Math.min(right, start - gutter)
-      else {
-        inspectorLeft.value = undefined
+      return { top: bounds.top - boardBounds.top, start: bounds.left - boardBounds.left, end: bounds.right - boardBounds.left }
+    })
+    // Free span around the middle for a top-aligned card of this height, including rotated caps and thumb hardware.
+    const free = (height: number) => {
+      let left = gutter
+      let right = boardBounds.width - gutter
+      for (const { top, start, end } of parts) {
+        if (top >= height + gutter) continue
+        if (end <= middle) left = Math.max(left, end + gutter)
+        else if (start >= middle) right = Math.min(right, start - gutter)
+        else return undefined
+      }
+      return { left, right }
+    }
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+    const fallback = () => {
+      inspector.style.width = ''
+      inspectorPlace.value = undefined
+    }
+    // As wide as the gap between the halves allows: a wider card wraps less and fits above the thumbs.
+    // Narrow to the gap left at the card's height until it fits; a narrower card only grows taller.
+    let span = free(1)
+    for (let attempt = 0; attempt < 4 && span; attempt++) {
+      const width = Math.min(20 * rem, span.right - span.left)
+      if (width < 12 * rem) break
+      inspector.style.width = `${width}px`
+      const height = inspector.getBoundingClientRect().height
+      span = height && height <= boardBounds.height ? free(height) : undefined
+      if (span && span.right - span.left >= width) {
+        inspectorPlace.value = { left: Math.max(span.left, Math.min(middle - width / 2, span.right - width)), width }
         return
       }
     }
-    inspectorLeft.value = right - left >= width
-      ? Math.max(left, Math.min(middle - width / 2, right - width))
-      : undefined
+    fallback()
   }
   const observer = new ResizeObserver(place)
   observer.observe(board)
@@ -364,8 +377,8 @@ function onDrop(event: DragEvent) {
     </div>
     <div
       v-if="$slots.inspector" ref="inspector" class="kb-inspector"
-      :class="{ 'kb-inspector-overlay': inspectorLeft !== undefined }"
-      :style="inspectorLeft === undefined ? undefined : { left: `${inspectorLeft}px` }"
+      :class="{ 'kb-inspector-overlay': inspectorPlace }"
+      :style="inspectorPlace && { left: `${inspectorPlace.left}px`, width: `${inspectorPlace.width}px` }"
     >
       <slot name="inspector" />
     </div>

@@ -116,6 +116,8 @@
     "macroNumber": "Макрос {index}",
     "modTap": "Mod-Tap: {hold} / {tap}",
     "layerTap": "Layer-Tap: {hold} / {tap}",
+    "modTapTitle": "Mod-Tap",
+    "layerTapTitle": "Layer-Tap",
     "oneShot": "Однократно: {hold}",
     "macroText": "«{text}»",
     "macroDelay": "Пауза {ms} мс",

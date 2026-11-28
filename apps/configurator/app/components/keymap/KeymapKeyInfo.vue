@@ -124,10 +124,11 @@ watch([session, status, tapDance, macro], async ([device, connection, danceIndex
 </script>
 
 <template>
-  <Card role="region" size="sm" data-key-inspector :aria-labelledby="heading" class="gap-2">
+  <Card role="region" size="sm" data-key-inspector :aria-labelledby="heading" class="@container gap-2">
     <CardHeader class="px-3">
       <CardTitle :id="heading" role="heading" aria-level="2" class="text-balance wrap-anywhere" aria-live="polite">
-        {{ t('keymap.keyTitle', { name: keyName(code) }) }}
+        <!-- Tap and hold are listed below, so the title names only the kind. -->
+        {{ t('keymap.keyTitle', { name: decoded.kind === 'mod-tap' ? t('keymap.modTapTitle') : decoded.kind === 'layer-tap' ? t('keymap.layerTapTitle') : keyName(code) }) }}
       </CardTitle>
     </CardHeader>
     <CardContent v-if="details.length" class="px-3">
@@ -141,8 +142,11 @@ watch([session, status, tapDance, macro], async ([device, connection, danceIndex
         </div>
       </dl>
     </CardContent>
-    <CardFooter class="grid gap-1 px-3">
-      <slot v-if="textSlot !== undefined" name="text" :slot="textSlot" />
+    <!-- On a wide card (between the halves) two columns keep it short enough to clear the thumb keys. -->
+    <CardFooter class="grid gap-1 px-3 @[14rem]:grid-cols-2 *:[[data-slot=button]]:h-auto *:[[data-slot=button]]:min-h-7 *:[[data-slot=button]]:py-1 *:[[data-slot=button]]:whitespace-normal">
+      <div v-if="textSlot !== undefined" class="@[14rem]:col-span-2">
+        <slot name="text" :slot="textSlot" />
+      </div>
       <KeymapTapHoldEditor
         v-if="decoded.kind === 'mod-tap' || decoded.kind === 'layer-tap'"
         :key="slot" :slot="slot" :disabled="disabled"
@@ -156,7 +160,7 @@ watch([session, status, tapDance, macro], async ([device, connection, danceIndex
       <Button type="button" size="sm" variant="destructive" :disabled="disabled || code === 0" @click="emit('pick', 0)">
         {{ t('keymap.deleteKey') }}
       </Button>
-      <Button v-if="canEditDance" as-child size="sm" variant="link">
+      <Button v-if="canEditDance" as-child size="sm" variant="link" class="@[14rem]:col-span-2">
         <NuxtLink
           :class="cn(disabled && 'pointer-events-none opacity-60')" :aria-disabled="disabled || undefined"
           :to="{ path: '/keymap', query: { tab: 'tapdance', layer, key: slot, dance: tapDance } }"

@@ -116,6 +116,8 @@
     "macroNumber": "Macro {index}",
     "modTap": "Mod-Tap: {hold} / {tap}",
     "layerTap": "Layer-Tap: {hold} / {tap}",
+    "modTapTitle": "Mod-Tap",
+    "layerTapTitle": "Layer-Tap",
     "oneShot": "One-shot: {hold}",
     "macroText": "“{text}”",
     "macroDelay": "{ms} ms delay",
