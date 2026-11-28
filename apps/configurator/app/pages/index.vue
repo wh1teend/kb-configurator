@@ -12,6 +12,8 @@ import { Separator } from '~/components/ui/separator'
 import { Spinner } from '~/components/ui/spinner'
 import { MODELS, type HardwareConfig, type ModelId } from '~/lib/keyboards'
 
+definePageMeta({ layout: 'connect' })
+
 const { t } = useI18n()
 const { status, error, needsCustomDefinition, webHidAvailable, connect, reconnect, connectDemo } = useKeyboard()
 const route = useRoute()

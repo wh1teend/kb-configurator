@@ -32,6 +32,8 @@ export default defineNuxtConfig({
   app: {
     head: { htmlAttrs: { class: 'dark' } },
     pageTransition: { name: 'page', mode: 'out-in' },
+    // Connect screen ⇄ workbench: shell and content leave and enter together.
+    layoutTransition: { name: 'page', mode: 'out-in' },
   },
   typescript: {
     tsConfig: { compilerOptions: { types: ['w3c-web-hid'] } },

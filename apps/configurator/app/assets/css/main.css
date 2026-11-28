@@ -132,14 +132,11 @@
     transition: translate 150ms ease-out, transform 150ms ease-out, width 150ms ease-out;
   }
 
-  /* Pages: a quick fade out, then the next page settles in. */
-  .page-leave-active { transition: opacity 70ms ease-in; }
-  .page-enter-active { transition: opacity 150ms ease-out, translate 150ms ease-out; }
-  .page-leave-to { opacity: 0; }
-  .page-enter-from { opacity: 0; translate: 0 4px; }
-
-  .shell-enter-active { transition: opacity 150ms ease-out; }
-  .shell-enter-from { opacity: 0; }
+  /* Pages and layouts: a quick fade out, then the next one settles in. Keyframes start on insertion,
+     so a busy first frame never leaves the new screen parked at opacity 0. */
+  .page-leave-active { animation: page-leave 70ms ease-in both; }
+  .page-enter-active { animation: page-enter 150ms ease-out; }
+  .shell-enter-active { animation: page-enter 150ms ease-out; }
 }
 
 @keyframes workbench-legend-enter {
@@ -150,4 +147,12 @@
 @keyframes workbench-key-flash {
   from { opacity: 0.55; }
   to { opacity: 1; }
+}
+
+@keyframes page-leave {
+  to { opacity: 0; }
+}
+
+@keyframes page-enter {
+  from { opacity: 0; translate: 0 4px; }
 }
