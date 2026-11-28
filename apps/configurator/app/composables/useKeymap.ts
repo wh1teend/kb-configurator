@@ -97,6 +97,10 @@ export function useKeymap() {
     return data ? Array.from({ length: data.visibleCount }, (_, index) =>
       data.names[index] || defaultNames.value[index] || t('keymap.layerNumber', { index })) : []
   })
+  const autoMouseLayer = computed(() => {
+    const s = session.value
+    return s?.pointer && s.info.profile ? AUTO_MOUSE_LAYERS[s.info.productId] : undefined
+  })
 
   function loadLayerMeta(s: KeyboardSession) {
     const cache = layerMetadataCache(s)
@@ -542,6 +546,8 @@ export function useKeymap() {
   return {
     layerNames,
     layerMetadata: metadata,
+    /** Layer the firmware turns on while the pointer moves, when it has one. */
+    autoMouseLayer,
     renameLayer,
     prepareAddLayer,
     prepareDeleteLayer,

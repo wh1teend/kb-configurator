@@ -46,6 +46,7 @@
     "layerMetaRequired": "Requires firmware with the layer_meta module",
     "baseLayerProtected": "Layer 0 cannot be deleted",
     "renameSelectedLayer": "Rename selected layer",
+    "layerUnreached": "no key switches to this layer",
     "deleteSelectedLayer": "Delete selected layer",
     "renameLayerTitle": "Rename layer {index}",
     "renameLayerDescription": "Leave the name empty to use the default.",

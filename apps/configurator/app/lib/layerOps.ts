@@ -83,6 +83,22 @@ export function layerOfKeycode(code: number): number | undefined {
   }
 }
 
+/**
+ * Layers no key or encoder on another layer switches to, given each visible layer's codes.
+ * Layer 0 (the default) and `alsoReached` (e.g. the auto-mouse layer) always count as reached.
+ */
+export function unreachedLayers(codesByLayer: readonly (readonly number[])[], alsoReached: readonly number[] = []): Set<number> {
+  const reached = new Set([0, ...alsoReached])
+  codesByLayer.forEach((codes, index) => {
+    for (const code of codes) {
+      const target = layerOfKeycode(code)
+      // A key that only leaves a layer (TG(3) on layer 3) does not make it reachable.
+      if (target !== undefined && target !== index) reached.add(target)
+    }
+  })
+  return new Set([...codesByLayer.keys()].filter(index => !reached.has(index)))
+}
+
 export function remapLayerKeycode(code: number, deleted: number): number {
   const layer = layerOfKeycode(code)
   if (layer === undefined || layer < deleted) return code

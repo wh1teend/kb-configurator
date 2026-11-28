@@ -18,6 +18,8 @@ const props = defineProps<{
   localOnly?: boolean
   canAdd?: boolean
   canDelete?: boolean
+  /** Layers no key switches to; they render muted with a hollow dot. */
+  unreached?: ReadonlySet<number>
 }>()
 const emit = defineEmits<{ rename: [index: number, name: string]; add: []; delete: [index: number] }>()
 const layer = defineModel<number>({ required: true })
@@ -94,15 +96,21 @@ watch(layer, index => { if (index !== editing.value) editing.value = undefined }
           <ContextMenu v-for="(name, index) in names" :key="index">
             <ContextMenuTrigger as-child :disabled="disabled || !manage">
               <ToggleGroupItem
-                :value="index" :data-layer-index="index" :title="name || t('keymap.layerNumber', { index })"
-                class="h-8 max-w-44 shrink-0 gap-1.5 rounded-full border border-border bg-background px-2.5 aria-pressed:border-(--layer-color) aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                :value="index" :data-layer-index="index"
+                :data-unreached="unreached?.has(index) ? '' : undefined"
+                :title="[name || t('keymap.layerNumber', { index }), unreached?.has(index) ? t('keymap.layerUnreached') : ''].filter(Boolean).join(' — ')"
+                class="h-8 max-w-44 shrink-0 gap-1.5 rounded-full border border-border bg-background px-2.5 aria-pressed:border-(--layer-color) aria-pressed:bg-accent aria-pressed:text-accent-foreground data-unreached:border-dashed data-unreached:text-muted-foreground"
                 :style="{ '--layer-color': `var(--layer-${index % 8})` }"
                 @dblclick="startRename(index)"
               >
-                <span class="size-2 shrink-0 rounded-full bg-(--layer-color)" aria-hidden="true" />
+                <span
+                  class="size-2 shrink-0 rounded-full"
+                  :class="unreached?.has(index) ? 'border border-(--layer-color)' : 'bg-(--layer-color)'" aria-hidden="true"
+                />
                 <span class="font-mono text-xs">{{ index }}</span>
                 <!-- Unnamed layers already show their number; skip the "Layer N" fallback text. -->
                 <span v-if="name && name !== t('keymap.layerNumber', { index })" class="truncate">{{ name }}</span>
+                <span v-if="unreached?.has(index)" class="sr-only">{{ t('keymap.layerUnreached') }}</span>
               </ToggleGroupItem>
             </ContextMenuTrigger>
             <ContextMenuContent v-if="manage">
