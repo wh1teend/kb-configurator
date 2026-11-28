@@ -22,6 +22,7 @@ import { nextLayoutKey } from '~/lib/keyboards'
 import { decodeKeycode, withTapKey } from '~/lib/keycodes'
 import type { AddLayerPlan } from '~/lib/layerOps'
 import { textSlotIndex } from '~/lib/legends'
+import { createOwnedQueue } from '~/lib/ownedQueue'
 import { TEXT_SLOT_KEYCODE_BASE } from '~/lib/protocol/textSlots'
 import { allocateTextSlot, readTextSlotUsage, TextSlotsFull, writeTextSlotWithReclaim, type TextSlotUsage } from '~/lib/textSlotAllocation'
 
@@ -64,8 +65,9 @@ const selected = ref<string | null>(null)
 const copyTarget = ref<number | null>(null)
 const busy = ref(false)
 // Single-key writes run one after another without locking the board, so fast picks are not dropped.
+// Each belongs to the session it was picked on: after a reconnect, writes still queued are dropped.
 const keyWrites = ref(0)
-let keyWriteChain: Promise<unknown> = Promise.resolve()
+const queueKeyWrite = createOwnedQueue(() => session.value)
 // Keycode taken with Ctrl/⌘ C from the selected key; Ctrl/⌘ V writes it to the selected key.
 const copiedCode = ref<number>()
 const layerOperation = ref<'checkingNext' | 'adding' | 'checkingAffected' | 'moving' | ''>('')
@@ -161,11 +163,13 @@ function reportError(message: string, error: unknown) {
 async function pick(code: number, picked = code) {
   const id = selected.value
   if (!id) return
+  const owner = session.value
   const advance = tab.value === 'keys'
   // Move on to the next key before the write lands, so a row can be filled as fast as you click.
   const next = advance && layout.value ? nextLayoutKey(layout.value, id) : undefined
   if (next) selected.value = next
-  if (!await assignKey(id, code, advance ? picked : undefined) && next && selected.value === next) selected.value = id
+  const written = await assignKey(id, code, advance ? picked : undefined)
+  if (!written && next && selected.value === next && session.value === owner) selected.value = id
 }
 
 function dropKeycode(id: string, code: number) {
@@ -201,24 +205,22 @@ async function assignKey(id: string, code: number, remember?: number) {
   const index = layer.value
   if (keyLocked.value || codeAt(id, index) === undefined) return false
   keyWrites.value++
-  const write = keyWriteChain.then(async () => {
-    // Read the old code only now, after earlier queued writes, so undo history stays exact.
-    const before = codeAt(id, index)
-    if (before === undefined || status.value !== 'connected') return false
-    if (code === before) return true
-    try {
-      await assignWithHistory(index, id, before, code)
-      if (remember !== undefined) rememberPickedKeycode(remember)
-      if (textSlotIndex(before) !== textSlotIndex(code)) textRevision.value++
-      return true
-    } catch (error) {
-      reportError(t('keymap.writeError'), error)
-      return false
-    }
-  })
-  keyWriteChain = write
   try {
-    return await write
+    return await queueKeyWrite(async () => {
+      // Read the old code only now, after earlier queued writes, so undo history stays exact.
+      const before = codeAt(id, index)
+      if (before === undefined || status.value !== 'connected') return false
+      if (code === before) return true
+      try {
+        await assignWithHistory(index, id, before, code)
+        if (remember !== undefined) rememberPickedKeycode(remember)
+        if (textSlotIndex(before) !== textSlotIndex(code)) textRevision.value++
+        return true
+      } catch (error) {
+        reportError(t('keymap.writeError'), error)
+        return false
+      }
+    })
   } finally {
     keyWrites.value--
   }
