@@ -8,14 +8,14 @@ import { Button } from '~/components/ui/button'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '~/components/ui/sidebar'
 
 const { t } = useI18n()
-const { session, status, recover, handednessKnown } = useKeyboard()
+const { session, status, recover, handednessKnown, probing } = useKeyboard()
 const route = useRoute()
 const router = useRouter()
 const recovering = ref(false)
 const publicRoutes = new Set(['/', '/design', '/apps', '/firmware'])
 // Static hosts and cached 301s can add a trailing slash (`/firmware/`).
 const onPublicPage = computed(() => publicRoutes.has(route.path.replace(/(.)\/$/, '$1')))
-const showShell = computed(() => !!session.value || recovering.value)
+const showShell = computed(() => (!!session.value || recovering.value) && !probing.value)
 const warningDismissedFor = shallowRef<NonNullable<typeof session.value>['transport']>()
 
 function returnToConnect() {

@@ -13,7 +13,7 @@ import { getGrantedKeyboards, getGrantedUpdaters, requestBkboot } from '~/lib/hi
 const props = defineProps<{ disabled: boolean }>()
 const busy = defineModel<boolean>('busy', { required: true })
 const { t, n } = useI18n()
-const { session, status, error: connectionError, simulator, webHidAvailable, updaterTarget, attachGranted, connect, disconnect } = useKeyboard()
+const { session, status, error: connectionError, simulator, webHidAvailable, updaterTarget, attachGranted, connect, disconnect, quietly } = useKeyboard()
 // Set when this card's Connect keyboard picked a device that then failed to open.
 const connectError = ref<string>()
 watch(status, (value) => { if (value === 'connected') connectError.value = undefined })
@@ -85,7 +85,7 @@ async function attachCapable() {
 onMounted(async () => {
   if (!session.value && webHidAvailable && !busy.value) {
     busy.value = true
-    try { await attachCapable() } finally { busy.value = false }
+    try { await quietly(attachCapable) } finally { busy.value = false }
   }
 })
 

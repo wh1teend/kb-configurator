@@ -37,6 +37,8 @@ const handedness = computed<Handedness>(() => session.value?.info.argos?.pointin
 const demo = ref(false)
 // The in-memory firmware behind demo mode, for demo-only controls (test page).
 const simulator = shallowRef<SimulatedDevice | null>(null)
+// Set while a page opens keyboards it may close right away; the workbench shell stays hidden meanwhile.
+const probing = ref(false)
 let device: HidDeviceLike | null = null
 
 const pointerKinds: Partial<Record<number, Exclude<PointerKind, 'none'>>> = { 1: 'procyon', 2: 'trackball', 3: 'cirque' }
@@ -232,6 +234,16 @@ export function useKeyboard() {
     error: readonly(error),
     needsCustomDefinition: readonly(needsCustomDefinition),
     demo: readonly(demo),
+    probing: readonly(probing),
+    /** Runs `attempt` with the workbench shell hidden, for keyboards opened only to check what they support. */
+    async quietly<T>(attempt: () => Promise<T>) {
+      probing.value = true
+      try {
+        return await attempt()
+      } finally {
+        probing.value = false
+      }
+    },
     simulator: shallowReadonly(simulator),
     webHidAvailable: import.meta.client && 'hid' in navigator,
 

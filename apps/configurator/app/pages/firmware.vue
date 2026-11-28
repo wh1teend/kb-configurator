@@ -11,7 +11,7 @@ import { MAX_UF2_BYTES, parseUf2, Uf2Error, type Uf2Firmware } from '~/lib/flash
 import manifest from '../../public/uf2/manifest.json'
 
 const { t, n } = useI18n()
-const { session, status, model, modelName, demo, webHidAvailable, connect, disconnect } = useKeyboard()
+const { session, status, model, modelName, demo, webHidAvailable, probing, connect, disconnect } = useKeyboard()
 const appBase = useRuntimeConfig().app.baseURL
 const firmware = shallowRef<{ image: Uf2Firmware; name: string; size: number; modelId?: string }>()
 const progress = shallowRef<FlashProgress>()
@@ -213,7 +213,7 @@ onBeforeRouteLeave(() => !progress.value && !updateBusy.value)
 
 <template>
   <main class="mx-auto flex w-full max-w-3xl flex-col gap-5 pb-6">
-    <div v-if="!session" class="flex items-center justify-between gap-2">
+    <div v-if="!session || probing" class="flex items-center justify-between gap-2">
       <Button variant="ghost" size="sm" as-child class="-ml-2">
         <NuxtLink to="/"><ArrowLeftIcon data-icon="inline-start" aria-hidden="true" />{{ t('firmware.back') }}</NuxtLink>
       </Button>
