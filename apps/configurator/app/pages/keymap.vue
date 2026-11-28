@@ -63,6 +63,9 @@ const layer = ref(0)
 const selected = ref<string | null>(null)
 const copyTarget = ref<number | null>(null)
 const busy = ref(false)
+// Single-key writes run one after another without locking the board, so fast picks are not dropped.
+const keyWrites = ref(0)
+let keyWriteChain: Promise<unknown> = Promise.resolve()
 // Keycode taken with Ctrl/⌘ C from the selected key; Ctrl/⌘ V writes it to the selected key.
 const copiedCode = ref<number>()
 const layerOperation = ref<'checkingNext' | 'adding' | 'checkingAffected' | 'moving' | ''>('')
@@ -78,7 +81,9 @@ let addTrigger: Element | null = null
 
 const data = computed(() => layers.value.get(layer.value))
 const panelBusy = computed(() => combosPanel.value?.busy || macrosPanel.value?.busy || tapDancePanel.value?.busy)
-const locked = computed(() => busy.value || panelBusy.value || status.value !== 'connected')
+// Key picks only wait for whole-page operations; everything else also waits for queued key writes.
+const keyLocked = computed(() => busy.value || !!panelBusy.value || status.value !== 'connected')
+const locked = computed(() => keyLocked.value || keyWrites.value > 0)
 const canAddLayer = computed(() => !!session.value?.layerMeta && !!layerMetadata.value
   && layerMetadata.value.visibleCount < layerMetadata.value.maxLayers)
 const trackball = useTemplateRef<InstanceType<typeof SettingsTrackball>>('trackball')
@@ -108,7 +113,7 @@ const boardDisabledSlots = computed(() => {
   return blocked
 })
 const currentCode = computed(() => current.value === undefined ? '' : decodeKeycode(current.value).text)
-const pickerDisabled = computed(() => locked.value || current.value === undefined)
+const pickerDisabled = computed(() => keyLocked.value || current.value === undefined)
 const editTarget = computed(() => `${layer.value}:${selected.value ?? ''}`)
 const copyTargets = computed(() => layerNames.value.flatMap((name, index) => index === layer.value ? [] : [{ name, index }]))
 
@@ -142,7 +147,7 @@ function selectTab(value: unknown) {
 }
 
 function selectKey(id: string) {
-  if (locked.value) return
+  if (keyLocked.value) return
   if (tab.value === 'tapdance') void tapDancePanel.value?.selectKey(id)
   else if (tab.value === 'combos') {
     if (data.value?.keys.has(id)) combosPanel.value?.toggleTrigger(id)
@@ -157,14 +162,14 @@ async function pick(code: number, picked = code) {
   const id = selected.value
   if (!id) return
   const advance = tab.value === 'keys'
-  // After assigning on the Keys tab, move on to the next key so a row can be filled in one go.
-  if (await assignKey(id, code, advance ? picked : undefined) && advance && selected.value === id && layout.value) {
-    selected.value = nextLayoutKey(layout.value, id) ?? id
-  }
+  // Move on to the next key before the write lands, so a row can be filled as fast as you click.
+  const next = advance && layout.value ? nextLayoutKey(layout.value, id) : undefined
+  if (next) selected.value = next
+  if (!await assignKey(id, code, advance ? picked : undefined) && next && selected.value === next) selected.value = id
 }
 
 function dropKeycode(id: string, code: number) {
-  if (locked.value || (tab.value !== 'keys' && tab.value !== 'text') || codeAt(id, layer.value) === undefined) return
+  if (keyLocked.value || (tab.value !== 'keys' && tab.value !== 'text') || codeAt(id, layer.value) === undefined) return
   selected.value = id
   return assignKey(id, withTapKey(codeAt(id, layer.value), code), code)
 }
@@ -193,21 +198,29 @@ async function dropBoardKey(from: string, to: string, copy: boolean) {
  * the picker's recent list: the user's choice, not the code merged with a hold.
  */
 async function assignKey(id: string, code: number, remember?: number) {
-  const before = codeAt(id, layer.value)
-  if (locked.value || before === undefined) return false
-  if (code === before) return true
-
-  busy.value = true
+  const index = layer.value
+  if (keyLocked.value || codeAt(id, index) === undefined) return false
+  keyWrites.value++
+  const write = keyWriteChain.then(async () => {
+    // Read the old code only now, after earlier queued writes, so undo history stays exact.
+    const before = codeAt(id, index)
+    if (before === undefined || status.value !== 'connected') return false
+    if (code === before) return true
+    try {
+      await assignWithHistory(index, id, before, code)
+      if (remember !== undefined) rememberPickedKeycode(remember)
+      if (textSlotIndex(before) !== textSlotIndex(code)) textRevision.value++
+      return true
+    } catch (error) {
+      reportError(t('keymap.writeError'), error)
+      return false
+    }
+  })
+  keyWriteChain = write
   try {
-    await assignWithHistory(layer.value, id, before, code)
-    if (remember !== undefined) rememberPickedKeycode(remember)
-    if (textSlotIndex(before) !== textSlotIndex(code)) textRevision.value++
-    return true
-  } catch (error) {
-    reportError(t('keymap.writeError'), error)
-    return false
+    return await write
   } finally {
-    busy.value = false
+    keyWrites.value--
   }
 }
 
@@ -468,12 +481,12 @@ async function replay(direction: 'undo' | 'redo') {
 }
 
 function deselect() {
-  if (!locked.value && tab.value !== 'combos' && tab.value !== 'tapdance') selected.value = null
+  if (!keyLocked.value && tab.value !== 'combos' && tab.value !== 'tapdance') selected.value = null
 }
 
 function onShortcut(event: KeyboardEvent) {
   if (event.defaultPrevented || event.isComposing) return
-  if (event.key === 'Escape' && tab.value === 'keys' && selected.value && !locked.value
+  if (event.key === 'Escape' && tab.value === 'keys' && selected.value && !keyLocked.value
     && !document.querySelector('[data-state="open"][role="dialog"], [data-state="open"][role="alertdialog"], [data-slot="select-content"][data-state="open"], :popover-open')) {
     if (document.activeElement?.closest('[data-key-inspector]')) {
       document.querySelector<HTMLElement>(`[data-key-id="${CSS.escape(selected.value)}"]`)?.focus({ preventScroll: true })
@@ -485,7 +498,7 @@ function onShortcut(event: KeyboardEvent) {
   const target = event.target
   if (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select'))) return
   const key = event.key.toLowerCase()
-  if ((key === 'c' || key === 'v') && !event.shiftKey && tab.value === 'keys' && selected.value && !locked.value) {
+  if ((key === 'c' || key === 'v') && !event.shiftKey && tab.value === 'keys' && selected.value && !keyLocked.value) {
     // Leave copying selected page text alone.
     if (key === 'c' && window.getSelection()?.toString()) return
     event.preventDefault()
@@ -526,7 +539,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
   <section v-if="session && layout" class="flex min-w-0 flex-col gap-3" :aria-label="t('keymap.title')">
     <h1 class="text-xl font-semibold">{{ t('keymap.title') }}</h1>
     <KeymapBoard
-      v-model="layer" :selected="boardSelection" :busy="locked" :pointer-dpi="trackball?.normalDpi"
+      v-model="layer" :selected="boardSelection" :busy="keyLocked" :pointer-dpi="trackball?.normalDpi"
       :pointer-editor="tab === 'keys'" :accept-keycode-drop="(tab === 'keys' || tab === 'text') && !!data"
       :highlights="tab === 'combos' ? combosPanel?.triggerHighlights : undefined" :disabled-slots="boardDisabledSlots"
       @select="selectKey" @assign="dropKeycode" @rearrange="dropBoardKey"
@@ -614,7 +627,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
           :blocked="locked"
         />
         <KbPicker
-          v-if="tab === 'keys' && !pointerSelected" register-commands :allow-keycode-drag="!locked && !!data"
+          v-if="tab === 'keys' && !pointerSelected" register-commands :allow-keycode-drag="!keyLocked && !!data"
           :layer-count="layerNames.length" :layer-names="layerNames" :current="current"
           :disabled="pickerDisabled" @pick="pick"
         >
