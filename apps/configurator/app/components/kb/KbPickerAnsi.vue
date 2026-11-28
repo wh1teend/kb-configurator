@@ -58,7 +58,8 @@ const pad = computed(() => padCells.map(([code, column, row, columns, rowSpan]) 
                   @dragstart="startKeycodeDrag($event, key.code, !!allowDrag)"
                 >
                   <span class="ansi-label">
-                    {{ key.face.label }}<span v-if="key.face.shift" class="ansi-shift" aria-hidden="true">{{ key.face.shift }}</span>
+                    <span v-if="key.face.shift" class="ansi-shift" aria-hidden="true">{{ key.face.shift }}</span>
+                    <span>{{ key.face.label }}</span>
                   </span>
                 </Button>
               </TooltipTrigger>
@@ -122,13 +123,11 @@ const pad = computed(() => padCells.map(([code, column, row, columns, rowSpan]) 
   background-color: var(--keycap-pressed);
   box-shadow: inset 0 1px var(--keycap-edge);
 }
-/* Shifted symbol raised just right of the base glyph; out of flow so the base stays centered. */
-.ansi-label { position: relative; }
+/* Shifted symbol stacked above the base one, centered like printed keycaps, so glyph width never moves it. */
+.ansi-label { display: flex; flex-direction: column; align-items: center; gap: 1px; }
 .ansi-shift {
-  position: absolute;
-  left: calc(100% + .2em);
-  bottom: 50%;
-  font-size: .78em;
+  font-size: .8em;
+  line-height: 1;
   color: var(--muted-foreground);
 }
 /* First track mirrors the function row plus its extra spacing, so 7-8-9 lines up with the number row. */

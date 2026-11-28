@@ -304,8 +304,8 @@ function onDrop(event: DragEvent) {
           v-if="key.face" :key="activeLayer" class="kb-legends" aria-hidden="true"
           :class="{ 'workbench-legend-enter': activeLayer !== undefined }"
         >
-          <span v-if="key.face.shift" class="kb-shift">{{ key.face.shift }}</span>
           <span class="kb-legend" :class="{ 'kb-small': key.face.icon || key.face.label.length > 4, 'kb-long': key.face.label.length > 8 }">
+            <span v-if="key.face.shift" class="kb-shift">{{ key.face.shift }}</span>
             <KbLegendIcon v-if="key.face.icon" :name="key.face.icon" />
             <span :class="{ 'kb-layer-label': key.face.layerColor && !key.face.secondary }">{{ key.face.label }}</span>
           </span>
@@ -526,11 +526,11 @@ function onDrop(event: DragEvent) {
 .kb-small { font-size: clamp(7px, calc(var(--unit) * .16), 10px); }
 .kb-layer-label { color: var(--target-layer); }
 .kb-legends:has(> .kb-badge) { padding-bottom: 0; }
+/* Shifted symbol stacked above the base one, centered like printed keycaps, so glyph width never moves it. */
 .kb-shift {
-  position: absolute;
-  top: calc(var(--unit) * .07);
-  right: calc(var(--unit) * .08);
-  font-size: .85em;
+  font-size: .8em;
+  line-height: 1;
+  color: var(--muted-foreground);
 }
 /* Full-width strip flush with the keycap bottom (the cap clips its corners). */
 .kb-badge {
