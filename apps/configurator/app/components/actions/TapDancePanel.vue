@@ -230,6 +230,7 @@ async function remove() {
       message: t('actions.removeWarning', { key: decodeKeycode(onTap).text }),
       confirmLabel: t('actions.remove'),
       danger: true,
+      skipKey: 'tapDance.remove',
     })
     if (!accepted || session.value !== board || status.value !== 'connected') return
 

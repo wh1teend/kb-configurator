@@ -3,6 +3,8 @@
     "notifications": "Notifications",
     "cancel": "Cancel",
     "confirm": "Confirm",
+    "dontAskAgain": "Don't ask again",
+    "askAgain": "Ask for confirmation again before deleting and replacing",
     "dismiss": "Dismiss",
     "close": "Close",
     "language": "Language",

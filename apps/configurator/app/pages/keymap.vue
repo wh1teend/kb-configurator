@@ -415,7 +415,7 @@ async function removeLayer(index: number) {
     layerOperation.value = ''
     if (session.value !== board || !await confirm({
       title: t('keymap.deleteTitle', { index, name: layerNames.value[index] }),
-      message, confirmLabel: t('keymap.deleteLayer'), danger: true,
+      message, confirmLabel: t('keymap.deleteLayer'), danger: true, skipKey: 'keymap.deleteLayer',
     }) || session.value !== board) return
 
     layerOperation.value = 'moving'
@@ -450,6 +450,7 @@ async function copyLayer() {
       message: t('keymap.copyWarning'),
       confirmLabel: t('keymap.copyLayer'),
       danger: true,
+      skipKey: 'keymap.copyLayer',
     })
     if (!accepted || session.value !== board || status.value !== 'connected') return
 

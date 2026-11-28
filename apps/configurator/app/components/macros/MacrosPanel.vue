@@ -182,6 +182,7 @@ async function clearMacro() {
     message: t('macros.clearDescription'),
     confirmLabel: t('macros.clear'),
     danger: true,
+    skipKey: 'macros.clear',
   }) && session.value === keyboard && selected.value === index) {
     slots.value[index] = []
     selectStep()

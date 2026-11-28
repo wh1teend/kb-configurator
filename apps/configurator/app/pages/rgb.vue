@@ -220,6 +220,7 @@ async function editLayer(mode: Mode) {
     }, count),
     confirmLabel: t('rgb.applyToLayer'),
     danger: true,
+    skipKey: `rgb.${mode}`,
   })
   working.value = false
   if (!accepted || !active || argos !== session.value?.argos || targetLayer !== layer.value || toolsDisabled.value) return

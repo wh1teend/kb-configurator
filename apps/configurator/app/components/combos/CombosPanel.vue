@@ -172,6 +172,7 @@ async function deleteCombo() {
     message: t('combos.deleteDescription'),
     confirmLabel: t('combos.delete'),
     danger: true,
+    skipKey: 'combos.delete',
   }) && keyboard === session.value && index === selected.value) {
     await writeCombo({ result: 0, keys: [] }, undefined, true)
   }
