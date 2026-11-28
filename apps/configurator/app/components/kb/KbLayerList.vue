@@ -7,6 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '~/components/ui/field'
 import { Input } from '~/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '~/components/ui/toggle-group'
+import { Tooltip, TooltipContent, TooltipProvider } from '~/components/ui/tooltip'
 import { cn } from '~/lib/utils'
 
 const props = defineProps<{
@@ -28,6 +29,18 @@ function referenceNote(index: number): 'keymap.layerUnreferenced' | 'keymap.laye
   if (!props.unreferenced?.has(index)) return undefined
   return index === props.autoLayer ? 'keymap.layerAutoMouse' : 'keymap.layerUnreferenced'
 }
+
+// Hover hint per pill, opened by hand and anchored to the hovered element: a TooltipTrigger inside the
+// context menu would register with the menu's popper, leaving the tooltip with no anchor.
+const hinted = shallowRef<{ index: number; anchor: Element }>()
+let hintTimer: ReturnType<typeof setTimeout> | undefined
+function hint(index?: number, event?: Event) {
+  clearTimeout(hintTimer)
+  const anchor = event?.currentTarget
+  if (index === undefined || !(anchor instanceof Element)) hinted.value = undefined
+  else hintTimer = setTimeout(() => { hinted.value = { index, anchor } }, 300)
+}
+onBeforeUnmount(() => clearTimeout(hintTimer))
 const emit = defineEmits<{ rename: [index: number, name: string]; add: []; delete: [index: number] }>()
 const layer = defineModel<number>({ required: true })
 const { t } = useI18n()
@@ -96,42 +109,50 @@ watch(layer, index => { if (index !== editing.value) editing.value = undefined }
     <div class="flex min-w-0 items-center gap-1.5">
       <h2 class="sr-only">{{ t('keymap.layers') }}</h2>
       <div ref="list" class="min-w-0 flex-1 overflow-x-auto overscroll-x-contain px-1 py-1.5">
-        <ToggleGroup
-          type="single" :model-value="layer" :disabled="disabled" :aria-label="t('keymap.layers')"
-          :spacing="1" class="mx-auto w-max" @update:model-value="selectLayer"
-        >
-          <ContextMenu v-for="(name, index) in names" :key="index">
-            <ContextMenuTrigger as-child :disabled="disabled || !manage">
-              <ToggleGroupItem
-                :value="index" :data-layer-index="index"
-                :data-unreferenced="referenceNote(index) === 'keymap.layerUnreferenced' ? '' : undefined"
-                :title="[name || t('keymap.layerNumber', { index }), referenceNote(index) && t(referenceNote(index)!)].filter(Boolean).join(' — ')"
-                class="h-8 max-w-44 shrink-0 gap-1.5 rounded-full border border-border bg-background px-2.5 aria-pressed:border-(--layer-color) aria-pressed:bg-accent aria-pressed:text-accent-foreground data-unreferenced:border-dashed data-unreferenced:text-muted-foreground"
-                :style="{ '--layer-color': `var(--layer-${index % 8})` }"
-                @dblclick="startRename(index)"
-              >
-                <span
-                  class="size-2 shrink-0 rounded-full"
-                  :class="referenceNote(index) === 'keymap.layerUnreferenced' ? 'border border-(--layer-color)' : 'bg-(--layer-color)'" aria-hidden="true"
-                />
-                <span class="font-mono text-xs">{{ index }}</span>
-                <!-- Unnamed layers already show their number; skip the "Layer N" fallback text. -->
-                <span v-if="name && name !== t('keymap.layerNumber', { index })" class="truncate">{{ name }}</span>
-                <span v-if="referenceNote(index)" class="sr-only">{{ t(referenceNote(index)!) }}</span>
-              </ToggleGroupItem>
-            </ContextMenuTrigger>
-            <ContextMenuContent v-if="manage">
-              <ContextMenuGroup>
-                <ContextMenuItem :disabled="disabled || nameMax === undefined" @select="startRename(index)">
-                  <PencilIcon aria-hidden="true" />{{ t('keymap.renameLayer') }}
-                </ContextMenuItem>
-                <ContextMenuItem variant="destructive" :disabled="disabled || !canDelete || index === 0" @select="emit('delete', index)">
-                  <Trash2Icon aria-hidden="true" />{{ t('keymap.deleteLayer') }}
-                </ContextMenuItem>
-              </ContextMenuGroup>
-            </ContextMenuContent>
-          </ContextMenu>
-        </ToggleGroup>
+        <TooltipProvider>
+          <ToggleGroup
+            type="single" :model-value="layer" :disabled="disabled" :aria-label="t('keymap.layers')"
+            :spacing="1" class="mx-auto w-max" @update:model-value="selectLayer"
+          >
+            <Tooltip v-for="(name, index) in names" :key="index" :open="hinted?.index === index">
+              <ContextMenu>
+                <ContextMenuTrigger as-child :disabled="disabled || !manage">
+                  <ToggleGroupItem
+                    :value="index" :data-layer-index="index"
+                    :data-unreferenced="referenceNote(index) === 'keymap.layerUnreferenced' ? '' : undefined"
+                    class="h-8 max-w-44 shrink-0 gap-1.5 rounded-full border border-border bg-background px-2.5 aria-pressed:border-(--layer-color) aria-pressed:bg-accent aria-pressed:text-accent-foreground data-unreferenced:border-dashed data-unreferenced:text-muted-foreground"
+                    :style="{ '--layer-color': `var(--layer-${index % 8})` }"
+                    @dblclick="startRename(index)"
+                    @pointerenter="hint(index, $event)" @pointerleave="hint()" @focus="hint(index, $event)" @blur="hint()"
+                  >
+                    <span
+                      class="size-2 shrink-0 rounded-full"
+                      :class="referenceNote(index) === 'keymap.layerUnreferenced' ? 'border border-(--layer-color)' : 'bg-(--layer-color)'" aria-hidden="true"
+                    />
+                    <span class="font-mono text-xs">{{ index }}</span>
+                    <!-- Unnamed layers already show their number; skip the "Layer N" fallback text. -->
+                    <span v-if="name && name !== t('keymap.layerNumber', { index })" class="truncate">{{ name }}</span>
+                    <span v-if="referenceNote(index)" class="sr-only">{{ t(referenceNote(index)!) }}</span>
+                  </ToggleGroupItem>
+                </ContextMenuTrigger>
+                <ContextMenuContent v-if="manage">
+                  <ContextMenuGroup>
+                    <ContextMenuItem :disabled="disabled || nameMax === undefined" @select="startRename(index)">
+                      <PencilIcon aria-hidden="true" />{{ t('keymap.renameLayer') }}
+                    </ContextMenuItem>
+                    <ContextMenuItem variant="destructive" :disabled="disabled || !canDelete || index === 0" @select="emit('delete', index)">
+                      <Trash2Icon aria-hidden="true" />{{ t('keymap.deleteLayer') }}
+                    </ContextMenuItem>
+                  </ContextMenuGroup>
+                </ContextMenuContent>
+              </ContextMenu>
+              <TooltipContent :reference="hinted?.index === index ? hinted.anchor : undefined" class="flex max-w-64 flex-col items-start gap-0.5">
+                <span class="font-medium">{{ name || t('keymap.layerNumber', { index }) }}</span>
+                <span v-if="referenceNote(index)" class="opacity-80">{{ t(referenceNote(index)!) }}</span>
+              </TooltipContent>
+            </Tooltip>
+          </ToggleGroup>
+        </TooltipProvider>
       </div>
       <template v-if="manage">
         <DropdownMenu>
