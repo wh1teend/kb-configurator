@@ -31,6 +31,7 @@ export default defineNuxtConfig({
   },
   app: {
     head: { htmlAttrs: { class: 'dark' } },
+    pageTransition: { name: 'page', mode: 'out-in' },
   },
   typescript: {
     tsConfig: { compilerOptions: { types: ['w3c-web-hid'] } },

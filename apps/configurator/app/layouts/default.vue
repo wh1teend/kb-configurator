@@ -21,6 +21,11 @@ const onConnectPage = computed(() => route.path === '/')
 const publicRoutes = new Set(['/', '/design', '/apps', '/firmware'])
 // Static hosts and cached 301s can add a trailing slash (`/firmware/`).
 const onPublicPage = computed(() => publicRoutes.has(route.path.replace(/(.)\/$/, '$1')))
+// Follows the page on screen, not the route: a new route keeps showing the old page until it resolves,
+// so the sidebar arrives with the page it frames instead of over the connect screen.
+const shownPath = ref(route.path)
+onBeforeUnmount(useNuxtApp().hook('page:finish', () => { shownPath.value = route.path }))
+const showShell = computed(() => (!!session.value || recovering.value) && shownPath.value !== '/')
 const warningDismissedFor = shallowRef<NonNullable<typeof session.value>['transport']>()
 
 function returnToConnect() {
@@ -47,16 +52,18 @@ async function reconnectKeyboard() {
 
 <template>
   <SidebarProvider class="min-h-dvh bg-background text-foreground" :style="{ '--sidebar-width': '15rem', '--sidebar-width-icon': '3rem' }">
-    <AppSidebar v-if="session || recovering" :recovering="recovering" />
+    <Transition name="shell">
+      <AppSidebar v-if="showShell" :recovering="recovering" />
+    </Transition>
 
     <SidebarInset class="min-w-0">
-      <div v-if="session || recovering" class="flex items-center gap-2 border-b px-3 py-2 md:hidden">
+      <div v-if="showShell" class="flex items-center gap-2 border-b px-3 py-2 md:hidden">
         <SidebarTrigger :aria-label="t('shell.toggleNav')" />
         <AppLogo class="size-5 shrink-0" />
         <span class="text-sm font-semibold">BastardKB</span>
         <div class="ml-auto"><AppCommandButton compact /></div>
       </div>
-      <header v-if="!session && !recovering && onConnectPage" class="absolute inset-x-0 top-0 flex items-center justify-end gap-4 p-4">
+      <header v-if="onConnectPage" class="absolute inset-x-0 top-0 flex items-center justify-end gap-4 p-4">
         <div class="flex items-center gap-2">
           <AppCommandButton compact />
           <AppLanguageSwitch />
