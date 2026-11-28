@@ -9,6 +9,7 @@
       "title": "Update",
       "description": "Choose a .bkfw package and select Update. Keep USB and the cable between the halves connected until the other half’s result appears below.",
       "unsupported": "The connected keyboard does not support signed updates. Flash it the regular way via UF2 below.",
+      "latest": "Latest for {model} (v{version})",
       "chooseFile": "Choose .bkfw file",
       "demoFile": "Load demo .bkfw",
       "demoHint": "Demo mode uses a signed sample for the simulated keyboard only. It does not flash a physical device.",

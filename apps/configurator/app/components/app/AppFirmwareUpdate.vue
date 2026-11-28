@@ -13,7 +13,16 @@ import { getGrantedKeyboards, getGrantedUpdaters, requestBkboot } from '~/lib/hi
 const props = defineProps<{ disabled: boolean }>()
 const busy = defineModel<boolean>('busy', { required: true })
 const { t, n } = useI18n()
-const { session, status, error: connectionError, simulator, webHidAvailable, updaterTarget, attachGranted, connect, disconnect, quietly } = useKeyboard()
+const { session, status, model, error: connectionError, simulator, webHidAvailable, updaterTarget, attachGranted, connect, disconnect, quietly } = useKeyboard()
+const appBase = useRuntimeConfig().app.baseURL
+// Signed release builds the deploy bundles from the latest `fw-v*` GitHub release (see .github/workflows).
+type PublishedBuild = { modelId: string; model: string; file: string; version: number; size: number; sha256: string }
+const published = shallowRef<PublishedBuild[]>([])
+const offered = computed(() => {
+  const id = model.value?.id
+  const matching = id ? published.value.filter(build => build.modelId === id) : []
+  return matching.length ? matching : published.value
+})
 // Set when this card's Connect keyboard picked a device that then failed to open.
 const connectError = ref<string>()
 watch(status, (value) => { if (value === 'connected') connectError.value = undefined })
@@ -56,6 +65,18 @@ function chooseDemoFile() {
   if (demo) return loadPackage('DEMO-signed.bkfw', () => demo.makePackage())
 }
 
+function choosePublished(build: PublishedBuild) {
+  return loadPackage(build.file, async () => {
+    const response = await fetch(`${appBase}bkfw/${build.file}`)
+    if (!response.ok) throw new Error(t('firmware.errors.download'))
+    const buffer = await response.arrayBuffer()
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer))
+    const hash = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('')
+    if (buffer.byteLength !== build.size || hash !== build.sha256) throw new Error(t('firmware.errors.checksum'))
+    return buffer
+  })
+}
+
 async function loadPackage(name: string, read: () => Promise<ArrayBuffer>) {
   if (disabled.value) return
   busy.value = true
@@ -83,6 +104,10 @@ async function attachCapable() {
 }
 
 onMounted(async () => {
+  // Absent until a firmware release has been deployed; then this card offers it without a download.
+  fetch(`${appBase}bkfw/manifest.json`).then(response => response.ok ? response.json() : [])
+    .then((builds: unknown) => { if (Array.isArray(builds)) published.value = builds as PublishedBuild[] })
+    .catch(() => {})
   if (!session.value && webHidAvailable && !busy.value) {
     busy.value = true
     try { await quietly(attachCapable) } finally { busy.value = false }
@@ -208,6 +233,12 @@ async function reconnectKeyboard() {
         <template v-else>
           <p v-if="demoUpdater" class="text-sm text-pretty text-muted-foreground">{{ t('firmware.signed.demoHint') }}</p>
           <div class="flex flex-wrap gap-2">
+            <Button
+              v-for="build in offered" :key="build.file" type="button" variant="outline" :disabled="disabled"
+              @click="choosePublished(build)"
+            >
+              {{ t('firmware.signed.latest', { model: build.model, version: n(build.version) }) }}
+            </Button>
             <Button type="button" variant="outline" :disabled="disabled" @click="fileInput?.click()">{{ t('firmware.signed.chooseFile') }}</Button>
             <input ref="signedInput" type="file" hidden accept=".bkfw" @change="chooseFile">
             <Button v-if="demoUpdater" type="button" variant="outline" :disabled="disabled" @click="chooseDemoFile">

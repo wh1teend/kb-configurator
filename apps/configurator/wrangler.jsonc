@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Static assets only: `nuxt generate` output, no Worker script.
+  "name": "bastardkb-configurator",
+  "compatibility_date": "2026-11-28",
+  "assets": {
+    "directory": ".output/public",
+    // ssr: false, so client routes such as /keymap boot from index.html.
+    "not_found_handling": "single-page-application"
+  }
+}

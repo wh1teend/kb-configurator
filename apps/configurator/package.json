@@ -34,6 +34,7 @@
     "@types/w3c-web-hid": "^1.0.7",
     "typescript": "~5.9.3",
     "vitest": "^5.1.1",
-    "vue-tsc": "^3.3.14"
+    "vue-tsc": "^3.3.14",
+    "wrangler": "^4.168.0"
   }
 }

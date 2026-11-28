@@ -1,5 +1,7 @@
 # Nuxt dev/build outputs
 .output
+# Signed release builds, downloaded by the deploy workflow
+public/bkfw
 .data
 .nuxt
 .nitro

@@ -1,0 +1,133 @@
+name: Firmware release
+
+# Push a tag such as fw-v12 to build, sign and publish the Charybdis 3x6 and 3x5 ec11 firmware.
+# The number is the signed version; bkboot refuses anything below the installed rollback floor.
+on:
+  push:
+    tags: ['fw-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: firmware-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-15
+    # Holds BKBOOT_SIGNING_KEY; require a reviewer on it so every signing run is approved by hand.
+    environment: release
+    permissions:
+      contents: write
+    env:
+      # Public half of the owner key the installed bkboot was built with; the run checks the secret against it.
+      BKBOOT_PUBLIC_KEY_HEX: 80243da080dfef5d87a738d2ff6b658bab3e7b67949c2c0a65c3ba4399785a4c
+      BKBOOT_APP_REGION_END: '0x101C0000'
+    steps:
+      - name: Read version from tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#fw-v}
+          [[ "$version" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "::error::Tag $TAG must look like fw-v12"; exit 1; }
+          echo "number=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Locate pinned firmware sources
+        id: pins
+        run: |
+          echo "userspace=$(git rev-parse HEAD:firmware/qmk)" >> "$GITHUB_OUTPUT"
+          echo "qmk=$(git rev-parse HEAD:firmware/qmk_firmware)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: wh1teend/qmk_userspace
+          ref: ${{ steps.pins.outputs.userspace }}
+          path: firmware/qmk
+          submodules: recursive
+          token: ${{ secrets.QMK_USERSPACE_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: bastardkb/bastardkb-qmk
+          ref: ${{ steps.pins.outputs.qmk }}
+          path: firmware/qmk_firmware
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          repository: raspberrypi/pico-sdk
+          ref: '1.5.1'
+          path: pico-sdk
+          submodules: true
+          persist-credentials: false
+      - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
+      - name: Install the pinned ARM toolchain and QMK CLI
+        run: |
+          # The same GCC 8.5 / binutils 2.41 the audit and local builds use.
+          brew tap osx-cross/arm
+          brew install arm-none-eabi-gcc@8 arm-none-eabi-binutils
+          echo "$(brew --prefix arm-none-eabi-gcc@8)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix arm-none-eabi-binutils)/bin" >> "$GITHUB_PATH"
+          pipx install qmk==1.2.0
+          pipx runpip qmk install -r firmware/qmk_firmware/requirements.txt
+      - name: Build and audit
+        env:
+          QMK_BUILD_CHECKOUT: ${{ github.workspace }}/firmware/qmk_firmware
+        run: mise exec -- sh firmware/qmk/build-ec11.sh
+      - name: Check the signing key
+        env:
+          BKBOOT_SIGNING_KEY: ${{ secrets.BKBOOT_SIGNING_KEY }}
+        run: |
+          mise exec -- node -e '
+            const crypto = require("node:crypto")
+            const key = crypto.createPublicKey(crypto.createPrivateKey(process.env.BKBOOT_SIGNING_KEY))
+            const hex = Buffer.from(key.export({ format: "jwk" }).x, "base64url").toString("hex")
+            if (hex !== process.env.BKBOOT_PUBLIC_KEY_HEX) throw new Error("BKBOOT_SIGNING_KEY does not match BKBOOT_PUBLIC_KEY_HEX")
+          '
+      - name: Sign, build bkboot and package
+        env:
+          BKBOOT_SIGNING_KEY: ${{ secrets.BKBOOT_SIGNING_KEY }}
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          manifest='[]'
+          for entry in '3x6:Charybdis Mini (3×6)' '3x5:Charybdis Nano (3×5)'; do
+            size=${entry%%:*} model=${entry#*:}
+            board="bastardkb/charybdis/$size/splinktegrated_rev1:ec11"
+            stem="charybdis-$size-v$VERSION"
+            mise exec -- node firmware/qmk/scripts/sign-firmware.mjs \
+              "firmware/qmk/.build/bastardkb_charybdis_${size}_splinktegrated_rev1_ec11.bin" "dist/$stem.bkfw" "$board" any "$VERSION"
+            mise exec -- cmake -S firmware/bootloader -B "build-bkboot-$size" -DPICO_SDK_PATH="$PWD/pico-sdk" \
+              -DBKBOOT_BOARD_ID="$board" -DBKBOOT_HALF=0 -DBKBOOT_APP_REGION_END="$BKBOOT_APP_REGION_END" \
+              -DBKBOOT_PUBLIC_KEY_HEX="$BKBOOT_PUBLIC_KEY_HEX"
+            mise exec -- cmake --build "build-bkboot-$size" --parallel
+            mise exec -- node firmware/qmk/scripts/combine-firmware.mjs \
+              "build-bkboot-$size/bkboot.uf2" "dist/$stem.bkfw" "dist/$stem-first-install.uf2"
+            manifest=$(jq -c --arg id "charybdis-$size" --arg model "$model" --arg file "$stem.bkfw" \
+              --argjson version "$VERSION" --argjson size "$(stat -f %z "dist/$stem.bkfw")" \
+              --arg sha256 "$(shasum -a 256 "dist/$stem.bkfw" | cut -d' ' -f1)" \
+              '. + [{modelId: $id, model: $model, file: $file, version: $version, size: $size, sha256: $sha256}]' <<< "$manifest")
+          done
+          jq . <<< "$manifest" > dist/bkfw-manifest.json
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.number }}
+        run: |
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --title "Firmware v$VERSION" --notes \
+            "Signed ec11 firmware v$VERSION for Charybdis Mini (3×6) and Nano (3×5).
+
+          - \`.bkfw\`: update from the configurator's Firmware page (keyboards already running bkboot).
+          - \`-first-install.uf2\`: bootloader + firmware for a board still on stock firmware; write it with the Firmware page or \`picotool load -v\`.
+          Update the USB half; the other half follows over the TRRS cable."
+
+  # A release made with GITHUB_TOKEN triggers no workflows, so deploy explicitly.
+  deploy:
+    needs: release
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit

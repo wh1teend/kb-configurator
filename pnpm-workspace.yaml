@@ -5,3 +5,5 @@ packages:
 allowBuilds:
   esbuild: true
   vue-demi: false
+  # wrangler's runtime; its install script only verifies the platform binary.
+  workerd: true

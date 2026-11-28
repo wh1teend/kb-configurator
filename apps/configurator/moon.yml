@@ -17,3 +17,10 @@ tasks:
   generate:
     command: pnpm generate
     outputs: ['.output']
+  deploy:
+    # Uploads the generated site to Cloudflare Workers; needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID.
+    command: pnpm exec wrangler deploy
+    deps: [generate]
+    options:
+      cache: false
+      runInCI: false
