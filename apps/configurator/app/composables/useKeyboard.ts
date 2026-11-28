@@ -152,6 +152,7 @@ async function attach(dev: HidDeviceLike, custom?: KeyboardDefinition, demoHardw
     definitionSource.value = custom ? 'custom' : 'builtin'
     session.value = s
     status.value = 'connected'
+    if (!demoHardware) rememberDemo()
   } catch (e) {
     status.value = 'error'
     error.value = e instanceof Error ? e.message : String(e)
@@ -179,6 +180,31 @@ if (import.meta.client && 'hid' in navigator) {
   navigator.hid.addEventListener('disconnect', (e) => {
     if (e.device === (device as unknown)) void detach()
   })
+}
+
+// The demo survives a reload of this tab (not its edits: the simulator starts from the example again).
+const demoStorageKey = 'bastardkb.demo'
+type DemoSetup = { hardware: string; argos: boolean }
+
+function rememberDemo(setup?: DemoSetup) {
+  try {
+    if (setup) sessionStorage.setItem(demoStorageKey, JSON.stringify(setup))
+    else sessionStorage.removeItem(demoStorageKey)
+  } catch { /* Without storage a reload returns to the connect page. */ }
+}
+
+async function openDemo(model: ModelId, hardware: HardwareConfig, argos: boolean) {
+  const config = normalizeHardware(model, hardware)
+  await attach(createSimulatedDevice({ model, hardware: config, argos, bkboot: argos }), undefined, config)
+  rememberDemo(status.value === 'connected' ? { hardware: hardwareKey(model, config), argos } : undefined)
+}
+
+if (import.meta.client) {
+  let stored: Partial<DemoSetup> | null = null
+  try { stored = JSON.parse(sessionStorage.getItem(demoStorageKey) ?? 'null') } catch { /* Corrupt entry: start normally. */ }
+  const setup = typeof stored?.hardware === 'string' ? parseHardwareKey(stored.hardware) : undefined
+  if (setup) void openDemo(setup.model, setup.hardware, stored?.argos !== false)
+  else rememberDemo()
 }
 
 export function useKeyboard() {
@@ -263,11 +289,12 @@ export function useKeyboard() {
       if (dev) await attachDevice(dev)
     },
     /** Offline mode against the in-memory firmware simulator. */
-    async connectDemo(model: ModelId, hardware: HardwareConfig, options: { argos?: boolean } = {}) {
-      const config = normalizeHardware(model, hardware)
-      const argos = options.argos ?? true
-      await attachDevice(createSimulatedDevice({ model, hardware: config, argos, bkboot: argos }), config)
+    connectDemo(model: ModelId, hardware: HardwareConfig, options: { argos?: boolean } = {}) {
+      return openDemo(model, hardware, options.argos ?? true)
     },
-    disconnect: detach,
+    async disconnect() {
+      rememberDemo()
+      await detach()
+    },
   }
 }
