@@ -51,6 +51,8 @@ const KEYMAP_LAYER_NAMES: Record<number, readonly string[]> = {
 
 // AUTO_MOUSE_DEFAULT_LAYER is compiled into the ec11 firmware, not configurable over HID.
 const AUTO_MOUSE_LAYERS: Record<number, number> = { 0x1834: 3, 0x1832: 4 }
+// "Auto mouse layer" per session, as last read or written by the pointer settings.
+const autoMouseEnabled = shallowReactive(new WeakMap<KeyboardSession, boolean>())
 
 function localNamesKey(s: KeyboardSession) {
   const { vendorId, productId } = s.info
@@ -99,8 +101,11 @@ export function useKeymap() {
   })
   const autoMouseLayer = computed(() => {
     const s = session.value
-    return s?.pointer && s.info.profile ? AUTO_MOUSE_LAYERS[s.info.productId] : undefined
+    return s?.pointer && s.info.profile && autoMouseEnabled.get(s) ? AUTO_MOUSE_LAYERS[s.info.productId] : undefined
   })
+  function setAutoMouseEnabled(enabled: boolean) {
+    if (session.value) autoMouseEnabled.set(session.value, enabled)
+  }
 
   function loadLayerMeta(s: KeyboardSession) {
     const cache = layerMetadataCache(s)
@@ -546,8 +551,9 @@ export function useKeymap() {
   return {
     layerNames,
     layerMetadata: metadata,
-    /** Layer the firmware turns on while the pointer moves, when it has one. */
+    /** Layer the firmware turns on while the pointer moves; undefined while the auto mouse layer is off or unread. */
     autoMouseLayer,
+    setAutoMouseEnabled,
     renameLayer,
     prepareAddLayer,
     prepareDeleteLayer,

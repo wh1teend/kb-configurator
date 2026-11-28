@@ -14,7 +14,7 @@ import type { PointerClient, PointerCustomKeys, PointerDeviceInfo, PointerModeIn
 
 const props = defineProps<{ blocked?: boolean; modesId?: string }>()
 const { session, status, layout } = useKeyboard()
-const { layerNames } = useKeymap()
+const { layerNames, setAutoMouseEnabled } = useKeymap()
 const { language } = useKeyboardLanguage()
 const { notify } = useNotify()
 const { t } = useI18n()
@@ -44,6 +44,8 @@ watch(() => device.value?.timeout, value => {
   timeoutInput.value = value ?? ''
   timeoutInvalid.value = false
 })
+// The layer list notes the auto mouse layer only while it is on; this covers loads, edits and failed writes.
+watch(() => device.value?.autoMouseLayerEnabled, enabled => { if (enabled !== undefined) setAutoMouseEnabled(enabled) })
 const modeSettings = ref<PointerModeInfo[]>([])
 const modeIndex = ref(0)
 const mode = computed(() => modeSettings.value[modeIndex.value])
