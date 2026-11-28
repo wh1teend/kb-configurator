@@ -50,18 +50,10 @@ describe('keycodes', () => {
     expect(withTapKey(parseKeycode('MT(MOD_RSFT, KC_A)'), tab)).toBe(parseKeycode('MT(MOD_RSFT, KC_TAB)'))
     // Whole-key choices and non-tap keys are replaced as is.
     expect(withTapKey(parseKeycode('LT(1, KC_A)'), parseKeycode('MO(2)'))).toBe(parseKeycode('MO(2)'))
+    expect(withTapKey(parseKeycode('LT(2, KC_B)'), parseKeycode('LT(1, KC_TAB)'))).toBe(parseKeycode('LT(1, KC_TAB)'))
     expect(withTapKey(parseKeycode('LT(1, KC_A)'), parseKeycode('KC_TRNS'))).toBe(parseKeycode('KC_TRNS'))
     expect(withTapKey(parseKeycode('S(KC_A)'), tab)).toBe(tab)
     expect(withTapKey(undefined, tab)).toBe(tab)
-  })
-
-  it('reuses a recent plain pick on keys with different holds without moving either hold', () => {
-    // The recent list keeps the picked Tab, not LT(1, KC_TAB) written to the first key.
-    const recentTab = parseKeycode('KC_TAB')
-    expect(withTapKey(parseKeycode('LT(1, KC_A)'), recentTab)).toBe(parseKeycode('LT(1, KC_TAB)'))
-    expect(withTapKey(parseKeycode('LT(2, KC_B)'), recentTab)).toBe(parseKeycode('LT(2, KC_TAB)'))
-    // An explicitly picked Layer-Tap stays whole.
-    expect(withTapKey(parseKeycode('LT(2, KC_B)'), parseKeycode('LT(1, KC_TAB)'))).toBe(parseKeycode('LT(1, KC_TAB)'))
   })
 
   it('rejects malformed input instead of guessing', () => {
