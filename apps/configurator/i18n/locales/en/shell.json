@@ -56,8 +56,8 @@
     },
     "firmwareWarning": {
       "title": "Argos firmware not detected",
-      "description": "Combos, key actions (Tap Dance), per-key RGB, trackball modes and term settings are unavailable.",
-      "guidance": "Install Argos-enabled firmware to use these features, such as the Charybdis builds in {path}.",
+      "description": "Without it, combos, Tap Dance, per-key RGB, trackball modes and term settings are unavailable.",
+      "update": "Install Argos firmware",
       "dismiss": "Dismiss Argos firmware warning"
     },
     "info": {

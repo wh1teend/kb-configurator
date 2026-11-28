@@ -2,8 +2,8 @@
 import AppCommandButton from '~/components/app/AppCommandButton.vue'
 import AppSidebar from '~/components/app/AppSidebar.vue'
 import AppLogo from '~/components/app/AppLogo.vue'
-import { TriangleAlertIcon, XIcon } from '@lucide/vue'
-import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
+import { ArrowRightIcon, TriangleAlertIcon, XIcon } from '@lucide/vue'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '~/components/ui/alert'
 import { Button } from '~/components/ui/button'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '~/components/ui/sidebar'
 
@@ -65,19 +65,26 @@ async function reconnectKeyboard() {
             </Button>
           </AlertDescription>
         </Alert>
-        <Alert v-if="session && !handednessKnown && warningDismissedFor !== session.transport" role="status">
+        <Alert
+          v-if="session && !handednessKnown && warningDismissedFor !== session.transport" role="status"
+          class="border-amber-500/30 bg-amber-500/5 *:[svg]:text-amber-400"
+        >
           <TriangleAlertIcon aria-hidden="true" />
           <AlertTitle>{{ t('shell.firmwareWarning.title') }}</AlertTitle>
-          <AlertDescription>
-            <p>{{ t('shell.firmwareWarning.description') }}</p>
-            <i18n-t keypath="shell.firmwareWarning.guidance" tag="p" scope="global">
-              <template #path><code>Firmwares/ec11/</code></template>
-            </i18n-t>
-            <Button type="button" variant="outline" size="sm" @click="warningDismissedFor = session.transport">
-              <XIcon data-icon="inline-start" aria-hidden="true" />
-              {{ t('shell.firmwareWarning.dismiss') }}
+          <AlertDescription class="flex flex-wrap items-center gap-x-3 gap-y-2 text-pretty [&_a]:no-underline">
+            <span>{{ t('shell.firmwareWarning.description') }}</span>
+            <Button variant="outline" size="sm" as-child>
+              <NuxtLink to="/firmware">{{ t('shell.firmwareWarning.update') }}<ArrowRightIcon data-icon="inline-end" aria-hidden="true" /></NuxtLink>
             </Button>
           </AlertDescription>
+          <AlertAction>
+            <Button
+              type="button" variant="ghost" size="icon-sm" :aria-label="t('shell.firmwareWarning.dismiss')" :title="t('shell.firmwareWarning.dismiss')"
+              @click="warningDismissedFor = session.transport"
+            >
+              <XIcon aria-hidden="true" />
+            </Button>
+          </AlertAction>
         </Alert>
       </div>
 
