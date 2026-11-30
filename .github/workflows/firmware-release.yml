@@ -35,20 +35,12 @@ jobs:
           echo "number=$version" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
-          persist-credentials: false
-      - name: Locate pinned firmware sources
-        id: pins
-        run: |
-          echo "userspace=$(git rev-parse HEAD:firmware/qmk)" >> "$GITHUB_OUTPUT"
-          echo "qmk=$(git rev-parse HEAD:firmware/qmk_firmware)" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          repository: wh1teend/qmk_userspace
-          ref: ${{ steps.pins.outputs.userspace }}
-          path: firmware/qmk
+          # firmware/qmk and firmware/bootloader at their pinned commits.
           submodules: recursive
-          token: ${{ secrets.QMK_USERSPACE_TOKEN }}
           persist-credentials: false
+      - name: Locate pinned QMK
+        id: pins
+        run: echo "qmk=$(git rev-parse HEAD:firmware/qmk_firmware)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           repository: bastardkb/bastardkb-qmk

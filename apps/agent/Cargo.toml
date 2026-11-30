@@ -3,6 +3,7 @@ name = "bastard-agent"
 version = "0.1.0"
 edition = "2024"
 description = "Type Unicode text sent by QMK Text Slots keyboards"
+license = "GPL-3.0-or-later"
 
 [dependencies]
 anyhow = "=1.0.105"

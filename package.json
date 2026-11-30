@@ -1,6 +1,7 @@
 {
   "name": "bastardkb-monorepo",
   "private": true,
+  "license": "GPL-3.0-or-later",
   "scripts": {
     "generate": "pnpm --filter configurator generate"
   }

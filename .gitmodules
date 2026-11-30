@@ -5,3 +5,6 @@
 	path = firmware/qmk_firmware
 	url = https://github.com/bastardkb/bastardkb-qmk.git
 	update = none
+[submodule "firmware/bootloader"]
+	path = firmware/bootloader
+	url = https://github.com/wh1teend/bkboot.git
