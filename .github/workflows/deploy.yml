@@ -38,6 +38,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         if: steps.cloudflare.outputs.ready == 'true'
         with:
+          # Production is always main: a firmware release calls this from its tag, which may be an older commit.
+          ref: refs/heads/main
           persist-credentials: false
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
         if: steps.cloudflare.outputs.ready == 'true'
