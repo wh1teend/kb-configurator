@@ -207,33 +207,46 @@ async function dropBoardKey(from: string, to: string, copy: boolean) {
 }
 
 /** Writes both rotation directions of a preset on the current layer (two undo steps). */
-async function applyEncoderMode(index: number, ccw: number, cw: number) {
-  if (await assignKey(`enc:${index}:ccw`, ccw)) await assignKey(`enc:${index}:cw`, cw)
+function applyEncoderMode(index: number, ccw: number, cw: number) {
+  return writeKeys([{ id: `enc:${index}:ccw`, code: ccw }, { id: `enc:${index}:cw`, code: cw }])
 }
 
 /**
  * False when nothing could be written (locked, unknown key, or a write error). `remember` goes to
  * the picker's recent list: the user's choice, not the code merged with a hold.
  */
-async function assignKey(id: string, code: number, remember?: number) {
+function assignKey(id: string, code: number, remember?: number) {
+  return writeKeys([{ id, code }], remember)
+}
+
+/**
+ * Queues the writes as one task on the layer and keyboard current at the call, so switching layers
+ * or reconnecting while earlier writes are pending cannot send the rest elsewhere. Stops at the first failure.
+ */
+async function writeKeys(writes: { id: string; code: number }[], remember?: number) {
   const index = layer.value
-  if (keyLocked.value || codeAt(id, index) === undefined) return false
+  const owner = session.value
+  if (keyLocked.value || writes.some(({ id }) => codeAt(id, index) === undefined)) return false
   keyWrites.value++
   try {
     return await queueKeyWrite(async () => {
-      // Read the old code only now, after earlier queued writes, so undo history stays exact.
-      const before = codeAt(id, index)
-      if (before === undefined || status.value !== 'connected') return false
-      if (code === before) return true
-      try {
-        await assignWithHistory(index, id, before, code)
-        if (remember !== undefined) rememberPickedKeycode(remember)
-        if (textSlotIndex(before) !== textSlotIndex(code)) textRevision.value++
-        return true
-      } catch (error) {
-        reportError(t('keymap.writeError'), error)
-        return false
+      for (const { id, code } of writes) {
+        // Re-checked per write: a reconnect can land while the previous one was on the wire.
+        if (session.value !== owner || status.value !== 'connected') return false
+        // Read the old code only now, after earlier queued writes, so undo history stays exact.
+        const before = codeAt(id, index)
+        if (before === undefined) return false
+        if (code === before) continue
+        try {
+          await assignWithHistory(index, id, before, code)
+          if (textSlotIndex(before) !== textSlotIndex(code)) textRevision.value++
+        } catch (error) {
+          reportError(t('keymap.writeError'), error)
+          return false
+        }
       }
+      if (remember !== undefined) rememberPickedKeycode(remember)
+      return true
     })
   } finally {
     keyWrites.value--
