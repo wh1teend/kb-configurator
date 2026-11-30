@@ -37,8 +37,11 @@ interface MetadataCache {
 type StructuralWrite = { apply: () => Promise<unknown>; restore: () => Promise<unknown> }
 const metadataCaches = new WeakMap<KeyboardSession, MetadataCache>()
 const textEncoder = new TextEncoder()
+type KeyEdit = { id: string; before: number; after: number }
 type KeymapEdit = { layer: number } & (
-  | { id: string; before: number; after: number }
+  | KeyEdit
+  // Several keys of one layer written together (an encoder mode), undone as one step.
+  | { id: readonly string[]; before: readonly number[]; after: readonly number[] }
   | { id: null; before: LayerSnapshot; after: LayerSnapshot }
 )
 const histories = new WeakMap<KeyboardSession, EditHistory<KeymapEdit>>()
@@ -276,11 +279,31 @@ export function useKeymap() {
     return setKey(layer, row, col, code)
   }
 
-  async function assignWithHistory(layer: number, id: string, before: number, after: number) {
+  function assignWithHistory(layer: number, id: string, before: number, after: number) {
+    return assignKeysWithHistory(layer, [{ id, before, after }])
+  }
+
+  /**
+   * Writes keys of one layer in order as a single undo step. `proceed` is checked before each write;
+   * whatever was written is recorded even when a later write throws, so undo can restore it.
+   */
+  async function assignKeysWithHistory(layer: number, edits: readonly KeyEdit[], proceed: () => boolean = () => true) {
     const s = ensureSession()
-    const edits = history.value
-    await assign(layer, id, after)
-    if (session.value === s) edits?.record({ layer, id, before, after })
+    const log = history.value
+    const done: KeyEdit[] = []
+    try {
+      for (const edit of edits) {
+        if (session.value !== s || !proceed()) break
+        await assign(layer, edit.id, edit.after)
+        done.push(edit)
+      }
+    } finally {
+      if (session.value === s && done.length) {
+        log?.record(done.length === 1 ? { layer, ...done[0]! }
+          : { layer, id: done.map(edit => edit.id), before: done.map(edit => edit.before), after: done.map(edit => edit.after) })
+      }
+    }
+    return done.length === edits.length
   }
 
   async function replaceLayer(s: KeyboardSession, layer: number, before: LayerSnapshot, after: LayerSnapshot) {
@@ -360,16 +383,23 @@ export function useKeymap() {
     const s = ensureSession()
     const step = await history.value?.replay(direction, async edit => {
       const side = direction === 'undo' ? 'before' : 'after'
-      if (edit.id !== null) {
+      if (typeof edit.id === 'string') {
         await loadLayer(edit.layer)
         if (session.value !== s) throw new Error(t('keymap.keyboardDisconnected'))
-        await assign(edit.layer, edit.id, edit[side])
-      } else {
+        await assign(edit.layer, edit.id, edit[side] as number)
+      } else if (edit.id === null) {
         const current = await readLayer(s, edit.layer)
-        await replaceLayer(s, edit.layer, current, edit[side])
+        await replaceLayer(s, edit.layer, current, edit[side] as LayerSnapshot)
+      } else {
+        await loadLayer(edit.layer)
+        const codes = edit[side] as readonly number[]
+        for (const [index, id] of edit.id.entries()) {
+          if (session.value !== s) throw new Error(t('keymap.keyboardDisconnected'))
+          await assign(edit.layer, id, codes[index]!)
+        }
       }
     })
-    if (step && session.value === s) return { layer: step.layer, id: step.id }
+    if (step && session.value === s) return { layer: step.layer, id: step.id === null || typeof step.id === 'string' ? step.id : step.id[0]! }
   }
 
   function requireLayerMeta() {
@@ -571,6 +601,7 @@ export function useKeymap() {
     pinnedTextSlots,
     clearEditHistory,
     assignWithHistory,
+    assignKeysWithHistory,
     copyWithHistory,
     swapKeys,
     replayEdit,

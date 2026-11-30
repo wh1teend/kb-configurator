@@ -53,7 +53,7 @@ watch([tab, tabViewport], () => {
 
 const { session, layout, status, definition } = useKeyboard()
 const {
-  layers, layerNames, assignWithHistory, copyWithHistory, swapKeys, replayEdit, canUndo, canRedo,
+  layers, layerNames, assignWithHistory, assignKeysWithHistory, copyWithHistory, swapKeys, replayEdit, canUndo, canRedo,
   pinnedTextSlots, clearEditHistory,
   renameLayer, prepareAddLayer, prepareDeleteLayer, addLayer, deleteLayer, layerMetadata, loadLayer,
 } = useKeymap()
@@ -217,7 +217,7 @@ async function dropBoardKey(from: string, to: string, copy: boolean) {
   }
 }
 
-/** Writes both rotation directions of a preset on the current layer (two undo steps). */
+/** Writes both rotation directions of a preset on the current layer, undone as one step. */
 function applyEncoderMode(index: number, ccw: number, cw: number) {
   return writeKeys([{ id: `enc:${index}:ccw`, code: ccw }, { id: `enc:${index}:cw`, code: cw }])
 }
@@ -231,8 +231,8 @@ function assignKey(id: string, code: number, remember?: number) {
 }
 
 /**
- * Queues the writes as one task on the layer and keyboard current at the call, so switching layers
- * or reconnecting while earlier writes are pending cannot send the rest elsewhere. Stops at the first failure.
+ * Queues the writes as one task (and one undo step) on the layer and keyboard current at the call, so
+ * switching layers or reconnecting while earlier writes are pending cannot send the rest elsewhere.
  */
 async function writeKeys(writes: { id: string; code: number }[], remember?: number) {
   const index = layer.value
@@ -241,20 +241,20 @@ async function writeKeys(writes: { id: string; code: number }[], remember?: numb
   keyWrites.value++
   try {
     return await queueKeyWrite(async () => {
-      for (const { id, code } of writes) {
-        // Re-checked per write: a reconnect can land while the previous one was on the wire.
-        if (session.value !== owner || status.value !== 'connected') return false
-        // Read the old code only now, after earlier queued writes, so undo history stays exact.
-        const before = codeAt(id, index)
-        if (before === undefined) return false
-        if (code === before) continue
-        try {
-          await assignWithHistory(index, id, before, code)
-          if (textSlotIndex(before) !== textSlotIndex(code)) textRevision.value++
-        } catch (error) {
-          reportError(t('keymap.writeError'), error)
-          return false
-        }
+      // Read the old codes only now, after earlier queued writes, so undo history stays exact.
+      const edits = writes.map(({ id, code }) => ({ id, before: codeAt(id, index), after: code }))
+      if (edits.some(edit => edit.before === undefined)) return false
+      const changed = edits.filter(edit => edit.before !== edit.after) as { id: string; before: number; after: number }[]
+      // Re-checked before each write: a reconnect can land while the previous one was on the wire.
+      const current = () => session.value === owner && status.value === 'connected'
+      if (!current()) return false
+      try {
+        if (changed.length && !await assignKeysWithHistory(index, changed, current)) return false
+      } catch (error) {
+        reportError(t('keymap.writeError'), error)
+        return false
+      } finally {
+        if (changed.some(edit => textSlotIndex(edit.before) !== textSlotIndex(edit.after))) textRevision.value++
       }
       if (remember !== undefined) rememberPickedKeycode(remember)
       return true
@@ -668,7 +668,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
           :blocked="locked"
         />
         <div v-if="tab === 'keys' && selectedEncoder" class="flex flex-col gap-3" :class="{ 'mb-3': encoderPicker }">
+          <!-- Keyed by layer and encoder: a Custom choice belongs to that pair, not to the next one shown. -->
           <KeymapEncoderPanel
+            :key="`${layer}:${selectedEncoder.index}`"
             :ccw="selectedEncoder.ccw" :cw="selectedEncoder.cw" :direction="selectedEncoder.direction"
             :layer-names="layerNames" :disabled="pickerDisabled"
             @apply="(ccw, cw) => applyEncoderMode(selectedEncoder!.index, ccw, cw)"

@@ -102,7 +102,12 @@ export function keyLegend(
       if (applied) {
         label = applied
         shift = undefined
-      } else badge = modsBadge(mods)
+      } else {
+        badge = modsBadge(mods)
+        // Shortcuts (⌘−, Ctrl+Z) name the key by its Latin legend, as apps resolve them, not the local layout's.
+        if (!specialLegend && basic !== undefined) label = keyboardLanguages[0]?.keys[basic]?.base ?? decoded.label
+        shift = undefined
+      }
       break
     }
     case 'mod-tap': badge = modsBadge((code >> 8) & 0x1f); break

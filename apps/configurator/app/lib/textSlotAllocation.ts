@@ -18,6 +18,7 @@ export type TextSlotUsage = ReadonlyMap<number, readonly TextSlotLocation[]>
 
 type KeymapHistoryEntry =
   | { before: number; after: number }
+  | { before: readonly number[]; after: readonly number[] }
   | { before: LayerSnapshot; after: LayerSnapshot }
 
 export function textSlotsInHistory(steps: Iterable<KeymapHistoryEntry>): ReadonlySet<number> {
@@ -26,8 +27,9 @@ export function textSlotsInHistory(steps: Iterable<KeymapHistoryEntry>): Readonl
     const slot = textSlotIndex(code)
     if (slot !== undefined) slots.add(slot)
   }
-  function recordSide(side: number | LayerSnapshot) {
+  function recordSide(side: number | readonly number[] | LayerSnapshot) {
     if (typeof side === 'number') record(side)
+    else if (!('encoders' in side)) for (const code of side) record(code)
     else {
       for (const code of side.keys) record(code)
       for (const { ccw, cw } of side.encoders.values()) {

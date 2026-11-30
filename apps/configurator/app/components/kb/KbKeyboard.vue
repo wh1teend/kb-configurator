@@ -2,6 +2,7 @@
 import { MousePointer2, RotateCcw, RotateCw } from '@lucide/vue'
 import KbLegendIcon from './KbLegendIcon.vue'
 import { boardKeyDragType, keycodeDragType, readDraggedKeycode, startBoardKeyDrag } from './keycodeDrag'
+import { decodeKeycode } from '~/lib/keycodes'
 import { layerOfKeycode } from '~/lib/layerOps'
 import { keyLegend, textSlotIndex } from '~/lib/legends'
 import { layoutKeyCenter, type Layout } from '~/lib/keyboards'
@@ -119,7 +120,9 @@ const encoders = computed(() => {
           ...direction, id: `enc:${knob.index}:${direction.id}`,
           title: describe(t(`picker.physical.${direction.id}`), face?.title),
           ariaLabel: describe(t(`picker.physical.encoderDirection.${direction.id}`, { index: knob.index + 1 }), face?.title),
-          label: face?.short ?? (face?.label || direction.short),
+          // Slots have no badge strip, so a shortcut keeps its modifier in the label (Gui −, Ctrl Z).
+          label: face?.short ?? (code !== undefined && decodeKeycode(code).kind === 'mods' && face?.badge
+            ? `${face.badge.replace(/^[LR]\./, '')} ${face.label}` : face?.label || direction.short),
           layerColor: face?.layerColor,
         }
       }),

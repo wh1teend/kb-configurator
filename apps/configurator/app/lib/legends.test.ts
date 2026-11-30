@@ -6,6 +6,14 @@ import { decodeKeycode, parseKeycode } from './keycodes'
 import { keyboardLanguages, keyLegend, pickerLabel, textSlotIndex } from './legends'
 
 describe('keyboard languages', () => {
+  it('names shortcuts by the Latin key whatever the local layout', () => {
+    const ru = keyboardLanguages.find(language => language.name === russian.name)
+    expect(keyLegend(parseKeycode('G(KC_MINS)'), ru)).toMatchObject({ label: '-', badge: 'L.Gui', shift: undefined })
+    expect(keyLegend(parseKeycode('C(KC_Z)'), ru)).toMatchObject({ label: 'Z', badge: 'L.Ctrl' })
+    // Shift alone still shows the shifted character of the layout.
+    expect(keyLegend(parseKeycode('S(KC_1)'), ru).badge).toBeUndefined()
+  })
+
   it('generates base, shift and AltGr legends from QMK aliases', () => {
     expect(german.name).toBe('Deutsch (German)')
     expect(german.keys[28]).toEqual({ base: 'Z' })
