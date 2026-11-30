@@ -64,7 +64,7 @@ it('checks board, half, rollback and digest before BEGIN; the updater rejects a 
   try {
     await client.install(firmware)
     send.mockClear()
-    await expect(client.install(wrongBoard)).rejects.toMatchObject({ reason: 'board' })
+    await expect(client.install(wrongBoard)).rejects.toMatchObject({ reason: 'board', device: board })
     await expect(client.install(wrongHalf)).rejects.toMatchObject({ reason: 'half' })
     await expect(client.install(parseBkfw(await updater.makePackage(1)))).rejects.toMatchObject({ reason: 'rollback' })
     await expect(client.install(parseBkfw(corrupt))).rejects.toMatchObject({ reason: 'digest' })

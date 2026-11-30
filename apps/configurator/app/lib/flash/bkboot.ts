@@ -22,7 +22,8 @@ export const MAX_BKFW_BYTES = BKFW_HEADER_BYTES + BKBOOT_MAX_IMAGE
 type Half = typeof BKFW_HALVES[number]
 
 export class BkbootError extends Error {
-  constructor(readonly reason: 'format' | 'size' | 'digest' | 'board' | 'half' | 'rollback' | 'device' | 'protocol' | 'timeout' | 'rejected', readonly status?: number) {
+  /** `device`: for `board`, the board ID the device reported. */
+  constructor(readonly reason: 'format' | 'size' | 'digest' | 'board' | 'half' | 'rollback' | 'device' | 'protocol' | 'timeout' | 'rejected', readonly status?: number, readonly device?: string) {
     super(status === undefined ? reason : `bkboot status ${status}`)
     this.name = 'BkbootError'
   }
@@ -124,7 +125,7 @@ export class BkbootClient {
 
   async install(firmware: BkfwFirmware, onProgress?: (progress: BkbootProgress) => void): Promise<void> {
     const info = await this.info()
-    if (firmware.boardId !== info.boardId) throw new BkbootError('board')
+    if (firmware.boardId !== info.boardId) throw new BkbootError('board', undefined, info.boardId)
     if (firmware.half !== 'any' && firmware.half !== info.half) throw new BkbootError('half')
     if (firmware.version < info.minVersion) throw new BkbootError('rollback')
     if (firmware.imageSize > info.maxImageSize) throw new BkbootError('size')

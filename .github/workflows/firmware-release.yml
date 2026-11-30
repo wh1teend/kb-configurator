@@ -107,10 +107,10 @@ jobs:
             fi
             mise exec -- node firmware/qmk/scripts/combine-firmware.mjs \
               "$bootloader/bkboot.uf2" "dist/$stem.bkfw" "dist/$stem-first-install.uf2"
-            manifest=$(jq -c --arg id "$id" --arg model "$model" --arg file "$stem.bkfw" \
+            manifest=$(jq -c --arg id "$id" --arg model "$model" --arg board "$board" --arg file "$stem.bkfw" \
               --argjson version "$VERSION" --argjson size "$(stat -f %z "dist/$stem.bkfw")" \
               --arg sha256 "$(shasum -a 256 "dist/$stem.bkfw" | cut -d' ' -f1)" \
-              '. + [{modelId: $id, model: $model, file: $file, version: $version, size: $size, sha256: $sha256}]' <<< "$manifest")
+              '. + [{modelId: $id, model: $model, board: $board, file: $file, version: $version, size: $size, sha256: $sha256}]' <<< "$manifest")
           done 3< <(jq -r '.[] | [.keyboard, .keymap, .modelId, .model] | @tsv' firmware/qmk/bkboot-targets.json)
           jq . <<< "$manifest" > dist/bkfw-manifest.json
       - name: Publish the release
@@ -124,9 +124,7 @@ jobs:
 
           - \`.bkfw\`: update from the configurator's Firmware page (keyboards already running bkboot).
           - \`-first-install.uf2\`: bootloader + firmware for a board still on stock firmware; write it with the Firmware page or \`picotool load -v\`.
-          Update the USB half; the other half follows over the TRRS cable.
-
-          Coming from v12 or older: bkboot now checks the board without the keymap, so the bkboot installed by those releases refuses these packages. Install \`-first-install.uf2\` once on each half from the boot ROM (hold BOOT while plugging in) with a verifying flasher: the configurator's Firmware page or \`picotool load -v\`. Do not copy it to \`RPI-RP2\` with Finder or \`cp\`; that has left bkboot without a working app. After that, updates come as \`.bkfw\` again."
+          Update the USB half; the other half follows over the TRRS cable."
 
   # A release made with GITHUB_TOKEN triggers no workflows, so deploy explicitly.
   deploy:

@@ -16,11 +16,16 @@ const { t, n } = useI18n()
 const { session, status, model, error: connectionError, simulator, webHidAvailable, updaterTarget, attachGranted, connect, disconnect, quietly } = useKeyboard()
 const appBase = useRuntimeConfig().app.baseURL
 // Signed release builds the deploy bundles from the latest `fw-v*` GitHub release (see .github/workflows).
-type PublishedBuild = { modelId: string; model: string; file: string; version: number; size: number; sha256: string }
+// `board` is the signed board ID (releases since it was added to the manifest).
+type PublishedBuild = { modelId: string; model: string; file: string; version: number; size: number; sha256: string; board?: string }
 const published = shallowRef<PublishedBuild[]>([])
+// The board a bkboot reported when it refused a package; narrows the list for keyboards the editor does not know (Dilemma).
+const deviceBoard = ref<string>()
 const offered = computed(() => {
   const id = model.value?.id
-  const matching = id ? published.value.filter(build => build.modelId === id) : []
+  const matching = id
+    ? published.value.filter(build => build.modelId === id)
+    : published.value.filter(build => deviceBoard.value && build.board === deviceBoard.value)
   return matching.length ? matching : published.value
 })
 // Set when this card's Connect keyboard picked a device that then failed to open.
@@ -44,6 +49,11 @@ const phaseLabel = computed(() => phase.value
 function describeError(error: unknown) {
   if (error instanceof BkbootError) {
     if (error.reason === 'rejected') return t(`firmware.signed.rejected.${error.status && error.status <= 11 ? error.status : 'unknown'}`)
+    if (error.reason === 'board' && error.device) {
+      // Early bkboot builds put the keymap into the board ID (`…/splinktegrated_rev1:ec11`).
+      const legacy = selected.value && error.device.startsWith(`${selected.value.firmware.boardId}:`)
+      return legacy ? t('firmware.signed.errors.legacyBoard') : t('firmware.signed.errors.otherBoard', { board: error.device })
+    }
     return t(`firmware.signed.errors.${error.reason}`)
   }
   return t('firmware.signed.errors.transfer', { detail: error instanceof Error ? error.message : String(error) })
@@ -175,6 +185,7 @@ async function update(fromUpdater = false) {
     }))
     if (keyboard) reconnected.value = await (attached ? attached.attach(keyboard) : attachGranted(keyboard))
   } catch (error) {
+    if (error instanceof BkbootError && error.reason === 'board' && error.device) deviceBoard.value = error.device
     updateError.value = error
   } finally {
     await client?.close().catch(() => {})

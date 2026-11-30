@@ -44,6 +44,7 @@ async function retry() {
 <template>
   <div v-if="clone" class="flex flex-col gap-2">
     <p class="text-sm font-medium">{{ t('firmware.splitClone.title') }}</p>
+    <p v-if="clone.ownVersion" class="text-sm text-pretty text-muted-foreground tabular-nums">{{ t('firmware.splitClone.installed', { version: n(clone.ownVersion) }) }}</p>
     <p class="text-sm text-pretty text-muted-foreground tabular-nums" aria-live="polite">{{ message }}</p>
     <Progress v-if="clone.result === 'running' && clone.phase === 'send'" :model-value="percent" :aria-label="t('firmware.splitClone.progressLabel')" />
     <Button v-if="clone.result === 'failed'" type="button" variant="outline" class="self-start" :disabled="paused || retrying" @click="retry">
