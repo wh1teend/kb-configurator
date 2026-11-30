@@ -3,6 +3,7 @@
 // Encodings follow bastardkb-qmk/quantum/quantum_keycodes.h and keycodes.h.
 
 import spec from '~/data/keycodes_0.0.8.json'
+import { OS_KEY_KEYCODE_BASE } from '../generated/protocol'
 import { TEXT_SLOT_COUNT, TEXT_SLOT_KEYCODE_BASE } from './protocol/textSlots'
 
 export interface KeycodeEntry {
@@ -75,6 +76,13 @@ BKB_POINTER.forEach(([name, label], i) => {
   const qmk = byCode.get(code)
   byCode.set(code, { code, name, short: name, aliases: qmk ? [qmk.name, ...qmk.aliases] : [], label, group: 'pointer' })
   byName.set(name, QK_KB + i)
+})
+/** OS shortcut keycodes (os_profile/introspection.h): the firmware picks ⌘ or Ctrl from the detected host. */
+const OS_KEYS: ReadonlyArray<[string, string]> = [['OS_ZOOM_OUT', 'Zoom −'], ['OS_ZOOM_IN', 'Zoom +'], ['OS_UNDO', 'Undo'], ['OS_REDO', 'Redo']]
+OS_KEYS.forEach(([name, label], i) => {
+  const code = OS_KEY_KEYCODE_BASE + i
+  byCode.set(code, { code, name, short: name, aliases: [], label, group: 'os' })
+  byName.set(name, code)
 })
 for (let slot = 0; slot < TEXT_SLOT_COUNT; slot++) {
   const code = TEXT_SLOT_KEYCODE_BASE + slot

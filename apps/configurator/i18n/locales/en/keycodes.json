@@ -393,7 +393,11 @@
       "PCUSTOM5": "Mode: Custom 5",
       "PCUSTOM5_TOG": "Mode: Custom 5 Toggle",
       "INVX": "Mode: Invert X",
-      "INVY": "Mode: Invert Y"
+      "INVY": "Mode: Invert Y",
+      "OS_ZOOM_OUT": "Zoom out: ⌘− on macOS and iOS, Ctrl+− elsewhere",
+      "OS_ZOOM_IN": "Zoom in: ⌘= on macOS and iOS, Ctrl+= elsewhere",
+      "OS_UNDO": "Undo: ⌘Z on macOS and iOS, Ctrl+Z elsewhere",
+      "OS_REDO": "Redo: ⇧⌘Z on macOS and iOS, Ctrl+Y on Windows, Ctrl+Shift+Z elsewhere"
     },
     "error": {
       "empty": "Enter a QMK keycode.",

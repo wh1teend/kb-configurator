@@ -46,7 +46,8 @@
       "keyboard": "Keyboard-specific (KB)",
       "user": "User-defined",
       "programmable": "Programmable buttons",
-      "connection": "Connection"
+      "connection": "Connection",
+      "osShortcuts": "Shortcuts for the computer's OS"
     },
     "layerAction": {
       "DF": "Default layer",

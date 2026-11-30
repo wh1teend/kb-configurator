@@ -176,12 +176,14 @@ The optional `wh1teend/os_profile` module uses VIA custom channel `00`. The sess
 
 | Operation | Request bytes | Reply bytes | Header |
 |---|---|---|---:|
-| Info | `08 00 7C` | `08 00 7C 01 detectedOS applied` | 3 |
+| Info | `08 00 7C` | `08 00 7C 01 detectedOS applied osKeys` | 3 |
 | Get profile | `08 00 7D os` | `08 00 7D os enabled swapCtrlGui defaultLayer` | 4 |
 | Set profile | `07 00 7D os enabled swapCtrlGui defaultLayer` | echo | 4 |
 | Reapply detected OS profile | `07 00 7E` | echo | 3 |
 
 OS values are 0 unsure, 1 Linux, 2 Windows, 3 macOS and 4 iOS. `enabled`, `swapCtrlGui` and `applied` are each 0 or 1. `defaultLayer` is a physical layer index or `FF` to keep the underlying default. SET persists the named profile; it does not activate it. Detection or REAPPLY applies the detected profile at runtime (both Ctrl/GUI pairs and optional default layer), so INFO can still show the previous applied status after editing (`qmk_userspace/modules/wh1teend/os_profile/os_profile.c:41–65,67–106,141–177`).
+
+`osKeys` is 1 when the firmware handles the OS shortcut keycodes `7F40`–`7F43` (`OS_ZOOM_OUT`, `OS_ZOOM_IN`, `OS_UNDO`, `OS_REDO`, right after the 256 text slot keycodes) and 0 from older firmware. On press they send ⌘ to a detected macOS or iOS host and Ctrl otherwise; redo is ⇧⌘Z, Ctrl+Y on Windows and Ctrl+Shift+Z elsewhere. They bypass the profile's Ctrl/GUI swap, and the release always matches the press.
 
 Backup v8 saves tap-hold settings/overrides and all five OS profiles when supported. It does not activate a restored OS profile or persist event subscriptions. Tap-hold v1 does not report whether returned globals were explicit or inherited, so backups preserve the values, not that distinction.
 

@@ -39,7 +39,7 @@ it('stores OS settings independently of applying them; echoes a 0xFF keep-layer 
   const { tapHold, osProfile, close } = await openSession(device)
   try {
     expect(tapHold).toBeNull()
-    expect(await osProfile!.info()).toEqual({ version: 1, detectedOs: HostOs.Linux, applied: false })
+    expect(await osProfile!.info()).toEqual({ version: 1, detectedOs: HostOs.Linux, applied: false, osKeys: true })
     const profile = { enabled: true, swapCtrlGui: true, defaultLayer: null }
     const send = vi.spyOn(device, 'sendReport')
     await osProfile!.setProfile(HostOs.Linux, profile)

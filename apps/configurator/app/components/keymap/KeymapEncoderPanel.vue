@@ -11,22 +11,29 @@ const emit = defineEmits<{ apply: [ccw: number, cw: number]; select: [direction:
 const { t } = useI18n()
 const { language } = useKeyboardLanguage()
 const headingId = useId()
+const { session } = useKeyboard()
 
-// The encoder sends plain keys, so shortcut modes use this computer's modifier (⌘ on Apple, Ctrl elsewhere).
+// Firmware with OS keys sends ⌘ or Ctrl for whichever host it is plugged into; older firmware gets this computer's modifier.
+const osKeys = ref(false)
+watch(() => session.value?.osProfile, async (client) => {
+  osKeys.value = false
+  const info = await client?.info().catch(() => undefined)
+  if (client === session.value?.osProfile) osKeys.value = info?.osKeys ?? false
+}, { immediate: true })
 const mod = import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform) ? 'G' : 'C'
 // [mode, counter-clockwise, clockwise]; clockwise scrolls down, as in the stock keymap.
-const modes = ([
+const modes = computed(() => ([
   ['volume', 'KC_VOLD', 'KC_VOLU'],
   ['scroll', 'MS_WHLU', 'MS_WHLD'],
   ['hscroll', 'MS_WHLL', 'MS_WHLR'],
   ['brightness', 'KC_BRID', 'KC_BRIU'],
-  ['zoom', `${mod}(KC_MINS)`, `${mod}(KC_EQL)`],
+  ['zoom', ...osKeys.value ? ['OS_ZOOM_OUT', 'OS_ZOOM_IN'] : [`${mod}(KC_MINS)`, `${mod}(KC_EQL)`]],
   ['tabs', 'C(S(KC_TAB))', 'C(KC_TAB)'],
-  ['history', `${mod}(KC_Z)`, `${mod}(S(KC_Z))`],
+  ['history', ...osKeys.value ? ['OS_UNDO', 'OS_REDO'] : [`${mod}(KC_Z)`, `${mod}(S(KC_Z))`]],
   ['arrowsHorizontal', 'KC_LEFT', 'KC_RGHT'],
   ['arrowsVertical', 'KC_UP', 'KC_DOWN'],
-] as const).map(([id, ccw, cw]) => ({ id, ccw: parseKeycode(ccw), cw: parseKeycode(cw) }))
-const preset = computed(() => modes.find(mode => mode.ccw === props.ccw && mode.cw === props.cw)?.id)
+] as const).map(([id, ccw, cw]) => ({ id, ccw: parseKeycode(ccw), cw: parseKeycode(cw) })))
+const preset = computed(() => modes.value.find(mode => mode.ccw === props.ccw && mode.cw === props.cw)?.id)
 // Choosing Custom keeps it marked even while the keys still match a preset, until a preset is picked.
 const custom = ref(false)
 const active = computed(() => custom.value ? undefined : preset.value)

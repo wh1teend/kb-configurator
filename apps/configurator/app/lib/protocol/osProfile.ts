@@ -11,8 +11,8 @@ export enum HostOs {
   Unsure = HOST_OS_UNSURE, Linux = HOST_OS_LINUX, Windows = HOST_OS_WINDOWS, MacOS = HOST_OS_MACOS, IOS = HOST_OS_IOS,
 }
 
-/** Host-detection status; applied indicates that an enabled profile is in effect. */
-export interface OsProfileInfo { version: number; detectedOs: HostOs; applied: boolean }
+/** Host-detection status; applied indicates that an enabled profile is in effect; osKeys that OS_* shortcut keycodes work. */
+export interface OsProfileInfo { version: number; detectedOs: HostOs; applied: boolean; osKeys: boolean }
 
 /** One stored profile; a null default layer keeps the keyboard's current default. */
 export interface OsProfile { enabled: boolean; swapCtrlGui: boolean; defaultLayer: number | null }
@@ -29,6 +29,7 @@ export class OsProfileClient {
       version,
       detectedOs: uint(reply.getUint8(4), HostOs.IOS, 'Detected host OS'),
       applied: Boolean(uint(reply.getUint8(5), OS_PROFILE_FLAG_ON, 'OS profile applied')),
+      osKeys: Boolean(uint(reply.getUint8(6), OS_PROFILE_FLAG_ON, 'OS shortcut keycodes')),
     }
   }
 

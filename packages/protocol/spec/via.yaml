@@ -88,6 +88,9 @@ constants:
   HOST_OS_IOS: { value: 4, c: WH1TEEND_HOST_OS_IOS }
   OS_PROFILE_FLAG_ON: { value: 1, c: WH1TEEND_OS_PROFILE_FLAG_ON }
   OS_PROFILE_KEEP_LAYER: { value: 0xFF, c: WH1TEEND_OS_PROFILE_KEEP_LAYER }
+  # Zoom out, zoom in, undo, redo: the firmware sends ⌘ to Apple hosts and Ctrl to others.
+  OS_KEY_KEYCODE_BASE: { value: 0x7F40, c: WH1TEEND_OS_KEY_KEYCODE_BASE }
+  OS_KEY_COUNT: { value: 4, c: WH1TEEND_OS_KEY_COUNT }
 
   EXPANDED_TAP_DANCE_COUNT: { value: 255, c: WH1TEEND_EXPANDED_TAP_DANCE_COUNT }
   EXPANDED_MACRO_COUNT: { value: 128, c: WH1TEEND_EXPANDED_MACRO_COUNT }
@@ -241,6 +244,8 @@ layouts:
       version: { offset: 3, width: 1, constant: OS_PROFILE_VERSION }
       detected_os: { offset: 4, width: 1 }
       applied: { offset: 5, width: 1, values: [0, 1] }
+      # Zero from firmware older than the OS shortcut keycodes.
+      os_keys: { offset: 6, width: 1, values: [0, 1] }
   os_profile:
     commands: [VIA_GET_CUSTOM, VIA_SET_CUSTOM]
     value_id: VIA_OS_PROFILE

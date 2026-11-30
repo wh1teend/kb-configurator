@@ -58,7 +58,7 @@ export function simulateOsProfiles(layers: number, detectedOs: HostOs, applyDefa
     switch (id) {
       case VIA_OS_PROFILE_INFO:
         if (command !== VIA_GET_CUSTOM) return false
-        report.set([OS_PROFILE_VERSION, detectedOs, Number(applied)], 3)
+        report.set([OS_PROFILE_VERSION, detectedOs, Number(applied), OS_PROFILE_FLAG_ON], 3)
         return true
       case VIA_OS_PROFILE: {
         const profile = profiles[os]
