@@ -8,7 +8,7 @@ It is one of three repositories:
 | --- | --- | --- |
 | this one | configurator (`apps/configurator`), desktop agent (`apps/agent`), protocol spec (`packages/protocol`) | [GPL-3.0-or-later](LICENSE); `packages/protocol` is [MIT](packages/protocol/LICENSE) |
 | [qmk_userspace](https://github.com/wh1teend/qmk_userspace), submodule `firmware/qmk` | QMK modules and the `ec11` keymap; how to build with your own key | GPL-2.0-or-later |
-| [bkboot](https://github.com/wh1teend/bkboot), submodule `firmware/bootloader` | RP2040 bootloader that installs only signed firmware | Apache-2.0 |
+| [kbboot](https://github.com/wh1teend/kbboot), submodule `firmware/bootloader` | bkboot, the RP2040 bootloader that installs only signed firmware | Apache-2.0 |
 
 BastardKB QMK itself is an opt-in submodule at `firmware/qmk_firmware`. This is an independent project, not affiliated with Bastard Keyboards.
 

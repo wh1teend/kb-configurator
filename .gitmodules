@@ -7,4 +7,4 @@
 	update = none
 [submodule "firmware/bootloader"]
 	path = firmware/bootloader
-	url = https://github.com/wh1teend/bkboot.git
+	url = https://github.com/wh1teend/kbboot.git
