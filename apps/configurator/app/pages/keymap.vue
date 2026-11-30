@@ -8,6 +8,7 @@ import MacrosPanel from '~/components/macros/MacrosPanel.vue'
 import { rememberPickedKeycode } from '~/components/kb/pickedKeycodes'
 import KbPicker from '~/components/kb/KbPicker.vue'
 import KeymapBoard from '~/components/keymap/KeymapBoard.vue'
+import KeymapEncoderModes from '~/components/keymap/KeymapEncoderModes.vue'
 import KeymapKeyInfo from '~/components/keymap/KeymapKeyInfo.vue'
 import KeymapTextEditor from '~/components/keymap/KeymapTextEditor.vue'
 import KeymapTextPanel from '~/components/keymap/KeymapTextPanel.vue'
@@ -99,6 +100,14 @@ function codeAt(id: string, layerIndex: number) {
 }
 
 const current = computed(() => selected.value ? codeAt(selected.value, layer.value) : undefined)
+// Encoder behind the selection: one of its rotation slots, or the knob's push key.
+const selectedEncoder = computed(() => {
+  const id = selected.value
+  const slot = id && /^enc:(\d+):(?:ccw|cw)$/.exec(id)
+  const index = slot ? Number(slot[1]) : layout.value?.keys.find(key => `${key.row},${key.col}` === id)?.encoder
+  const codes = index === undefined ? undefined : data.value?.encoders.get(index)
+  return codes && index !== undefined ? { index, ...codes } : undefined
+})
 const boardSelection = computed(() => tab.value === 'tapdance' ? tapDancePanel.value?.selected
   : tab.value === 'combos' ? null : selected.value)
 const boardDisabledSlots = computed(() => {
@@ -195,6 +204,11 @@ async function dropBoardKey(from: string, to: string, copy: boolean) {
   } finally {
     busy.value = false
   }
+}
+
+/** Writes both rotation directions of a preset on the current layer (two undo steps). */
+async function applyEncoderMode(index: number, ccw: number, cw: number) {
+  if (await assignKey(`enc:${index}:ccw`, ccw)) await assignKey(`enc:${index}:cw`, cw)
 }
 
 /**
@@ -549,15 +563,21 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
       @blank="deselect" @rename="rename" @add="startAdd" @delete="removeLayer"
     >
       <template #inspector>
-        <KeymapKeyInfo v-if="tab === 'keys' && selected && current !== undefined" :code="current" :slot="selected" :layer="layer" :disabled="pickerDisabled" @pick="pick">
-          <template #text="{ slot: textSlot }">
-            <KeymapTextEditor
-              :target="editTarget" :slot="textSlot" :disabled="pickerDisabled"
-              :inspect="textSlotReferenceCount" :submit="submitText"
-              trigger-class="w-full"
-            />
-          </template>
-        </KeymapKeyInfo>
+        <div v-if="tab === 'keys' && selected && current !== undefined" class="flex flex-col gap-2">
+          <KeymapKeyInfo :code="current" :slot="selected" :layer="layer" :disabled="pickerDisabled" @pick="pick">
+            <template #text="{ slot: textSlot }">
+              <KeymapTextEditor
+                :target="editTarget" :slot="textSlot" :disabled="pickerDisabled"
+                :inspect="textSlotReferenceCount" :submit="submitText"
+                trigger-class="w-full"
+              />
+            </template>
+          </KeymapKeyInfo>
+          <KeymapEncoderModes
+            v-if="selectedEncoder" :ccw="selectedEncoder.ccw" :cw="selectedEncoder.cw" :disabled="pickerDisabled"
+            @apply="(ccw, cw) => applyEncoderMode(selectedEncoder!.index, ccw, cw)"
+          />
+        </div>
       </template>
     </KeymapBoard>
     <div class="flex flex-wrap items-center justify-between gap-2 px-1">
