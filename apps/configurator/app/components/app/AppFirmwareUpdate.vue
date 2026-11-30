@@ -21,6 +21,8 @@ type PublishedBuild = { modelId: string; model: string; file: string; version: n
 const published = shallowRef<PublishedBuild[]>([])
 // The board a bkboot reported when it refused a package; narrows the list for keyboards the editor does not know (Dilemma).
 const deviceBoard = ref<string>()
+// What that bkboot reported as installed (null: no app); shown after Connect bkboot without a package.
+const deviceVersion = ref<number | null>()
 const offered = computed(() => {
   const id = model.value?.id
   const matching = id
@@ -159,9 +161,7 @@ async function update(fromUpdater = false) {
       updater = target.value.simulated.device
     } else {
       phase.value = 'choose'
-      try { updater = await requestBkboot() } catch (error) {
-        if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
-      }
+      updater = await pickUpdater()
       if (!updater) return
     }
     phase.value = 'check'
@@ -190,6 +190,41 @@ async function update(fromUpdater = false) {
   } finally {
     await client?.close().catch(() => {})
     if (installedVersion.value !== undefined) target.value = undefined
+    phase.value = undefined
+    busy.value = false
+  }
+}
+
+/** The one bkboot this page may already open, else the browser's picker; undefined when the picker was closed. */
+async function pickUpdater() {
+  const granted = await getGrantedUpdaters()
+  if (granted.length === 1) return granted[0]
+  try {
+    return await requestBkboot() ?? undefined
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
+  }
+}
+
+/** Read the board from a keyboard already in bkboot, so its builds can be offered before a package is chosen. */
+async function identifyUpdater() {
+  if (disabled.value) return
+  busy.value = true
+  updateError.value = undefined
+  let client: BkbootClient | undefined
+  try {
+    phase.value = 'choose'
+    const updater = await pickUpdater()
+    if (!updater) return
+    phase.value = 'check'
+    client = await BkbootClient.open(updater)
+    const info = await client.info()
+    deviceBoard.value = info.boardId
+    deviceVersion.value = info.installedVersion
+  } catch (error) {
+    updateError.value = error
+  } finally {
+    await client?.close().catch(() => {})
     phase.value = undefined
     busy.value = false
   }
@@ -265,15 +300,18 @@ async function reconnectKeyboard() {
           <p v-if="selected" class="text-sm wrap-anywhere tabular-nums" role="status">
             {{ t('firmware.signed.selected', { name: selected.name, version: n(selected.firmware.version), board: selected.firmware.boardId }) }}
           </p>
-          <p v-if="!busy && installedVersion === undefined && !demoUpdater && (!capable || target)" class="text-sm text-pretty text-muted-foreground" role="status">
+          <p v-if="deviceBoard && deviceVersion !== undefined && installedVersion === undefined" class="text-sm wrap-anywhere tabular-nums" role="status">
+            {{ deviceVersion === null ? t('firmware.signed.updaterEmpty', { board: deviceBoard }) : t('firmware.signed.updaterInfo', { board: deviceBoard, version: n(deviceVersion) }) }}
+          </p>
+          <p v-if="!busy && installedVersion === undefined && !demoUpdater && !deviceBoard && (!capable || target)" class="text-sm text-pretty text-muted-foreground" role="status">
             {{ t(target ? 'firmware.signed.permissionHint' : 'firmware.signed.chooserHint') }}
           </p>
-          <!-- Rare: a previous update stopped in bkboot. WebHID cannot see an ungranted bkboot, so offer it on request. -->
-          <details v-if="selected && installedVersion === undefined && !capable && !target && !demoUpdater && webHidAvailable" class="text-sm text-muted-foreground">
+          <!-- A stopped update, or a keyboard the editor cannot open (Dilemma): WebHID cannot see an ungranted bkboot, so offer it on request. -->
+          <details v-if="installedVersion === undefined && !capable && !target && !demoUpdater && webHidAvailable" class="text-sm text-muted-foreground">
             <summary class="w-fit cursor-pointer font-medium text-foreground">{{ t('firmware.signed.updaterQuestion') }}</summary>
             <div class="mt-2 flex flex-col gap-2">
               <p class="text-pretty">{{ t('firmware.signed.updaterAnswer') }}</p>
-              <Button type="button" variant="outline" size="sm" class="self-start" :disabled="disabled" @click="update(true)">
+              <Button type="button" variant="outline" size="sm" class="self-start" :disabled="disabled" @click="selected ? update(true) : identifyUpdater()">
                 {{ t('firmware.signed.alreadyUpdater') }}
               </Button>
             </div>
