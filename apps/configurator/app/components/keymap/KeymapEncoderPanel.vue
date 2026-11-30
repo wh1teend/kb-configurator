@@ -26,7 +26,10 @@ const modes = ([
   ['arrowsHorizontal', 'KC_LEFT', 'KC_RGHT'],
   ['arrowsVertical', 'KC_UP', 'KC_DOWN'],
 ] as const).map(([id, ccw, cw]) => ({ id, ccw: parseKeycode(ccw), cw: parseKeycode(cw) }))
-const active = computed(() => modes.find(mode => mode.ccw === props.ccw && mode.cw === props.cw)?.id)
+const preset = computed(() => modes.find(mode => mode.ccw === props.ccw && mode.cw === props.cw)?.id)
+// Choosing Custom keeps it marked even while the keys still match a preset, until a preset is picked.
+const custom = ref(false)
+const active = computed(() => custom.value ? undefined : preset.value)
 const rotations = computed(() => ([['ccw', RotateCcw, props.ccw], ['cw', RotateCw, props.cw]] as const).map(([id, icon, code]) => ({
   id, icon, legend: keyLegend(code, language.value, props.layerNames, undefined, t),
 })))
@@ -47,7 +50,7 @@ const rotations = computed(() => ([['ccw', RotateCcw, props.ccw], ['cw', RotateC
               <Button
                 type="button" variant="ghost" :disabled="disabled" :aria-pressed="mode.id === active"
                 class="h-full min-h-8 w-full justify-start py-1.5 text-start whitespace-normal wrap-anywhere aria-pressed:border-primary/30 aria-pressed:bg-primary/10 aria-pressed:text-primary"
-                @click="emit('apply', mode.ccw, mode.cw)"
+                @click="custom = false; emit('apply', mode.ccw, mode.cw)"
               >
                 {{ t(`keymap.encoderModes.${mode.id}`) }}
               </Button>
@@ -56,7 +59,7 @@ const rotations = computed(() => ([['ccw', RotateCcw, props.ccw], ['cw', RotateC
               <Button
                 type="button" variant="ghost" :disabled="disabled" :aria-pressed="!active"
                 class="h-full min-h-8 w-full justify-start py-1.5 text-start whitespace-normal wrap-anywhere aria-pressed:border-primary/30 aria-pressed:bg-primary/10 aria-pressed:text-primary"
-                @click="emit('select', direction ?? 'cw')"
+                @click="custom = true; emit('select', direction ?? 'ccw')"
               >
                 {{ t('keymap.encoderModes.custom') }}
               </Button>

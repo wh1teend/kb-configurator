@@ -110,6 +110,15 @@ const selectedEncoder = computed(() => {
 })
 // With an encoder selected its panel replaces the key picker; the picker stays one click away.
 const encoderPicker = ref(false)
+
+async function editEncoderRotation(index: number, direction: 'ccw' | 'cw') {
+  selected.value = `enc:${index}:${direction}`
+  encoderPicker.value = true
+  await nextTick()
+  // The picker opens below the panel, usually below the fold. Instant: the freshly mounted picker
+  // keeps laying out for a few frames and cuts a smooth scroll short.
+  requestAnimationFrame(() => document.querySelector('[data-key-picker]')?.scrollIntoView({ block: 'start' }))
+}
 const boardSelection = computed(() => tab.value === 'tapdance' ? tapDancePanel.value?.selected
   : tab.value === 'combos' ? null : selected.value)
 const boardDisabledSlots = computed(() => {
@@ -663,13 +672,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
             :ccw="selectedEncoder.ccw" :cw="selectedEncoder.cw" :direction="selectedEncoder.direction"
             :layer-names="layerNames" :disabled="pickerDisabled"
             @apply="(ccw, cw) => applyEncoderMode(selectedEncoder!.index, ccw, cw)"
-            @select="direction => { selected = `enc:${selectedEncoder!.index}:${direction}`; encoderPicker = true }"
+            @select="direction => editEncoderRotation(selectedEncoder!.index, direction)"
           />
           <Button type="button" variant="outline" class="self-start" :aria-expanded="encoderPicker" @click="encoderPicker = !encoderPicker">
             {{ t(encoderPicker ? 'keymap.encoderModes.hidePicker' : selectedEncoder.direction ? 'keymap.encoderModes.showRotationPicker' : 'keymap.encoderModes.showPressPicker') }}
           </Button>
         </div>
         <KbPicker
+          data-key-picker
           v-if="tab === 'keys' && !pointerSelected && (!selectedEncoder || encoderPicker)" register-commands :allow-keycode-drag="!keyLocked && !!data"
           :layer-count="layerNames.length" :layer-names="layerNames" :current="current"
           :disabled="pickerDisabled" @pick="pick"
