@@ -2,7 +2,6 @@
 import { PanelLeftCloseIcon, PanelLeftOpenIcon, UnplugIcon, XIcon } from '@lucide/vue'
 import AppCommandButton from './AppCommandButton.vue'
 import AppKeyboardInfo from './AppKeyboardInfo.vue'
-import AppLogo from './AppLogo.vue'
 import AppLanguageSwitch from './AppLanguageSwitch.vue'
 import { Button } from '~/components/ui/button'
 import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '~/components/ui/sidebar'
@@ -53,12 +52,9 @@ async function disconnectKeyboard() {
         <component :is="isMobile ? XIcon : compact ? PanelLeftOpenIcon : PanelLeftCloseIcon" aria-hidden="true" />
       </Button>
       <AppKeyboardInfo v-if="session && definition" :collapsed="compact" />
-      <div v-else-if="!compact" class="flex items-center gap-2.5">
-        <AppLogo class="size-8 shrink-0" />
-        <div class="flex flex-col">
-          <p class="font-semibold">BastardKB</p>
-          <p class="text-xs text-muted-foreground">{{ t('shell.configurator') }}</p>
-        </div>
+      <div v-else-if="!compact" class="flex flex-col">
+        <p class="font-semibold">wh1teend</p>
+        <p class="text-xs text-muted-foreground">{{ t('shell.configurator') }}</p>
       </div>
     </SidebarHeader>
 

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import AppCommandButton from '~/components/app/AppCommandButton.vue'
 import AppSidebar from '~/components/app/AppSidebar.vue'
-import AppLogo from '~/components/app/AppLogo.vue'
-import { ArrowRightIcon, TriangleAlertIcon, XIcon } from '@lucide/vue'
+import { ArrowRightIcon, InfoIcon, TriangleAlertIcon, XIcon } from '@lucide/vue'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '~/components/ui/alert'
 import { Button } from '~/components/ui/button'
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '~/components/ui/sidebar'
@@ -49,10 +48,14 @@ async function reconnectKeyboard() {
     <SidebarInset class="min-w-0">
       <div v-if="showShell" class="flex items-center gap-2 border-b px-3 py-2 md:hidden">
         <SidebarTrigger :aria-label="t('shell.toggleNav')" />
-        <AppLogo class="size-5 shrink-0" />
-        <span class="text-sm font-semibold">BastardKB</span>
+        <span class="text-sm font-semibold">wh1teend</span>
         <div class="ml-auto"><AppCommandButton compact /></div>
       </div>
+      <!-- Bastard Keyboards asked for this on every screen once a keyboard is open, mobile included. -->
+      <p v-if="showShell" class="flex items-center gap-2 border-b border-amber-500/40 bg-amber-500/10 px-4 py-1.5 text-xs font-medium text-pretty text-amber-200">
+        <InfoIcon class="size-3.5 shrink-0 text-amber-400" aria-hidden="true" />
+        {{ t('shell.unofficial') }}
+      </p>
 
       <div v-if="status === 'desynced' || recovering || (session && !handednessKnown && warningDismissedFor !== session.transport)" class="flex flex-col gap-3 px-4 pt-3">
         <Alert v-if="status === 'desynced' || recovering" variant="destructive">

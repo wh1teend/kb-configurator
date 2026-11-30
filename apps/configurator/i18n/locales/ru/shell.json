@@ -1,6 +1,7 @@
 {
   "shell": {
-    "configurator": "Конфигуратор",
+    "configurator": "Неофициальный конфигуратор",
+    "unofficial": "Неофициальный инструмент настройки. Bastard Keyboards его не делали и не поддерживают.",
     "navigation": "Настройка клавиатуры",
     "sidebarTitle": "Навигация",
     "sidebarDescription": "Разделы настройки клавиатуры",

@@ -1,6 +1,7 @@
 {
   "shell": {
-    "configurator": "Configurator",
+    "configurator": "Unofficial configurator",
+    "unofficial": "Unofficial configuration tool, not made or supported by Bastard Keyboards.",
     "navigation": "Keyboard configuration",
     "sidebarTitle": "Navigation",
     "sidebarDescription": "Keyboard configuration pages",

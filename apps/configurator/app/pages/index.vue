@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { CircleXIcon, TriangleAlertIcon } from '@lucide/vue'
+import { CircleXIcon, InfoIcon, TriangleAlertIcon } from '@lucide/vue'
 import AppHalfHardwareControls from '~/components/app/AppHalfHardwareControls.vue'
-import AppLogo from '~/components/app/AppLogo.vue'
 import { Alert, AlertDescription, AlertTitle } from '~/components/ui/alert'
 import { Button } from '~/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '~/components/ui/card'
@@ -60,12 +59,9 @@ async function run(action: () => Promise<void>, reopening = false) {
 <template>
   <section class="grid min-h-dvh place-items-center px-4 py-20" aria-labelledby="connect-title">
     <div class="flex w-full max-w-md flex-col gap-4">
-      <div class="flex items-center justify-center gap-3 pb-2">
-        <AppLogo class="size-12 shrink-0" />
-        <div class="flex flex-col">
-          <p class="text-xl leading-tight font-bold">BastardKB</p>
-          <p class="text-sm text-muted-foreground">{{ t('shell.configurator') }}</p>
-        </div>
+      <div class="flex flex-col items-center pb-2 text-center">
+        <p class="text-xl leading-tight font-bold">wh1teend</p>
+        <p class="text-sm text-muted-foreground">{{ t('shell.configurator') }}</p>
       </div>
       <Card>
         <CardHeader class="text-center">
@@ -149,6 +145,11 @@ async function run(action: () => Promise<void>, reopening = false) {
         <Spinner v-if="opening" aria-hidden="true" />
         {{ t(opening ? 'connect.opening' : 'connect.disconnected') }}
       </p>
+
+      <Alert class="border-amber-500/40 bg-amber-500/10 text-amber-200 *:[svg]:text-amber-400">
+        <InfoIcon aria-hidden="true" />
+        <AlertDescription class="font-medium text-amber-200">{{ t('shell.unofficial') }}</AlertDescription>
+      </Alert>
     </div>
   </section>
 </template>
