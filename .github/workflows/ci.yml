@@ -12,9 +12,6 @@ permissions:
 jobs:
   affected:
     runs-on: macos-15
-    env:
-      MOON_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-      MOON_HEAD: ${{ github.sha }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -22,6 +19,16 @@ jobs:
           # firmware/qmk and firmware/bootloader; firmware/qmk_firmware stays out (update = none).
           submodules: recursive
           persist-credentials: false
+      - name: Pick the comparison base
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A new branch or the first push has no previous commit (all zeros), and moon
+          # fails on it; leave MOON_BASE unset and test everything instead.
+          if [[ -n "$BASE" && ! "$BASE" =~ ^0+$ ]]; then
+            echo "MOON_BASE=$BASE" >> "$GITHUB_ENV"
+            echo "MOON_HEAD=$GITHUB_SHA" >> "$GITHUB_ENV"
+          fi
       - uses: jdx/mise-action@5228313ee0372e111a38da051671ca30fc5a96db # v3
       - run: mise exec -- pnpm install --frozen-lockfile
       - name: Check generated protocol files
@@ -30,5 +37,5 @@ jobs:
         run: |
           tasks=(configurator:test configurator:typecheck configurator:generate agent:build agent:test agent:clippy protocol:test qmk:test bootloader:test)
           flags=()
-          if [[ ! "$MOON_BASE" || "$MOON_BASE" =~ ^0+$ ]]; then flags+=(--force); fi
+          if [[ -z "${MOON_BASE:-}" ]]; then flags+=(--force); fi
           mise exec -- moon ci "${flags[@]}" "${tasks[@]}"
