@@ -8,7 +8,7 @@ import MacrosPanel from '~/components/macros/MacrosPanel.vue'
 import { rememberPickedKeycode } from '~/components/kb/pickedKeycodes'
 import KbPicker from '~/components/kb/KbPicker.vue'
 import KeymapBoard from '~/components/keymap/KeymapBoard.vue'
-import KeymapEncoderModes from '~/components/keymap/KeymapEncoderModes.vue'
+import KeymapEncoderPanel from '~/components/keymap/KeymapEncoderPanel.vue'
 import KeymapKeyInfo from '~/components/keymap/KeymapKeyInfo.vue'
 import KeymapTextEditor from '~/components/keymap/KeymapTextEditor.vue'
 import KeymapTextPanel from '~/components/keymap/KeymapTextPanel.vue'
@@ -103,11 +103,13 @@ const current = computed(() => selected.value ? codeAt(selected.value, layer.val
 // Encoder behind the selection: one of its rotation slots, or the knob's push key.
 const selectedEncoder = computed(() => {
   const id = selected.value
-  const slot = id && /^enc:(\d+):(?:ccw|cw)$/.exec(id)
+  const slot = id && /^enc:(\d+):(ccw|cw)$/.exec(id)
   const index = slot ? Number(slot[1]) : layout.value?.keys.find(key => `${key.row},${key.col}` === id)?.encoder
   const codes = index === undefined ? undefined : data.value?.encoders.get(index)
-  return codes && index !== undefined ? { index, ...codes } : undefined
+  return codes && index !== undefined ? { index, direction: slot ? slot[2] as 'ccw' | 'cw' : undefined, ...codes } : undefined
 })
+// With an encoder selected its panel replaces the key picker; the picker stays one click away.
+const encoderPicker = ref(false)
 const boardSelection = computed(() => tab.value === 'tapdance' ? tapDancePanel.value?.selected
   : tab.value === 'combos' ? null : selected.value)
 const boardDisabledSlots = computed(() => {
@@ -576,21 +578,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
       @blank="deselect" @rename="rename" @add="startAdd" @delete="removeLayer"
     >
       <template #inspector>
-        <div v-if="tab === 'keys' && selected && current !== undefined" class="flex flex-col gap-2">
-          <KeymapKeyInfo :code="current" :slot="selected" :layer="layer" :disabled="pickerDisabled" @pick="pick">
-            <template #text="{ slot: textSlot }">
-              <KeymapTextEditor
-                :target="editTarget" :slot="textSlot" :disabled="pickerDisabled"
-                :inspect="textSlotReferenceCount" :submit="submitText"
-                trigger-class="w-full"
-              />
-            </template>
-          </KeymapKeyInfo>
-          <KeymapEncoderModes
-            v-if="selectedEncoder" :ccw="selectedEncoder.ccw" :cw="selectedEncoder.cw" :disabled="pickerDisabled"
-            @apply="(ccw, cw) => applyEncoderMode(selectedEncoder!.index, ccw, cw)"
-          />
-        </div>
+        <KeymapKeyInfo v-if="tab === 'keys' && selected && current !== undefined" :code="current" :slot="selected" :layer="layer" :disabled="pickerDisabled" @pick="pick">
+          <template #text="{ slot: textSlot }">
+            <KeymapTextEditor
+              :target="editTarget" :slot="textSlot" :disabled="pickerDisabled"
+              :inspect="textSlotReferenceCount" :submit="submitText"
+              trigger-class="w-full"
+            />
+          </template>
+        </KeymapKeyInfo>
       </template>
     </KeymapBoard>
     <div class="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -662,8 +658,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onShortcut))
           v-if="session.pointer" v-show="pointerSelected" ref="trackball"
           :blocked="locked"
         />
+        <div v-if="tab === 'keys' && selectedEncoder" class="flex flex-col gap-3" :class="{ 'mb-3': encoderPicker }">
+          <KeymapEncoderPanel
+            :ccw="selectedEncoder.ccw" :cw="selectedEncoder.cw" :direction="selectedEncoder.direction"
+            :layer-names="layerNames" :disabled="pickerDisabled"
+            @apply="(ccw, cw) => applyEncoderMode(selectedEncoder!.index, ccw, cw)"
+            @select="direction => { selected = `enc:${selectedEncoder!.index}:${direction}`; encoderPicker = true }"
+          />
+          <Button type="button" variant="outline" class="self-start" :aria-expanded="encoderPicker" @click="encoderPicker = !encoderPicker">
+            {{ t(encoderPicker ? 'keymap.encoderModes.hidePicker' : selectedEncoder.direction ? 'keymap.encoderModes.showRotationPicker' : 'keymap.encoderModes.showPressPicker') }}
+          </Button>
+        </div>
         <KbPicker
-          v-if="tab === 'keys' && !pointerSelected" register-commands :allow-keycode-drag="!keyLocked && !!data"
+          v-if="tab === 'keys' && !pointerSelected && (!selectedEncoder || encoderPicker)" register-commands :allow-keycode-drag="!keyLocked && !!data"
           :layer-count="layerNames.length" :layer-names="layerNames" :current="current"
           :disabled="pickerDisabled" @pick="pick"
         >

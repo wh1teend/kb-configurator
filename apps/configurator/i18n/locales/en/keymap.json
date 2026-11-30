@@ -129,7 +129,15 @@
       "tabs": "Switch tabs",
       "history": "Undo and redo",
       "arrowsHorizontal": "Arrows ← →",
-      "arrowsVertical": "Arrows ↑ ↓"
+      "arrowsVertical": "Arrows ↑ ↓",
+      "custom": "Custom",
+      "rotations": "Rotations",
+      "rotationsDescription": "Select a rotation to give it any key.",
+      "ccw": "Counter-clockwise",
+      "cw": "Clockwise",
+      "showRotationPicker": "Choose a key for this rotation",
+      "showPressPicker": "Choose a key for the press",
+      "hidePicker": "Hide keys"
     },
     "oneShot": "One-shot: {hold}",
     "macroText": "“{text}”",

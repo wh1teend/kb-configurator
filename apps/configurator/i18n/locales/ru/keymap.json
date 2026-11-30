@@ -129,7 +129,15 @@
       "tabs": "Смена вкладок",
       "history": "Отмена и повтор",
       "arrowsHorizontal": "Стрелки ← →",
-      "arrowsVertical": "Стрелки ↑ ↓"
+      "arrowsVertical": "Стрелки ↑ ↓",
+      "custom": "Свой режим",
+      "rotations": "Повороты",
+      "rotationsDescription": "Выберите поворот, чтобы назначить ему любую клавишу.",
+      "ccw": "Против часовой",
+      "cw": "По часовой",
+      "showRotationPicker": "Выбрать клавишу для поворота",
+      "showPressPicker": "Выбрать клавишу для нажатия",
+      "hidePicker": "Скрыть клавиши"
     },
     "oneShot": "Однократно: {hold}",
     "macroText": "«{text}»",
