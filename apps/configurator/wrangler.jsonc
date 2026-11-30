@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   // Static assets only: `nuxt generate` output, no Worker script.
-  "name": "bastardkb-configurator",
+  "name": "kb-configurator",
   "compatibility_date": "2026-11-28",
   "assets": {
     "directory": ".output/public",
