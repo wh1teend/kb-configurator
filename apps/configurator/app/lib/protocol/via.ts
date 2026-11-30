@@ -5,7 +5,7 @@ import { exchange, HidUnsupportedError, uint, word } from './bytes'
 /** RGB matrix color is a pair of QMK hue and saturation bytes. */
 export interface ViaRgbColor { hue: number; saturation: number }
 
-/** Sender side of split clone on the USB half (firmware users/ec11/split_clone.h, report page 0). */
+/** Sender side of split clone on the USB half (firmware modules/wh1teend/split_clone/split_clone.h, report page 0). */
 export interface SplitCloneStatus {
   phase: 'start' | 'probe' | 'begin' | 'erase' | 'send' | 'commit' | 'verify' | 'end'
   result: 'running' | 'notNeeded' | 'done' | 'failed'

@@ -14,7 +14,7 @@ constants:
   BKBOOT_STAGED_MAGIC: {value: 0x424B5347, boot: BK_STAGED_MAGIC, c: WH1TEEND_BKBOOT_STAGED_MAGIC, ts: false}
   BKBOOT_STAGING_OFFSET: {value: 0x100000, boot: BK_STAGING_OFFSET, c: WH1TEEND_BKBOOT_STAGING_OFFSET, ts: false}
   BKBOOT_STAGING_BYTES: {value: 0x31000, boot: BK_STAGING_SIZE, c: WH1TEEND_BKBOOT_STAGING_BYTES, ts: false}
-  # Split clone sender state on the USB half (GET), or restart it (SET 1); layout in users/ec11/split_clone.h.
+  # Split clone sender state on the USB half (GET), or restart it (SET 1); layout in modules/wh1teend/split_clone/split_clone.h.
   SPLIT_CLONE_VIA_VALUE: {value: 0x81, c: WH1TEEND_SPLIT_CLONE_VIA_VALUE}
   BKBOOT_VIA_VALUE: {value: 0x80, c: WH1TEEND_BKBOOT_VIA_VALUE}
   BKBOOT_VIA_CAPABILITY: {value: [0x42, 0x4B, 0x42, 1], c: WH1TEEND_BKBOOT_VIA_CAPABILITY}
