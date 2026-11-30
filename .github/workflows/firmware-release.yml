@@ -60,6 +60,8 @@ jobs:
         run: |
           # The same GCC 8.5 / binutils 2.41 the audit and local builds use.
           brew tap osx-cross/arm
+          # Homebrew 7 refuses third-party formulae until trusted; trust just these two.
+          brew trust --formula osx-cross/arm/arm-none-eabi-gcc@8 osx-cross/arm/arm-none-eabi-binutils
           brew install arm-none-eabi-gcc@8 arm-none-eabi-binutils
           echo "$(brew --prefix arm-none-eabi-gcc@8)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix arm-none-eabi-binutils)/bin" >> "$GITHUB_PATH"
