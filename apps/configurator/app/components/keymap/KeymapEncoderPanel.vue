@@ -14,12 +14,7 @@ const headingId = useId()
 const { session } = useKeyboard()
 
 // Firmware with OS keys sends ⌘ or Ctrl for whichever host it is plugged into; older firmware gets this computer's modifier.
-const osKeys = ref(false)
-watch(() => session.value?.osProfile, async (client) => {
-  osKeys.value = false
-  const info = await client?.info().catch(() => undefined)
-  if (client === session.value?.osProfile) osKeys.value = info?.osKeys ?? false
-}, { immediate: true })
+const osKeys = computed(() => session.value?.info.osKeys === true)
 const mod = import.meta.client && /Mac|iPhone|iPad/.test(navigator.platform) ? 'G' : 'C'
 // [mode, counter-clockwise, clockwise]; clockwise scrolls down, as in the stock keymap.
 const modes = computed(() => ([

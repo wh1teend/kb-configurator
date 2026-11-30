@@ -134,7 +134,8 @@ const catalog = computed<Record<Category, Group[]>>(() => ({
     group('mouseConfig', named('pointer')),
   ],
   other: [
-    group('osShortcuts', named('os')),
+    // Older firmware ignores these keycodes.
+    ...session.value?.info.osKeys ? [group('osShortcuts', named('os'))] : [],
     group('sequencer', named('sequencer')),
     group('midi', named('midi')),
     group('joystick', named('joystick')),

@@ -7,9 +7,10 @@ import { TapHoldFeature } from './tapHold'
 
 it('probes Tap-hold and encodes the global and per-key records in firmware order', async () => {
   const device = createSimulatedDevice({ productId: 0x1834, tapHold: true })
-  const { tapHold, osProfile, close } = await openSession(device)
+  const { tapHold, osProfile, info, close } = await openSession(device)
   try {
     expect(osProfile).toBeNull()
+    expect(info.osKeys).toBe(false)
     expect(await tapHold!.info()).toEqual({ version: 1, rows: 8, cols: 6, supported: 0x3f })
     expect(await tapHold!.getGlobal()).toMatchObject({ flowTap: true, flowTapTerm: 150, quickTapTerm: 200, tappingTerm: 0 })
     const global = {
@@ -36,9 +37,10 @@ it('probes Tap-hold and encodes the global and per-key records in firmware order
 
 it('stores OS settings independently of applying them; echoes a 0xFF keep-layer sentinel', async () => {
   const device = createSimulatedDevice({ productId: 0x1834, osProfile: true, detectedOs: HostOs.Linux })
-  const { tapHold, osProfile, close } = await openSession(device)
+  const { tapHold, osProfile, info, close } = await openSession(device)
   try {
     expect(tapHold).toBeNull()
+    expect(info.osKeys).toBe(true)
     expect(await osProfile!.info()).toEqual({ version: 1, detectedOs: HostOs.Linux, applied: false, osKeys: true })
     const profile = { enabled: true, swapCtrlGui: true, defaultLayer: null }
     const send = vi.spyOn(device, 'sendReport')

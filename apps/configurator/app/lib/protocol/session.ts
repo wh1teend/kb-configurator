@@ -28,6 +28,8 @@ export interface KeyboardSessionInfo {
   /** Driver reported by Argos: 0 unknown, 1 Procyon, 2 trackball, 3 Cirque. */
   pointerType?: number
   argos?: ArgosKbInfo
+  /** Firmware handles the OS_* shortcut keycodes (OS profile INFO). */
+  osKeys?: boolean
 }
 
 /** One opened keyboard, including optional positively probed protocol clients. */
@@ -96,6 +98,7 @@ export async function openSession(device: HidDeviceLike): Promise<KeyboardSessio
     const tapHoldInfo = await probe(() => tapHold.info())
     const osProfile = new OsProfileClient(transport, layerCount)
     const osProfileInfo = await probe(() => osProfile.info())
+    info.osKeys = osProfileInfo?.osKeys === true
     return {
       transport,
       via,
