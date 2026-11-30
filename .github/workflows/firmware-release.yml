@@ -124,7 +124,9 @@ jobs:
 
           - \`.bkfw\`: update from the configurator's Firmware page (keyboards already running bkboot).
           - \`-first-install.uf2\`: bootloader + firmware for a board still on stock firmware; write it with the Firmware page or \`picotool load -v\`.
-          Update the USB half; the other half follows over the TRRS cable."
+          Update the USB half; the other half follows over the TRRS cable.
+
+          Coming from v12 or older: bkboot now checks the board without the keymap, so the bkboot installed by those releases refuses these packages. Install \`-first-install.uf2\` once on each half (BOOT button, then drop it on \`RPI-RP2\`); after that, updates come as \`.bkfw\` again."
 
   # A release made with GITHUB_TOKEN triggers no workflows, so deploy explicitly.
   deploy:
