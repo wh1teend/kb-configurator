@@ -91,7 +91,8 @@ jobs:
           manifest='[]'
           for entry in '3x6:Charybdis Mini (3×6)' '3x5:Charybdis Nano (3×5)'; do
             size=${entry%%:*} model=${entry#*:}
-            board="bastardkb/charybdis/$size/splinktegrated_rev1:ec11"
+            # The board, not the keymap: any keymap built for it installs through the same bkboot.
+            board="bastardkb/charybdis/$size/splinktegrated_rev1"
             stem="charybdis-$size-v$VERSION"
             mise exec -- node firmware/qmk/scripts/sign-firmware.mjs \
               "firmware/qmk/.build/bastardkb_charybdis_${size}_splinktegrated_rev1_ec11.bin" "dist/$stem.bkfw" "$board" any "$VERSION"
